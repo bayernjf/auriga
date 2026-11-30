@@ -11,6 +11,8 @@ import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
 import { FileEventLog } from "./log/file-event-log.js";
+import { CompressingAssembler } from "./context/compression.js";
+import { ModelSummarizer } from "./model/summarizer.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 
@@ -20,6 +22,7 @@ interface CliArgs {
   maxTurns: number;
   maxOutputTokens: number;
   logFile?: string;
+  compress?: number;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -32,6 +35,7 @@ function parseArgs(argv: string[]): CliArgs {
   let maxTurns = 50;
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
+  let compress: number | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -39,10 +43,12 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
     else if (a === "--log-file") logFile = argv[++i];
+    else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
     else rest.push(a);
   }
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, maxTurns, maxOutputTokens };
   if (logFile !== undefined) args.logFile = logFile;
+  if (compress !== undefined) args.compress = compress;
   return args;
 }
 
@@ -127,7 +133,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal) {
-    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] [--log-file PATH] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--compress N] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -139,8 +145,16 @@ async function main(): Promise<void> {
 
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
+  const baseAssembler = new FullReplayAssembler();
+  const assembler = args.compress && !usingMock
+    ? new CompressingAssembler(baseAssembler, {
+        maxMessages: args.compress,
+        keepMessages: Math.max(1, Math.floor(args.compress / 2)),
+        summarizer: new ModelSummarizer(model),
+      })
+    : baseAssembler;
   const deps: LoopDeps = {
-    assembler: new FullReplayAssembler(),
+    assembler,
     model,
     registry,
     executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
