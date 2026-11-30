@@ -29,6 +29,7 @@
 | AU-18 | 提案生成接 LLM | done | p1 | self | `ProposalGenerator` 改为对象接口（`generate(failure)`）+ `TemplateProposalGenerator` 包装模板版；新增 `ModelProposalGenerator`（把失败分析喂给模型 → 要求只回 JSON → 解析 `summary`/`patch`，容 markdown fence，解析失败 fallback 模板）；`runSelfOptimization` 的 `SelfOptimizationDeps.propose` 可注入，默认模板；85 测试全绿（`1571355`） | `src/analysis/{improvement,model-proposal}.ts` + `src/improvement/loop.ts` + `tests/model-proposal.test.ts` | 2026-12-01 |
 | AU-19 | 人审门挂 CLI 交互（--improve 命令） | done | p1 | self | `interactiveReviewer(ask)` 注入提问函数、向人类展示 proposal+eval diff、读到 y/n 才返回；`prompt-store` 把 `VersionedPrompt` 历史落盘 JSON（`loadPromptFile`/`savePromptFile` + `restore`），默认 `.auriga/prompt.json`（`.gitignore` 加 `.auriga/`）；`runImprove` 编排「读失败日志→分类→提案→eval A/B→人审→沉淀」，candidate prompt 在提案后绑定；CLI 新增 `--improve`/`--prompt-file`，run 命令加载持久化 prompt，mock 模式拒绝；95 测试全绿（`3d9e91f` + `3dc34b2` + `56116e9`） | `src/approval/interactive.ts` + `src/improvement/prompt-store.ts` + `src/cli/improve.ts` + `src/cli.ts` + `tests/{prompt-store,interactive,improve}.test.ts` | 2026-12-01 |
 | AU-20 | eval 集外部化（SWE-bench 式独立集的承载机制） | done | p1 | self | 声明式 eval 集格式（version 1：`name`/`goal`/`setup.files`/`checks`）+ 校验 loader（`parseEvalSet`/`loadEvalSet`，坏 JSON/坏版本/缺字段/未知断言类型/非法正则都在加载期报错并带定位）+ 断言工具抽到 `asserts.ts`（消除 loader 循环依赖）+ 内置 `evals/baseline.json` 成为唯一事实来源（`BASELINE_EVAL_SET` 从它加载，代码默认集与磁盘集零漂移）+ CLI `--improve --eval-set PATH`；106 测试全绿（`8155290` + `8862e59` + `a8d16ef`）。足量真实任务集的内容扩充仍后置 | `src/eval/{types,asserts,load,eval-set}.ts` + `evals/baseline.json` + `src/cli.ts` + `tests/eval-load.test.ts` | 2026-12-01 |
+| AU-21 | 真·M6 自举第一次闭环（用 auriga 开发 auriga） | done | p1 | self | auriga 用真实模型 `doubao-seed-evolving` + 真工具（read_file/write_file/run_shell）在自身仓库完成真实开发：给 `evals/baseline.json` 加第 5 例 `list-files` + 给 `tests/eval-acceptance.test.ts` 补 `scriptFor` 分支，跑 `npm test` 并准确诊断出「缺测试脚本分支」这一根因；人工 review 后采纳（`6199790`），验证门全绿（typecheck + 106 测试 + build）。trace 留 `/tmp/auriga-bootstrap*.jsonl`（可审计，不提交）。这是最小闭环，任务复杂度后续逐步提升 | `evals/baseline.json` + `tests/eval-acceptance.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -43,6 +44,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：真·M6 自举第一次闭环（AU-21）——auriga 用真实模型 + 真工具在自身仓库完成真实开发：给 `evals/baseline.json` 加第 5 例 `list-files`、给 `eval-acceptance.test.ts` 补 `scriptFor` 分支，并准确诊断「缺测试脚本分支」根因；人工 review 后采纳（`6199790`），验证门全绿。trace 留 `/tmp/auriga-bootstrap*.jsonl`。
 
 - 2026-12-01：eval 集外部化（AU-20）——声明式 JSON eval 集格式（version 1）+ 校验 loader（坏输入加载期报错带定位）+ 内置 `evals/baseline.json` 成为唯一事实来源（`BASELINE_EVAL_SET` 从它加载）+ CLI `--improve --eval-set PATH`。106 测试全绿。足量真实任务集内容扩充后置。
 
