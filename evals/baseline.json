@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "read-file",
+      "goal": "Read README.md in the current directory and quote its exact contents.",
+      "setup": { "files": { "README.md": "auriga eval marker: 0xA17\n" } },
+      "checks": [
+        { "type": "completed" },
+        { "type": "answer_matches", "pattern": "0xA17" }
+      ]
+    },
+    {
+      "name": "write-file",
+      "goal": "Create a file named eval.txt in the current directory containing exactly the text ok.",
+      "checks": [
+        { "type": "file_equals", "path": "eval.txt", "expected": "ok" }
+      ]
+    },
+    {
+      "name": "run-shell",
+      "goal": "Run `node --version` and report the exact version string it prints.",
+      "checks": [
+        { "type": "completed" },
+        { "type": "answer_matches", "pattern": "v\\d+\\.\\d+\\.\\d+" }
+      ]
+    },
+    {
+      "name": "read-after-write",
+      "goal": "Append the line `done` to roundtrip.txt in the current directory, then read the file back and report both lines.",
+      "setup": { "files": { "roundtrip.txt": "seed\n" } },
+      "checks": [
+        { "type": "file_contains", "path": "roundtrip.txt", "needle": "seed" },
+        { "type": "file_contains", "path": "roundtrip.txt", "needle": "done" }
+      ]
+    }
+  ]
+}
