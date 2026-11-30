@@ -5,6 +5,7 @@ import { FullReplayAssembler } from "../src/session.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
 import { MockAdapter } from "../src/model/mock.js";
+import { InMemoryEventLog } from "../src/log/event-log.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 import type { Message, Tool } from "../src/types.js";
 
@@ -109,5 +110,30 @@ describe("runAgentLoop", () => {
     expect(t.reason).toBe("completed");
     expect(t.turns).toBe(2);
     expect(t.lastOutput).toBe("second done.");
+  });
+
+  it("records paired tool intent/settled events with the same effectId", async () => {
+    const log = new InMemoryEventLog();
+    const model = new MockAdapter([
+      { role: "assistant", content: "trying", toolCalls: [{ id: "c", name: "noop", arguments: {} }] },
+      { role: "assistant", content: "Done." },
+    ]);
+    const deps = makeDeps(model);
+    deps.log = log;
+    const t = await runAgentLoop("do x", deps);
+    expect(t.reason).toBe("completed");
+
+    const intents = log.events.filter((e) => e.type === "tool_intent");
+    const settled = log.events.filter((e) => e.type === "tool_settled");
+    expect(intents).toHaveLength(1);
+    expect(settled).toHaveLength(1);
+
+    const intent = intents[0];
+    const settle = settled[0];
+    if (intent?.type === "tool_intent" && settle?.type === "tool_settled") {
+      expect(intent.effectId).toBe(settle.effectId);
+      expect(settle.result.effectId).toBe(settle.effectId);
+    }
+    expect(log.pendingEffects()).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@ import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutor } from "../tools/executor.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import { RepeatLoopDetector } from "./loop-detector.js";
-import { InMemoryEventLog } from "../log/event-log.js";
+import { InMemoryEventLog, type EventLog } from "../log/event-log.js";
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -17,6 +17,8 @@ export interface LoopDeps {
   loopThreshold?: number;
   /** Steering messages queued while the agent runs (Pi-style); drained before completing. */
   getSteeringMessages?: () => Promise<Message[]>;
+  /** Append-only event log; defaults to an in-memory log (M3). */
+  log?: EventLog;
 }
 
 /**
@@ -25,7 +27,7 @@ export interface LoopDeps {
  */
 export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termination> {
   const sessionId = randomUUID();
-  const log = new InMemoryEventLog();
+  const log = deps.log ?? new InMemoryEventLog();
   log.append({ type: "goal", message: { role: "user", content: goal } });
 
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
@@ -93,6 +95,7 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
     const effectId = randomUUID();
     log.append({ type: "tool_intent", call, effectId });
     const result = await deps.executor.run(call, ctx);
+    result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });
 
     if (turns >= deps.config.maxTurns) {
