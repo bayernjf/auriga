@@ -29,7 +29,7 @@ export interface FailureAnalysis {
  * Classify a run from its event log only — the log is the single source of
  * truth, so this stays replayable and registry-independent (M3 philosophy).
  */
-export function classifyFailure(events: LogEvent[]): FailureAnalysis {
+export function classifyFailure(events: readonly LogEvent[]): FailureAnalysis {
   const termEvent = events.find((e) => e.type === "termination");
   if (!termEvent) {
     return {

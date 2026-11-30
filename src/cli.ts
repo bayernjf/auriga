@@ -11,17 +11,29 @@ import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
 import { FileEventLog } from "./log/file-event-log.js";
+import { InMemoryEventLog } from "./log/event-log.js";
 import { CompressingAssembler } from "./context/compression.js";
 import { ModelSummarizer } from "./model/summarizer.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
+import type { RunCase } from "./eval/runner.js";
+import { BASELINE_EVAL_SET } from "./eval/eval-set.js";
+import { loadEvalSet } from "./eval/load.js";
+import { ModelProposalGenerator } from "./analysis/model-proposal.js";
+import type { ImprovementBudget } from "./improvement/budget.js";
+import { interactiveReviewer, type Ask } from "./approval/interactive.js";
+import { loadPromptFile, savePromptFile } from "./improvement/prompt-store.js";
+import { runImprove } from "./cli/improve.js";
 
 interface CliArgs {
   goal: string;
   nonInteractive: boolean;
+  improve: boolean;
   maxTurns: number;
   maxOutputTokens: number;
   logFile?: string;
+  promptFile: string;
+  evalSet?: string;
   compress?: number;
   resume?: boolean;
 }
@@ -33,24 +45,31 @@ function parseIntArg(value: string | undefined, fallback: number): number {
 
 function parseArgs(argv: string[]): CliArgs {
   let nonInteractive = false;
+  let improve = false;
   let maxTurns = 50;
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
+  let promptFile = ".auriga/prompt.json";
+  let evalSet: string | undefined;
   let compress: number | undefined;
   let resume = false;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-p" || a === "--print") nonInteractive = true;
+    else if (a === "--improve") improve = true;
     else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
     else if (a === "--log-file") logFile = argv[++i];
+    else if (a === "--prompt-file") promptFile = argv[++i] ?? promptFile;
+    else if (a === "--eval-set") evalSet = argv[++i];
     else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--resume") resume = true;
     else rest.push(a);
   }
-  const args: CliArgs = { goal: rest.join(" "), nonInteractive, maxTurns, maxOutputTokens };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, maxTurns, maxOutputTokens, promptFile };
   if (logFile !== undefined) args.logFile = logFile;
+  if (evalSet !== undefined) args.evalSet = evalSet;
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
   return args;
@@ -86,6 +105,34 @@ function makeModel(): { model: ModelAdapter; usingMock: boolean } {
 
   // 3) scripted demo.
   return { model: new MockAdapter(demoScript()), usingMock: true };
+}
+
+function makeRegistry(): MapToolRegistry {
+  const registry = new MapToolRegistry();
+  registry.register(readFileTool);
+  registry.register(writeFileTool);
+  registry.register(runShellTool);
+  return registry;
+}
+
+/**
+ * Build a RunCase bound to one system-prompt variant. Each eval case runs in its
+ * own isolated workspace (runEvalSet), so this only wires loop deps + prompt.
+ */
+function makeEvalRun(model: ModelAdapter, registry: MapToolRegistry, config: SessionConfig): (systemPrompt: string) => RunCase {
+  return (systemPrompt) => async (goal, workspace) => {
+    const log = new InMemoryEventLog();
+    const started = Date.now();
+    const term = await runAgentLoop(goal, {
+      assembler: new FullReplayAssembler(systemPrompt),
+      model,
+      registry,
+      executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
+      config: { cwd: workspace, maxTurns: config.maxTurns, maxOutputTokens: config.maxOutputTokens },
+      log,
+    });
+    return { term, events: [...log.events], elapsedMs: Date.now() - started };
+  };
 }
 
 /**
@@ -134,22 +181,78 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   }
 }
 
-async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
-  if (!args.goal && !args.resume) {
-    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--compress N] [--resume] <goal>\n");
+const IMPROVE_BUDGET: ImprovementBudget = {
+  maxRuns: 20,
+  maxTurnsPerRun: 50,
+  maxTotalElapsedMs: 5 * 60 * 1000,
+};
+
+async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: MapToolRegistry, usingMock: boolean): Promise<void> {
+  if (usingMock) {
+    process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (!args.logFile) {
+    process.stderr.write("--improve requires --log-file PATH (the failed run's event log).\n");
     process.exitCode = 2;
     return;
   }
 
-  const registry = new MapToolRegistry();
-  registry.register(readFileTool);
-  registry.register(writeFileTool);
-  registry.register(runShellTool);
+  const prompt = loadPromptFile(args.promptFile);
+  const cases = args.evalSet ? loadEvalSet(args.evalSet) : BASELINE_EVAL_SET;
+  const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
+  const makeRun = makeEvalRun(model, registry, config);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const ask: Ask = (question) => new Promise<string>((resolve) => rl.question(question, (answer) => resolve(answer)));
 
+  try {
+    const result = await runImprove({
+      logFile: args.logFile,
+      prompt,
+      propose: new ModelProposalGenerator(model),
+      cases,
+      makeRun,
+      reviewer: interactiveReviewer(ask),
+      budget: IMPROVE_BUDGET,
+    });
+
+    if (!result.failure.failed) {
+      process.stdout.write(`[improve] no failure to improve: termination reason "${result.failure.reason}"\n`);
+      return;
+    }
+
+    process.stdout.write(`\n[improve] proposal ${result.proposal?.id ?? ""} ${result.approved ? "approved" : "rejected"}\n`);
+    if (result.approved) {
+      savePromptFile(args.promptFile, prompt);
+      process.stdout.write(`[improve] applied prompt version ${result.appliedVersion ?? "?"} → ${args.promptFile}\n`);
+    } else {
+      process.stdout.write(`[improve] prompt unchanged\n`);
+    }
+    process.stdout.write(`[improve] passRateDelta=${result.diff?.passRateDelta ?? "n/a"} turnsDelta=${result.diff?.turnsDelta ?? "n/a"}\n`);
+  } finally {
+    rl.close();
+  }
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.goal && !args.resume && !args.improve) {
+    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--compress N] [--resume] <goal>\n");
+    process.exitCode = 2;
+    return;
+  }
+
+  const registry = makeRegistry();
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
-  const baseAssembler = new FullReplayAssembler();
+
+  if (args.improve) {
+    await runImproveCommand(args, model, registry, usingMock);
+    return;
+  }
+
+  const baseAssembler = new FullReplayAssembler(loadPromptFile(args.promptFile).current());
   const assembler = args.compress && !usingMock
     ? new CompressingAssembler(baseAssembler, {
         maxMessages: args.compress,
