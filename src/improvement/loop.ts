@@ -1,5 +1,5 @@
 import type { FailureAnalysis } from "../analysis/failure.js";
-import { proposePromptImprovement, type ImprovementProposal } from "../analysis/improvement.js";
+import { TemplateProposalGenerator, type ImprovementProposal, type ProposalGenerator } from "../analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../approval/gate.js";
 import { compareEval, runEvalSet, type EvalDiff, type EvalSuiteOptions, type RunCase } from "../eval/runner.js";
 import type { EvalCase } from "../eval/eval-set.js";
@@ -18,6 +18,8 @@ export interface SelfOptimizationDeps {
   runCandidate: RunCase;
   reviewer: Reviewer;
   budget: ImprovementBudget;
+  /** Proposal generator; defaults to the template-based one (LLM-aware later). */
+  propose?: ProposalGenerator;
 }
 
 export interface OptimizationResult {
@@ -34,7 +36,7 @@ export async function runSelfOptimization(
   deps: SelfOptimizationDeps,
   prompt: VersionedPrompt,
 ): Promise<OptimizationResult> {
-  const proposal = proposePromptImprovement(failure);
+  const proposal = await (deps.propose ?? new TemplateProposalGenerator()).generate(failure);
   const options: EvalSuiteOptions = { budget: deps.budget };
   const baseline = await runEvalSet(cases, deps.runBaseline, options);
   const candidate = await runEvalSet(cases, deps.runCandidate, options);
