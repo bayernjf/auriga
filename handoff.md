@@ -28,6 +28,7 @@
 | AU-17 | 素材补全：materials/zh|en 逐阶段对齐 | done | p1 | self | 补齐此前只做「迭代文档 + handoff」而漏掉的素材步骤：zh 补 6 份（M2 三护栏 / M3 日志驱动 / M4 持久化 / M5 压缩轮转 / M6 自优化闭环 / eval 集强化）并更新「设计过程」过期状态与待办；en 镜像 8 份（design-process / m0 / m2~m6 / eval-hardening）；另对称补 `docs/design/m2-implementation.md` + `m5-implementation.md`（`35c8a07`）。素材文件按约定 `materials/` 不追踪 | `materials/zh|en/`（不追踪）+ `docs/design/m{2,5}-implementation.md` | 2026-12-01 |
 | AU-18 | 提案生成接 LLM | done | p1 | self | `ProposalGenerator` 改为对象接口（`generate(failure)`）+ `TemplateProposalGenerator` 包装模板版；新增 `ModelProposalGenerator`（把失败分析喂给模型 → 要求只回 JSON → 解析 `summary`/`patch`，容 markdown fence，解析失败 fallback 模板）；`runSelfOptimization` 的 `SelfOptimizationDeps.propose` 可注入，默认模板；85 测试全绿（`1571355`） | `src/analysis/{improvement,model-proposal}.ts` + `src/improvement/loop.ts` + `tests/model-proposal.test.ts` | 2026-12-01 |
 | AU-19 | 人审门挂 CLI 交互（--improve 命令） | done | p1 | self | `interactiveReviewer(ask)` 注入提问函数、向人类展示 proposal+eval diff、读到 y/n 才返回；`prompt-store` 把 `VersionedPrompt` 历史落盘 JSON（`loadPromptFile`/`savePromptFile` + `restore`），默认 `.auriga/prompt.json`（`.gitignore` 加 `.auriga/`）；`runImprove` 编排「读失败日志→分类→提案→eval A/B→人审→沉淀」，candidate prompt 在提案后绑定；CLI 新增 `--improve`/`--prompt-file`，run 命令加载持久化 prompt，mock 模式拒绝；95 测试全绿（`3d9e91f` + `3dc34b2` + `56116e9`） | `src/approval/interactive.ts` + `src/improvement/prompt-store.ts` + `src/cli/improve.ts` + `src/cli.ts` + `tests/{prompt-store,interactive,improve}.test.ts` | 2026-12-01 |
+| AU-20 | eval 集外部化（SWE-bench 式独立集的承载机制） | done | p1 | self | 声明式 eval 集格式（version 1：`name`/`goal`/`setup.files`/`checks`）+ 校验 loader（`parseEvalSet`/`loadEvalSet`，坏 JSON/坏版本/缺字段/未知断言类型/非法正则都在加载期报错并带定位）+ 断言工具抽到 `asserts.ts`（消除 loader 循环依赖）+ 内置 `evals/baseline.json` 成为唯一事实来源（`BASELINE_EVAL_SET` 从它加载，代码默认集与磁盘集零漂移）+ CLI `--improve --eval-set PATH`；106 测试全绿（`8155290` + `8862e59` + `a8d16ef`）。足量真实任务集的内容扩充仍后置 | `src/eval/{types,asserts,load,eval-set}.ts` + `evals/baseline.json` + `src/cli.ts` + `tests/eval-load.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -42,6 +43,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：eval 集外部化（AU-20）——声明式 JSON eval 集格式（version 1）+ 校验 loader（坏输入加载期报错带定位）+ 内置 `evals/baseline.json` 成为唯一事实来源（`BASELINE_EVAL_SET` 从它加载）+ CLI `--improve --eval-set PATH`。106 测试全绿。足量真实任务集内容扩充后置。
 
 - 2026-12-01：人审门挂 CLI 交互（AU-19）——`--improve` 命令闭环：`interactiveReviewer` 交互式人审（y/n）+ `prompt-store` 把版本化 prompt 落盘 JSON（默认 `.auriga/prompt.json`）+ `runImprove` 编排「读失败日志→分类→提案→eval A/B→人审→沉淀」+ CLI `--improve`/`--prompt-file`（run 命令加载持久化 prompt，mock 拒绝）。95 测试全绿。
 
