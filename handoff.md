@@ -8,19 +8,19 @@
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
 |---|---|---|---|---|---|---|---|
-| AU-00 | 建仓：git init + 骨架 + 惯例 + GitHub public | closed | p1 | self | 已建仓 + 骨架（AGENTS/README/handoff/package/tsconfig/ci）+ GitHub public `bayernjf/auriga` | 仓内文件 | 2026-11-30 |
-| AU-01 | HR-02 定位拍板（通用 harness vs Personal） | closed | p1 | owner | 已拍板：先通用终端 coding agent harness，Personal 后置 | bayjf `docs/tier0/Tier0-auriga-PRD-初稿-2026-11-30.md` | 2026-11-30 |
-| AU-02 | HR-04 技术栈拍板（from scratch vs 开源二次开发） | closed | p1 | owner | 已拍板：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计 | 同上 | 2026-11-30 |
-| AU-03 | HR-03 与 agent-ops / zeus 边界 | closed | p2 | owner | 已拍板：auriga 为并列可选执行体，与第三方共存，不吸收 agent-ops/zeus | 同上 | 2026-11-30 |
-| AU-04 | HR-05 入口形态（CLI / IDE / ACP / MCP） | closed | p2 | owner | 已拍板：M1 先 CLI，IDE/ACP/MCP 后置 | 同上 | 2026-11-30 |
-| AU-05 | M1 最小闭环（agent loop + 工具调用 + 执行） | closed | p1 | self | M1 编码闭环完成：8 模块全落地，4 个英文原子 commit（`feat: core types/session` + `feat: tools` + `feat: model+loop` + `feat: cli`），typecheck+test+build 全绿（15 测试），CLI 冒烟通过（读 README→写文件→跑命令→完成，4 轮退出 0） | `src/` + `tests/` + `dist/cli.js` | 2026-11-30 |
-| AU-06 | M0 参考研究（各开源 harness 架构对照） | closed | p1 | self | 收口：精读 pi/codex/dsh/agnes/hermes/opencode（共 8 仓深读），5 项新洞察（截断 fail/steering/effect sandwich/session-log 驱动/compression rotation）落 bayjf M0 文档 + auriga `docs/references/borrowed-design-points.md`；openclaw 对照价值低暂不纳入 | bayjf `docs/tier0/` + auriga `docs/references/` | 2026-12-01 |
-| AU-07 | 参考仓就位（fork + 本地克隆） | closed | p1 | self | 9 个开源参照全部 fork 到 bayernjf 并克隆到 `/Users/jiangfeng/000mycodes-fork`；Claude Code 公开壳仓已克隆；Codex/Gemini CLI/Aider/Claude Code 壳仓 SHA 与上游一致，Pi/Hermes/DSH/AGH 为旧克隆待刷新 | `docs/tier0/Tier0-auriga-参考项目清单-2026-11-30.md` @bayjf | 2026-11-30 |
-| AU-08 | HR-08 RSI 长期定位（递归自我改进） | closed | p1 | owner | 已拍板：auriga 最终形态 = RSI AI Agent（最重要）；M1 只做 loop 递归原语，严格 RSI 依赖证据/eval/回滚/审批门（M3/M4/M6）；设计预留证据埋点+可配置上限+协议扩展点 | `docs/prd/PRD.md` + bayjf DISCUSSIONS §10 | 2026-11-30 |
-| AU-09 | 架构决策矩阵（可扩展/插件化/RSI 议题敲定） | closed | p1 | owner | 13 项议题矩阵落 `docs/design/architecture.md`；新增 ADR-0005（插件边界）/0006（协议栈）/0007（记忆-Dream 分层）；知识库/Dream/Skill/沙箱/ACP 后置并留扩展点，A2A 不做 | `docs/design/architecture.md` + `docs/decisions/` | 2026-11-30 |
-| AU-10 | RSI 实现路径 + 剩余讨论点补录 | closed | p1 | owner | RSI 五层改进对象 + 6 步自优化闭环 + 四门槛落 `docs/design/rsi.md` + ADR-0008；架构矩阵补 8 项通用议题（会话恢复/错误处理/遥测/密钥/插件分发/测试/流式/多语言） | `docs/design/rsi.md` + `docs/design/architecture.md` | 2026-11-30 |
-| AU-11 | M2 三护栏（截断 fail / steering / model-hub 真跑） | closed | p1 | self | 方向②三件事全落地：M2-1 截断 fail（`finishReason==="length"` 不执行 tool call，`4a91ba2`）、M2-2 steering 队列（loop 层 `getSteeringMessages` `08d3549` + CLI 运行中注入/跑完追加 `fe082f7`）、M2-3 model-hub 真跑（ModelHubAdapter 拉 `/pub/v1/models` 解析上游后直连 `4bc99c6`）；typecheck+test+build 全绿（21 测试），真跑 `doubao-seed-evolving` 输出 OK | `src/` + `tests/` | 2026-12-01 |
-| AU-12 | M3 session-log 驱动 loop + effect sandwich | closed | p1 | self | M3 四步全落地：M3-1 事件日志（`src/log/` InMemoryEventLog + replay + pendingEffects，`361c8b6`）、M3-2 loop 重构为无状态 driver（`be30d87`）、M3-3 effect sandwich（`ToolResult.effectId` 独立 UUID + intent/settled 成对 + 可注入日志 `b67084c`）、M3-4 验证+文档；26 测试全绿，真跑 `doubao-seed-evolving` 输出 OK 不回归 | `src/log/` + `src/loop/loop.ts` + `tests/` | 2026-12-01 |
+| AU-00 | 建仓：git init + 骨架 + 惯例 + GitHub public | done | p1 | self | 已建仓 + 骨架（AGENTS/README/handoff/package/tsconfig/ci）+ GitHub public `bayernjf/auriga` | 仓内文件 | 2026-11-30 |
+| AU-01 | HR-02 定位拍板（通用 harness vs Personal） | done | p1 | owner | 已拍板：先通用终端 coding agent harness，Personal 后置 | bayjf `docs/tier0/Tier0-auriga-PRD-初稿-2026-11-30.md` | 2026-11-30 |
+| AU-02 | HR-04 技术栈拍板（from scratch vs 开源二次开发） | done | p1 | owner | 已拍板：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计 | 同上 | 2026-11-30 |
+| AU-03 | HR-03 与 agent-ops / zeus 边界 | done | p2 | owner | 已拍板：auriga 为并列可选执行体，与第三方共存，不吸收 agent-ops/zeus | 同上 | 2026-11-30 |
+| AU-04 | HR-05 入口形态（CLI / IDE / ACP / MCP） | done | p2 | owner | 已拍板：M1 先 CLI，IDE/ACP/MCP 后置 | 同上 | 2026-11-30 |
+| AU-05 | M1 最小闭环（agent loop + 工具调用 + 执行） | done | p1 | self | M1 编码闭环完成：8 模块全落地，4 个英文原子 commit（`feat: core types/session` + `feat: tools` + `feat: model+loop` + `feat: cli`），typecheck+test+build 全绿（15 测试），CLI 冒烟通过（读 README→写文件→跑命令→完成，4 轮退出 0） | `src/` + `tests/` + `dist/cli.js` | 2026-11-30 |
+| AU-06 | M0 参考研究（各开源 harness 架构对照） | done | p1 | self | 收口：精读 pi/codex/dsh/agnes/hermes/opencode（共 8 仓深读），5 项新洞察（截断 fail/steering/effect sandwich/session-log 驱动/compression rotation）落 bayjf M0 文档 + auriga `docs/references/borrowed-design-points.md`；openclaw 对照价值低暂不纳入 | bayjf `docs/tier0/` + auriga `docs/references/` | 2026-12-01 |
+| AU-07 | 参考仓就位（fork + 本地克隆） | done | p1 | self | 9 个开源参照全部 fork 到 bayernjf 并克隆到 `/Users/jiangfeng/000mycodes-fork`；Claude Code 公开壳仓已克隆；Codex/Gemini CLI/Aider/Claude Code 壳仓 SHA 与上游一致，Pi/Hermes/DSH/AGH 为旧克隆待刷新 | `docs/tier0/Tier0-auriga-参考项目清单-2026-11-30.md` @bayjf | 2026-11-30 |
+| AU-08 | HR-08 RSI 长期定位（递归自我改进） | done | p1 | owner | 已拍板：auriga 最终形态 = RSI AI Agent（最重要）；M1 只做 loop 递归原语，严格 RSI 依赖证据/eval/回滚/审批门（M3/M4/M6）；设计预留证据埋点+可配置上限+协议扩展点 | `docs/prd/PRD.md` + bayjf DISCUSSIONS §10 | 2026-11-30 |
+| AU-09 | 架构决策矩阵（可扩展/插件化/RSI 议题敲定） | done | p1 | owner | 13 项议题矩阵落 `docs/design/architecture.md`；新增 ADR-0005（插件边界）/0006（协议栈）/0007（记忆-Dream 分层）；知识库/Dream/Skill/沙箱/ACP 后置并留扩展点，A2A 不做 | `docs/design/architecture.md` + `docs/decisions/` | 2026-11-30 |
+| AU-10 | RSI 实现路径 + 剩余讨论点补录 | done | p1 | owner | RSI 五层改进对象 + 6 步自优化闭环 + 四门槛落 `docs/design/rsi.md` + ADR-0008；架构矩阵补 8 项通用议题（会话恢复/错误处理/遥测/密钥/插件分发/测试/流式/多语言） | `docs/design/rsi.md` + `docs/design/architecture.md` | 2026-11-30 |
+| AU-11 | M2 三护栏（截断 fail / steering / model-hub 真跑） | done | p1 | self | 方向②三件事全落地：M2-1 截断 fail（`finishReason==="length"` 不执行 tool call，`4a91ba2`）、M2-2 steering 队列（loop 层 `getSteeringMessages` `08d3549` + CLI 运行中注入/跑完追加 `fe082f7`）、M2-3 model-hub 真跑（ModelHubAdapter 拉 `/pub/v1/models` 解析上游后直连 `4bc99c6`）；typecheck+test+build 全绿（21 测试），真跑 `doubao-seed-evolving` 输出 OK | `src/` + `tests/` | 2026-12-01 |
+| AU-12 | M3 session-log 驱动 loop + effect sandwich | done | p1 | self | M3 四步全落地：M3-1 事件日志（`src/log/` InMemoryEventLog + replay + pendingEffects，`361c8b6`）、M3-2 loop 重构为无状态 driver（`be30d87`）、M3-3 effect sandwich（`ToolResult.effectId` 独立 UUID + intent/settled 成对 + 可注入日志 `b67084c`）、M3-4 验证+文档；26 测试全绿，真跑 `doubao-seed-evolving` 输出 OK 不回归 | `src/log/` + `src/loop/loop.ts` + `tests/` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
