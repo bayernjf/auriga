@@ -1,25 +1,28 @@
 import { randomUUID } from "node:crypto";
 import type { ModelAdapter } from "../model/adapter.js";
+import { DEFAULT_IMPROVEMENT_STRATEGY, type ImprovementStrategy } from "../improvement/strategy.js";
 import type { FailureAnalysis } from "./failure.js";
 import { proposePromptImprovement, type ImprovementProposal, type ProposalGenerator } from "./improvement.js";
 
 /**
  * LLM-authored prompt improvement (ADR-0008 step ④, the real version): feed
  * the failure analysis to the model and parse a JSON proposal. Falls back to
- * the template generator when the model output cannot be parsed, so the loop
- * still yields a usable proposal.
+ * the (injectable) strategy generator when the model output cannot be parsed,
+ * so the loop still yields a usable proposal.
  */
 export class ModelProposalGenerator implements ProposalGenerator {
   private model: ModelAdapter;
+  private strategy: ImprovementStrategy;
 
-  constructor(model: ModelAdapter) {
+  constructor(model: ModelAdapter, strategy: ImprovementStrategy = DEFAULT_IMPROVEMENT_STRATEGY) {
     this.model = model;
+    this.strategy = strategy;
   }
 
   async generate(failure: FailureAnalysis): Promise<ImprovementProposal> {
     const resp = await this.model.generate([{ role: "user", content: buildPrompt(failure) }], []);
     const parsed = parseProposalJson(resp.content);
-    if (!parsed) return proposePromptImprovement(failure);
+    if (!parsed) return proposePromptImprovement(failure, randomUUID(), new Date(), this.strategy);
     return {
       id: randomUUID(),
       kind: "system_prompt",
