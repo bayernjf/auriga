@@ -10,6 +10,7 @@ import { runShellTool } from "./tools/builtin/run-shell.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
+import { FileEventLog } from "./log/file-event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 
@@ -18,6 +19,7 @@ interface CliArgs {
   nonInteractive: boolean;
   maxTurns: number;
   maxOutputTokens: number;
+  logFile?: string;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -29,15 +31,19 @@ function parseArgs(argv: string[]): CliArgs {
   let nonInteractive = false;
   let maxTurns = 50;
   let maxOutputTokens = 8000;
+  let logFile: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-p" || a === "--print") nonInteractive = true;
     else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
+    else if (a === "--log-file") logFile = argv[++i];
     else rest.push(a);
   }
-  return { goal: rest.join(" "), nonInteractive, maxTurns, maxOutputTokens };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, maxTurns, maxOutputTokens };
+  if (logFile !== undefined) args.logFile = logFile;
+  return args;
 }
 
 /** Scripted demo used when no model env is configured (mock-first M1). */
@@ -121,7 +127,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal) {
-    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] [--log-file PATH] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -140,6 +146,7 @@ async function main(): Promise<void> {
     executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
     config,
   };
+  if (args.logFile) deps.log = FileEventLog.create(args.logFile);
 
   if (args.nonInteractive) {
     const term = await runAgentLoop(args.goal, deps);
