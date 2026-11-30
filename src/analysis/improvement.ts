@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { FailureAnalysis, FailureCategory } from "./failure.js";
+import {
+  DEFAULT_IMPROVEMENT_STRATEGY,
+  EMPTY_DIRECTIVE,
+  type ImprovementStrategy,
+} from "../improvement/strategy.js";
 
 /** What an improvement changes (ADR-0008 step ④, wide-RSI scope). */
 export type ImprovementKind = "system_prompt" | "add_tool" | "add_skill";
@@ -21,41 +26,19 @@ export interface ProposalGenerator {
   generate(failure: FailureAnalysis): Promise<ImprovementProposal>;
 }
 
-const PROMPT_DIRECTIVES: Record<FailureCategory, { summary: string; patch: string }> = {
-  success: { summary: "no change", patch: "" },
-  tool_missing: {
-    summary: "ground the model in the available tool set",
-    patch: "Before calling a tool, confirm it exists in the available tool list; never invent tool names.",
-  },
-  permission: {
-    summary: "prefer allowed tools",
-    patch: "Prefer tools that are allowed; do not attempt blocked operations.",
-  },
-  context_lost: {
-    summary: "keep outputs compact and summarize early",
-    patch: "Keep outputs short and prefer concise edits so the context window is not exhausted.",
-  },
-  model_capability: {
-    summary: "recover from non-progress",
-    patch: "If the same state repeats, stop and state what is blocking progress instead of retrying.",
-  },
-  prompt_insufficient: {
-    summary: "clarify the goal",
-    patch: "Restate the goal and its acceptance criteria before acting.",
-  },
-  unknown: { summary: "inspect before changing", patch: "" },
-};
-
 /**
  * Template-based proposal generator for the prompt kind. The mechanism is
  * real; richer proposal generation (LLM-authored) lives in model-proposal.ts.
+ * The strategy is injectable so a caller can swap the improvement policy
+ * (L4 "change the strategy") without touching the loop.
  */
 export function proposePromptImprovement(
   failure: FailureAnalysis,
   id: string = randomUUID(),
   now: Date = new Date(),
+  strategy: ImprovementStrategy = DEFAULT_IMPROVEMENT_STRATEGY,
 ): ImprovementProposal {
-  const d = PROMPT_DIRECTIVES[failure.category];
+  const d = strategy.directives[failure.category] ?? strategy.directives.unknown ?? EMPTY_DIRECTIVE;
   return {
     id,
     kind: "system_prompt",
@@ -69,7 +52,13 @@ export function proposePromptImprovement(
 
 /** Template generator wrapped behind the ProposalGenerator interface. */
 export class TemplateProposalGenerator implements ProposalGenerator {
+  private strategy: ImprovementStrategy;
+
+  constructor(strategy: ImprovementStrategy = DEFAULT_IMPROVEMENT_STRATEGY) {
+    this.strategy = strategy;
+  }
+
   async generate(failure: FailureAnalysis): Promise<ImprovementProposal> {
-    return proposePromptImprovement(failure);
+    return proposePromptImprovement(failure, randomUUID(), new Date(), this.strategy);
   }
 }
