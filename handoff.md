@@ -22,6 +22,7 @@
 | AU-11 | M2 三护栏（截断 fail / steering / model-hub 真跑） | done | p1 | self | 方向②三件事全落地：M2-1 截断 fail（`finishReason==="length"` 不执行 tool call，`4a91ba2`）、M2-2 steering 队列（loop 层 `getSteeringMessages` `08d3549` + CLI 运行中注入/跑完追加 `fe082f7`）、M2-3 model-hub 真跑（ModelHubAdapter 拉 `/pub/v1/models` 解析上游后直连 `4bc99c6`）；typecheck+test+build 全绿（21 测试），真跑 `doubao-seed-evolving` 输出 OK | `src/` + `tests/` | 2026-12-01 |
 | AU-12 | M3 session-log 驱动 loop + effect sandwich | done | p1 | self | M3 四步全落地：M3-1 事件日志（`src/log/` InMemoryEventLog + replay + pendingEffects，`361c8b6`）、M3-2 loop 重构为无状态 driver（`be30d87`）、M3-3 effect sandwich（`ToolResult.effectId` 独立 UUID + intent/settled 成对 + 可注入日志 `b67084c`）、M3-4 验证+文档；26 测试全绿，真跑 `doubao-seed-evolving` 输出 OK 不回归 | `src/log/` + `src/loop/loop.ts` + `tests/` | 2026-12-01 |
 | AU-13 | M4 会话持久化与恢复（落盘 / 压缩 / resume） | done | p1 | self | M4 三步全落地：M4-1 日志落盘（FileEventLog JSONL + CLI `--log-file`，`5371fc1`）、M4-2 上下文压缩（CompressingAssembler + ModelSummarizer + CLI `--compress`，`ff8663d`）、M4-3 resume reconcile（resumeAgentLoop 重启未 settle effect + CLI `--resume`，`b96576d`）；36 测试全绿，resume 冒烟（echo resumed-effect）通过 | `src/log/file-event-log.ts` + `src/context/compression.ts` + `src/loop/loop.ts` + `tests/` | 2026-12-01 |
+| AU-14 | M5 日志 compaction + rotation | done | p1 | self | M5 两步落地：M5-1 日志 compaction（compaction 事件 + compactLog 派生 + replay 支持，`a06b0ae`）、M5-2 FileEventLog rotation（rotate 归档 parent 文件 + child 保留 + parent 标记，`5114a0f`）；40 测试全绿 | `src/log/events.ts` + `src/log/event-log.ts` + `src/log/file-event-log.ts` + `tests/` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -37,6 +38,7 @@
 
 ## 最近变更
 
+- 2026-12-01：M5 落地（AU-14）——日志 compaction + rotation：`compactLog` 把早期事件压成 compaction 事件（结果入日志、可审计），`FileEventLog.rotate` 归档 parent 文件 + 保留 compacted child + parent 标记。40 测试全绿。SQLite/WAL 仍后置。
 - 2026-12-01：M4 落地（AU-13）——会话持久化与恢复：①日志落盘（FileEventLog JSONL + `--log-file`）；②上下文压缩（CompressingAssembler + ModelSummarizer + `--compress`，build 改 async）；③resume reconcile（resumeAgentLoop 重启未 settle effect + `--resume --log-file`）。36 测试全绿，resume 冒烟通过。日志 rotation（parent→child 文件）与 SQLite/WAL 仍后置。
 - 2026-12-01：M3 落地（AU-12）——session-log 驱动 loop + effect sandwich：`src/log/` 事件日志（append-only + replay + pendingEffects）；loop 重构为无状态 driver（行为不回归）；`ToolResult.effectId` 独立 UUID 实现 intent/settled 成对。26 测试全绿，真跑 `doubao-seed-evolving` 输出 OK。日志落盘（SQLite/WAL）、compression rotation、resume reconcile 后置到 M4。
 - 2026-12-01：M2 三护栏收口（AU-11）——方向②三件事全部落地：①截断 fail（模型输出 token 截断时不执行 tool call、回喂 error 让模型重发，`4a91ba2`）；②steering 队列（loop 层 `getSteeringMessages` 在无 tool call 时 drain，`08d3549`；CLI 升级为运行中注入 + 跑完追加，`fe082f7`）；③model-hub 真跑（ModelHubAdapter：带 project token 拉 `/pub/v1/models` 解析上游 base_url/api_key 后直连 OpenAI 协议，`4bc99c6`）。21 测试全绿，真跑 `doubao-seed-evolving` 输出 OK（1 轮完成）。
