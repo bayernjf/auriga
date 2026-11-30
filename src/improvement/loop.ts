@@ -1,0 +1,45 @@
+import type { FailureAnalysis } from "../analysis/failure.js";
+import { proposePromptImprovement, type ImprovementProposal } from "../analysis/improvement.js";
+import { reviewAndApply, type Approval, type Reviewer } from "../approval/gate.js";
+import { compareEval, runEvalSet, type EvalDiff, type RunCase } from "../eval/runner.js";
+import type { EvalCase } from "../eval/eval-set.js";
+import type { ImprovementBudget } from "./budget.js";
+import type { VersionedPrompt } from "./versioned-prompt.js";
+
+/**
+ * End-to-end self-optimization orchestration (ADR-0008 step ②–⑥):
+ * classify is done by the caller, then propose → eval A/B → review → apply.
+ * Baseline and candidate run functions are injected so the loop stays testable
+ * and each side binds the prompt variant it should exercise.
+ */
+
+export interface SelfOptimizationDeps {
+  runBaseline: RunCase;
+  runCandidate: RunCase;
+  reviewer: Reviewer;
+  budget: ImprovementBudget;
+}
+
+export interface OptimizationResult {
+  proposal: ImprovementProposal;
+  diff: EvalDiff;
+  approval: Approval;
+  /** Version applied when approved; absent when rejected. */
+  appliedVersion?: number;
+}
+
+export async function runSelfOptimization(
+  failure: FailureAnalysis,
+  cases: EvalCase[],
+  deps: SelfOptimizationDeps,
+  prompt: VersionedPrompt,
+): Promise<OptimizationResult> {
+  const proposal = proposePromptImprovement(failure);
+  const baseline = await runEvalSet(cases, deps.runBaseline, deps.budget);
+  const candidate = await runEvalSet(cases, deps.runCandidate, deps.budget);
+  const diff = compareEval(baseline, candidate);
+  const outcome = await reviewAndApply(proposal, diff, deps.reviewer, prompt);
+  const result: OptimizationResult = { proposal, diff, approval: outcome.approval };
+  if (outcome.appliedVersion !== undefined) result.appliedVersion = outcome.appliedVersion;
+  return result;
+}
