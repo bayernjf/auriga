@@ -13,13 +13,19 @@
 | AU-02 | HR-04 技术栈拍板（from scratch vs 开源二次开发） | closed | p1 | owner | 已拍板：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计 | 同上 | 2026-11-30 |
 | AU-03 | HR-03 与 agent-ops / zeus 边界 | closed | p2 | owner | 已拍板：auriga 为并列可选执行体，与第三方共存，不吸收 agent-ops/zeus | 同上 | 2026-11-30 |
 | AU-04 | HR-05 入口形态（CLI / IDE / ACP / MCP） | closed | p2 | owner | 已拍板：M1 先 CLI，IDE/ACP/MCP 后置 | 同上 | 2026-11-30 |
-| AU-05 | M1 最小闭环（agent loop + 工具调用 + 执行） | in_progress | p1 | self | 已立项，范围见 PRD §9；M0 研究先行 | `src/` `tests/` | 2026-11-30 |
-| AU-06 | M0 参考研究（各开源 harness 架构对照） | in_progress | p1 | self | 通读 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 的 loop/工具协议，产取舍笔记 | bayjf `docs/tier0/` | 2026-11-30 |
+| AU-05 | M1 最小闭环（agent loop + 工具调用 + 执行） | in_progress | p1 | self | M1 已拆 8 模块（types/Session/Tool 注册表/执行器/ModelAdapter/loop/CLI/死循环保护测试），设计落 `docs/design/agent-loop.md`；四条 loop 决策固化 ADR-0001~0004；待 loop 检测器拍板后进 Step 4 编码 | `docs/design/agent-loop.md` | 2026-11-30 |
+| AU-06 | M0 参考研究（各开源 harness 架构对照） | in_progress | p1 | self | 首版草稿已落 bayjf `Tier0-auriga-M0-参考研究-2026-11-30.md`（深读 Aider/Gemini CLI，结构扫描 pi/codex/dsh/agnes/hermes）；借鉴点+license 落 `docs/references/borrowed-design-points.md`；待深读 5 仓 | bayjf `docs/tier0/` | 2026-11-30 |
+| AU-07 | 参考仓就位（fork + 本地克隆） | closed | p1 | self | 9 个开源参照全部 fork 到 bayernjf 并克隆到 `/Users/jiangfeng/000mycodes-fork`；Claude Code 公开壳仓已克隆；Codex/Gemini CLI/Aider/Claude Code 壳仓 SHA 与上游一致，Pi/Hermes/DSH/AGH 为旧克隆待刷新 | `docs/tier0/Tier0-auriga-参考项目清单-2026-11-30.md` @bayjf | 2026-11-30 |
+| AU-08 | HR-08 RSI 长期定位（递归自我改进） | closed | p1 | owner | 已拍板：auriga 最终形态 = RSI AI Agent（最重要）；M1 只做 loop 递归原语，严格 RSI 依赖证据/eval/回滚/审批门（M3/M4/M6）；设计预留证据埋点+可配置上限+协议扩展点 | `docs/prd/PRD.md` + bayjf DISCUSSIONS §10 | 2026-11-30 |
+| AU-09 | 架构决策矩阵（可扩展/插件化/RSI 议题敲定） | closed | p1 | owner | 13 项议题矩阵落 `docs/design/architecture.md`；新增 ADR-0005（插件边界）/0006（协议栈）/0007（记忆-Dream 分层）；知识库/Dream/Skill/沙箱/ACP 后置并留扩展点，A2A 不做 | `docs/design/architecture.md` + `docs/decisions/` | 2026-11-30 |
+| AU-10 | RSI 实现路径 + 剩余讨论点补录 | closed | p1 | owner | RSI 五层改进对象 + 6 步自优化闭环 + 四门槛落 `docs/design/rsi.md` + ADR-0008；架构矩阵补 8 项通用议题（会话恢复/错误处理/遥测/密钥/插件分发/测试/流式/多语言） | `docs/design/rsi.md` + `docs/design/architecture.md` | 2026-11-30 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
 
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研，反转 PD-9），命名 Auriga（npm `@bayjf/auriga`）。
+- **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；M1 只做 loop 递归原语，严格 RSI 依赖证据/eval/回滚/审批门，现在起设计预留证据埋点 + 可配置上限 + 协议扩展点。
+- **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store），loop 内核一等公民；MCP 向下 / ACP 向上 / A2A 不做；记忆四层 + Dream 后置到 M3 之后。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
 - 技术栈：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计（HR-04）。
 - 边界：auriga 为并列可选执行体，与第三方共存，不吸收 agent-ops/zeus（HR-03）。
@@ -28,5 +34,16 @@
 
 ## 最近变更
 
+- 2026-11-30：两决策点拍板——loop 检测器纳入 M1（ADR-0003 补护栏，连续 3 轮相同强停）；ModelAdapter 走 mock-first（M1 先 mock 跑通，model-hub 后接）。设计阶段全部收口，可进 Step 4 编码。
+- 2026-11-30：M1 实现方案（施工图）落 `docs/design/m1-implementation.md`——工程脚手架（零运行时依赖）/ 内置 3 工具语义（路径安全）/ CLI 最小形态 / ModelAdapter mock-first / loop 检测器方案（待拍板）/ commit 切分。
+- 2026-11-30：插件系统设计落 `docs/design/plugin-system.md`（ADR-0005 实现细则）——三层分层（进程内插件/MCP 总线/Skill 知识包）+ Plugin/PluginHost/Hook 接口 + 贡献点生命周期 + 加载发现 + 安全边界 + 与 RSI 关系。
+- 2026-11-30：M1 任务拆分（Step 3，AU-05）——拆 8 模块（types/Session/Tool 注册表/执行器/ModelAdapter/loop/CLI/死循环保护测试），含接口、依赖、验收，落 `docs/design/agent-loop.md`。唯一待拍板：loop 检测器是否纳入 M1。
+- 2026-11-30：RSI 实现路径（AU-10）——五层改进对象 + 6 步自优化闭环 + 四门槛（eval 独立/回滚/审批/预算硬停）落 `docs/design/rsi.md` + ADR-0008；架构矩阵补 8 项通用议题（会话恢复/错误处理/遥测/密钥/插件分发/测试/流式/多语言）。最大开放项：eval 集怎么造。
+- 2026-11-30：架构决策矩阵（AU-09）——13 项议题（插件化/知识库/记忆/Dream/上下文管理/工具调用/沙箱/MCP/ACP/A2A/Skill/证据/模型）全摊开敲定，落 `docs/design/architecture.md`；新增 ADR-0005（插件边界）/0006（协议栈）/0007（记忆-Dream 分层）。核心：薄内核+扩展点注册表、MCP 向下/ACP 向上/A2A 不做、记忆四层 + Dream 后置到 M3 之后。
+- 2026-11-30：HR-08 拍板（AU-08）——auriga 长期定位 = RSI AI Agent（递归自我改进），确立为"最重要的一点"；正式 PRD 落 `docs/prd/PRD.md`，bayjf PRD 初稿 / DISCUSSIONS §10 同步。
+- 2026-11-30：M0 首版草稿（AU-06）——bayjf `Tier0-auriga-M0-参考研究-2026-11-30.md`（深读 Aider/Gemini CLI；结构扫描 pi/codex/dsh/agnes/hermes）；采纳借鉴点 + license 归属落 `docs/references/borrowed-design-points.md`。关键发现：建议在 ADR-0003 补"重复内容检测器"护栏。
+- 2026-11-30：M1 四条 loop 决策固化 ADR（AU-05）——`docs/decisions/` 新建 ADR 索引 + ADR-0001（全量回喂）/ ADR-0002（串行 tool call，协议预留并行）/ ADR-0003（MAX_TURNS=50，可配置）/ ADR-0004（输出截断 8K，留头尾，可配置）。
+- 2026-11-30：参考仓就位（AU-07）。9 个开源 harness 全部 fork 到 `bayernjf/` 并克隆到 `/Users/jiangfeng/000mycodes-fork`（Pi、Hermes、DSH、AGH、OpenCode、Codex、Gemini CLI、Aider、OpenClaw）；Claude Code 公开壳仓单独克隆；台账见 bayjf `docs/tier0/Tier0-auriga-参考项目清单-2026-11-30.md`。
+- 2026-11-30：建文档骨架——工程文档 `docs/{prd,design,decisions,iteration,references}/`（git 追踪，`.gitkeep` 占位）；个人素材 `materials/{zh,en}/`（`.gitignore` 已加 `materials/`，不追踪）。
 - 2026-11-30：HR-02/03/04/05 拍板 + PRD 初稿落 bayjf（`docs/tier0/Tier0-auriga-PRD-初稿-2026-11-30.md`）。M1 立项，M0 参考研究先行。
 - 2026-11-30：建仓。git init + 骨架 + 惯例（AGENTS/README/handoff/package/tsconfig/ci）；GitHub public `bayernjf/auriga`（默认分支 main，工作分支 dev）。M1 未开工。

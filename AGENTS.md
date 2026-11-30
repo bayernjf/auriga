@@ -6,11 +6,11 @@
 
 - 自有 Harness：大模型 + 工具调用循环 + 终端/文件系统/浏览器执行的执行引擎（对标 Claude Code / Codex / OpenCode / 豆包 CLI）。
 - 分类 **Tier 0**（自研，2026-11-30 反转 PD-9 由「先不自研」改为「自研」）。
-- 具体定位（HR-02）、技术栈起点（HR-04）、与 agent-ops/zeus 边界（HR-03）、入口形态（HR-05）待 owner 拍板，讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
+- HR-01～HR-08 已全部拍板：自研（Tier 0）/ 通用终端 coding agent harness / 并列可选执行体与第三方共存 / from scratch 全自研 / M1 先 CLI / 命名 Auriga（npm `@bayjf/auriga`）/ 已建仓 / 长期定位 = RSI AI Agent（递归自我改进，最重要）。决策寄存器见 bayjf `docs/tier0/DISCUSSIONS.md` §10，正式 PRD 见 `docs/prd/PRD.md`。
 
 ## 硬边界
 
-- 定位为**执行引擎层**，不吸收 agent-ops（控制面）/ zeus（编排）——边界 HR-03 待定。
+- 定位为**执行引擎层**，不吸收 agent-ops（控制面）/ zeus（编排）——已拍板（HR-03）。
 - 禁止把密钥 / token / cookie 写进仓库。
 - 默认不联网；需要联网的能力由调用方显式配置。
 
@@ -19,6 +19,13 @@
 - Node ≥ 22，ESM，import 路径带 `.js` 后缀。
 - TypeScript 严格全开：`strict` / `noUncheckedIndexedAccess` / `exactOptionalPropertyTypes` / `noUnusedLocals` / `noUnusedParameters`。
 - 命令格式 / 模型变化必须同步 `README.md` 与 `handoff.md`。
+
+## 文档与素材
+
+- 工程文档（git 追踪）：`docs/{prd,design,decisions,iteration,references}/`。
+  - `prd/` 正式 PRD；`design/` 架构决策矩阵与 RSI 实现路径；`decisions/` ADR；`iteration/` 开发过程与迭代路线；`references/` 借鉴点与 license 归属。
+- 个人素材（**不追踪**，`.gitignore` 已忽略 `materials/`）：`materials/zh/`（中文）、`materials/en/`（英文）。
+- **每次设计方案落地**，同步做两件事：① 在 `docs/iteration/` 记录开发过程与迭代路线；② 整理成素材落 `materials/{zh,en}/`。
 
 ## 验证门
 
