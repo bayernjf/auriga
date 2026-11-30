@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-11-30
+> 最近同步：2026-12-01
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -19,6 +19,7 @@
 | AU-08 | HR-08 RSI 长期定位（递归自我改进） | closed | p1 | owner | 已拍板：auriga 最终形态 = RSI AI Agent（最重要）；M1 只做 loop 递归原语，严格 RSI 依赖证据/eval/回滚/审批门（M3/M4/M6）；设计预留证据埋点+可配置上限+协议扩展点 | `docs/prd/PRD.md` + bayjf DISCUSSIONS §10 | 2026-11-30 |
 | AU-09 | 架构决策矩阵（可扩展/插件化/RSI 议题敲定） | closed | p1 | owner | 13 项议题矩阵落 `docs/design/architecture.md`；新增 ADR-0005（插件边界）/0006（协议栈）/0007（记忆-Dream 分层）；知识库/Dream/Skill/沙箱/ACP 后置并留扩展点，A2A 不做 | `docs/design/architecture.md` + `docs/decisions/` | 2026-11-30 |
 | AU-10 | RSI 实现路径 + 剩余讨论点补录 | closed | p1 | owner | RSI 五层改进对象 + 6 步自优化闭环 + 四门槛落 `docs/design/rsi.md` + ADR-0008；架构矩阵补 8 项通用议题（会话恢复/错误处理/遥测/密钥/插件分发/测试/流式/多语言） | `docs/design/rsi.md` + `docs/design/architecture.md` | 2026-11-30 |
+| AU-11 | M2 三护栏（截断 fail / steering / model-hub 真跑） | closed | p1 | self | 方向②三件事全落地：M2-1 截断 fail（`finishReason==="length"` 不执行 tool call，`4a91ba2`）、M2-2 steering 队列（`LoopDeps.getSteeringMessages` + CLI 交互式 REPL，`08d3549`）、M2-3 model-hub 真跑（ModelHubAdapter 拉 `/pub/v1/models` 解析上游后直连，`4bc99c6`）；typecheck+test+build 全绿（21 测试），真跑 `doubao-seed-evolving` 输出 OK | `src/` + `tests/` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -34,6 +35,7 @@
 
 ## 最近变更
 
+- 2026-12-01：M2 三护栏收口（AU-11）——方向②三件事全部落地：①截断 fail（模型输出 token 截断时不执行 tool call、回喂 error 让模型重发，`4a91ba2`）；②steering 队列（loop 层 `getSteeringMessages` 在无 tool call 时 drain + CLI 交互式 REPL，`08d3549`）；③model-hub 真跑（ModelHubAdapter：带 project token 拉 `/pub/v1/models` 解析上游 base_url/api_key 后直连 OpenAI 协议，`4bc99c6`）。21 测试全绿，真跑 `doubao-seed-evolving` 输出 OK（1 轮完成）。
 - 2026-12-01：M0 参考研究收口（Step 2，AU-06）——精读 pi/codex/dsh/agnes/hermes/opencode，8 仓深读闭环；5 项新洞察：Pi 截断 tool call 直接 fail（M2）、steering/follow-up 队列（M2）、Agnes effect sandwich（M3 证据前置）、DSH session-log 驱动 loop（M3）、Hermes compression rotation（M3+）；落 bayjf M0 文档 + auriga borrowed-design-points.md。
 - 2026-11-30：M1 编码闭环（Step 4，AU-05）——8 模块全部落地（types/session/tool 注册表+3 内置工具+8K 截断执行器/ModelAdapter mock-first+OpenAI 兼容/loop 主循环+max_turns+loop_detected/CLI 入口），4 个英文原子 commit；typecheck+test+build 全绿（15 测试）；CLI 冒烟通过（读 README→写文件→跑命令→完成，4 轮退出 0）。
 - 2026-11-30：两决策点拍板——loop 检测器纳入 M1（ADR-0003 补护栏，连续 3 轮相同强停）；ModelAdapter 走 mock-first（M1 先 mock 跑通，model-hub 后接）。设计阶段全部收口，可进 Step 4 编码。
