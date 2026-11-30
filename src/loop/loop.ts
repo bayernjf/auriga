@@ -5,6 +5,7 @@ import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutor } from "../tools/executor.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import { RepeatLoopDetector } from "./loop-detector.js";
+import { InMemoryEventLog } from "../log/event-log.js";
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -18,56 +19,66 @@ export interface LoopDeps {
   getSteeringMessages?: () => Promise<Message[]>;
 }
 
-/** M1 agent loop: goal in, serial tool execution, terminal when the model stops or a guard trips. */
+/**
+ * M3 agent loop: a stateless driver over an append-only event log. The log is
+ * the single source of truth; each turn rebuilds context via replayMessages.
+ */
 export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termination> {
-  const session: Session = {
-    id: randomUUID(),
-    config: deps.config,
-    messages: [{ role: "user", content: goal }],
-    turns: 0,
-  };
+  const sessionId = randomUUID();
+  const log = new InMemoryEventLog();
+  log.append({ type: "goal", message: { role: "user", content: goal } });
+
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
   const ctx: ToolContext = { cwd: deps.config.cwd };
   const tools = deps.registry.list();
+  let turns = 0;
+
+  const terminate = (term: Termination): Termination => {
+    log.append({ type: "termination", term });
+    return term;
+  };
 
   while (true) {
+    const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
     const messages = deps.assembler.build(session, tools);
+
     let msg: Message;
     try {
       msg = await deps.model.generate(messages, tools);
     } catch (e) {
-      return { reason: "error", turns: session.turns, lastOutput: (e as Error).message };
+      return terminate({ reason: "error", turns, lastOutput: (e as Error).message });
     }
 
-    session.messages.push(msg);
-    session.turns += 1;
+    log.append({ type: "assistant", message: msg });
+    turns += 1;
 
     const calls = msg.toolCalls ?? [];
     if (calls.length === 0) {
       const steering = await deps.getSteeringMessages?.();
       if (steering && steering.length > 0) {
-        session.messages.push(...steering);
+        for (const s of steering) log.append({ type: "steering", message: s });
         continue;
       }
-      return { reason: "completed", turns: session.turns, lastOutput: msg.content };
+      return terminate({ reason: "completed", turns, lastOutput: msg.content });
     }
 
     if (detector.feed(msg)) {
-      return { reason: "loop_detected", turns: session.turns, lastOutput: msg.content, artifactPath: ctx.cwd };
+      return terminate({ reason: "loop_detected", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
     }
 
     // Pi-style guard: a model output truncated by the token limit may carry
     // incomplete tool-call arguments. Do not execute; fail them and re-issue.
     if (msg.finishReason === "length") {
       for (const c of calls) {
-        session.messages.push({
-          role: "tool",
-          toolCallId: c.id,
-          content: `Tool call "${c.name}" was not executed: the model output hit the token limit and its arguments may be truncated. Re-issue the call.`,
+        log.append({
+          type: "tool_error",
+          call: c,
+          effectId: randomUUID(),
+          error: `Tool call "${c.name}" was not executed: the model output hit the token limit and its arguments may be truncated. Re-issue the call.`,
         });
       }
-      if (session.turns >= deps.config.maxTurns) {
-        return { reason: "max_turns", turns: session.turns, lastOutput: msg.content, artifactPath: ctx.cwd };
+      if (turns >= deps.config.maxTurns) {
+        return terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
       }
       continue;
     }
@@ -75,14 +86,17 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
     // M1 serial execution: at most one tool call per turn (ADR-0002).
     const call = calls[0]!;
     if (!deps.registry.isAllowed(call.name)) {
-      return { reason: "error", turns: session.turns, lastOutput: `tool not allowed: ${call.name}` };
+      return terminate({ reason: "error", turns, lastOutput: `tool not allowed: ${call.name}` });
     }
 
+    // Effect sandwich: record intent before execution, settle after (M3-3).
+    const effectId = randomUUID();
+    log.append({ type: "tool_intent", call, effectId });
     const result = await deps.executor.run(call, ctx);
-    session.messages.push({ role: "tool", toolCallId: call.id, content: result.output });
+    log.append({ type: "tool_settled", call, effectId, result });
 
-    if (session.turns >= deps.config.maxTurns) {
-      return { reason: "max_turns", turns: session.turns, lastOutput: msg.content, artifactPath: ctx.cwd };
+    if (turns >= deps.config.maxTurns) {
+      return terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
     }
   }
 }
