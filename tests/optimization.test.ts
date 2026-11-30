@@ -15,8 +15,8 @@ function failure(): ReturnType<typeof classifyFailure> {
 }
 
 const cases: EvalCase[] = [
-  { name: "read", goal: "read", pass: (t) => t.reason === "completed" },
-  { name: "write", goal: "write", pass: (t) => t.reason === "completed" },
+  { name: "read", goal: "read", check: (ctx) => ctx.term.reason === "completed" },
+  { name: "write", goal: "write", check: (ctx) => ctx.term.reason === "completed" },
 ];
 
 const failingRun: RunCase = async () => ({

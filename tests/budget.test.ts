@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BudgetExceeded, BudgetTracker, type ImprovementBudget } from "../src/improvement/budget.js";
-import { runEvalSet, type RunCase } from "../src/eval/runner.js";
+import { runEvalSet, type EvalSuiteOptions, type RunCase } from "../src/eval/runner.js";
 import type { EvalCase } from "../src/eval/eval-set.js";
 
 const budget: ImprovementBudget = {
@@ -39,11 +39,15 @@ describe("BudgetTracker", () => {
 describe("runEvalSet budget", () => {
   it("propagates a BudgetExceeded from the eval loop", async () => {
     const cases: EvalCase[] = [
-      { name: "a", goal: "g1", pass: () => true },
-      { name: "b", goal: "g2", pass: () => true },
-      { name: "c", goal: "g3", pass: () => true },
+      { name: "a", goal: "g1", check: () => true },
+      { name: "b", goal: "g2", check: () => true },
+      { name: "c", goal: "g3", check: () => true },
     ];
     const run: RunCase = async () => ({ term: { reason: "completed", turns: 1, lastOutput: "" }, events: [], elapsedMs: 10 });
-    await expect(runEvalSet(cases, run, { maxRuns: 2, maxTurnsPerRun: 5, maxTotalElapsedMs: 1000 })).rejects.toThrow(BudgetExceeded);
+    const options: EvalSuiteOptions = {
+      budget: { maxRuns: 2, maxTurnsPerRun: 5, maxTotalElapsedMs: 1000 },
+      cleanupWorkspace: () => {},
+    };
+    await expect(runEvalSet(cases, run, options)).rejects.toThrow(BudgetExceeded);
   });
 });

@@ -16,6 +16,11 @@ export interface ImprovementProposal {
   createdAt: string;
 }
 
+/** Produces an improvement proposal from a failure analysis (ADR-0008 step ④). */
+export interface ProposalGenerator {
+  generate(failure: FailureAnalysis): Promise<ImprovementProposal>;
+}
+
 const PROMPT_DIRECTIVES: Record<FailureCategory, { summary: string; patch: string }> = {
   success: { summary: "no change", patch: "" },
   tool_missing: {
@@ -43,7 +48,7 @@ const PROMPT_DIRECTIVES: Record<FailureCategory, { summary: string; patch: strin
 
 /**
  * Template-based proposal generator for the prompt kind. The mechanism is
- * real; richer proposal generation (LLM-authored) arrives with M6-6.
+ * real; richer proposal generation (LLM-authored) lives in model-proposal.ts.
  */
 export function proposePromptImprovement(
   failure: FailureAnalysis,
@@ -60,4 +65,11 @@ export function proposePromptImprovement(
     from: { category: failure.category, evidence: failure.evidence },
     createdAt: now.toISOString(),
   };
+}
+
+/** Template generator wrapped behind the ProposalGenerator interface. */
+export class TemplateProposalGenerator implements ProposalGenerator {
+  async generate(failure: FailureAnalysis): Promise<ImprovementProposal> {
+    return proposePromptImprovement(failure);
+  }
 }
