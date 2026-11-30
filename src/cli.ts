@@ -72,6 +72,52 @@ function makeModel(): { model: ModelAdapter; usingMock: boolean } {
   return { model: new MockAdapter(demoScript()), usingMock: true };
 }
 
+/**
+ * Interactive mode: feed lines into a steering queue that the loop drains
+ * mid-run, and use any leftover lines as the next follow-up goal. EOF or
+ * "exit"/"quit" stops once the queue is empty.
+ */
+async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: boolean): Promise<void> {
+  const steering: Message[] = [];
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
+  process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, or 'exit' to quit\n");
+
+  let exiting = false;
+  rl.on("line", (line) => {
+    const t = line.trim();
+    if (!t) return;
+    if (t === "exit" || t === "quit") {
+      exiting = true;
+      return;
+    }
+    steering.push({ role: "user", content: t });
+  });
+  rl.on("close", () => {
+    exiting = true;
+  });
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  try {
+    let goal: string | undefined = initialGoal;
+    while (true) {
+      while (!goal && steering.length === 0 && !exiting) await sleep(30);
+      if (!goal && steering.length === 0) break;
+      if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
+
+      const term = await runAgentLoop(goal, {
+        ...deps,
+        getSteeringMessages: async () => steering.splice(0),
+      });
+      process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
+      goal = undefined;
+    }
+  } finally {
+    rl.close();
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal) {
@@ -102,24 +148,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Interactive REPL: keep accepting follow-up goals until exit/quit/empty.
-  if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  let goal: string | undefined = args.goal;
-  try {
-    while (goal) {
-      const term = await runAgentLoop(goal, deps);
-      process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
-      goal = await new Promise<string | undefined>((resolve) => {
-        rl.question("auriga> ", (answer) => {
-          const t = answer.trim();
-          resolve(t === "" || t === "exit" || t === "quit" ? undefined : t);
-        });
-      });
-    }
-  } finally {
-    rl.close();
-  }
+  await runInteractive(args.goal, deps, usingMock);
 }
 
 void main();
