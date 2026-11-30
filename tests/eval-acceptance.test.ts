@@ -47,6 +47,11 @@ function scriptFor(name: string): Message[] {
         { role: "assistant", content: "reading back", toolCalls: [{ id: "2", name: "read_file", arguments: { path: "roundtrip.txt" } }] },
         { role: "assistant", content: "seed\ndone" },
       ];
+    case "list-files":
+      return [
+        { role: "assistant", content: "listing", toolCalls: [{ id: "1", name: "run_shell", arguments: { command: "ls -1" } }] },
+        { role: "assistant", content: "The directory contains marker-auriga.txt" },
+      ];
     default:
       return [{ role: "assistant", content: "done" }];
   }

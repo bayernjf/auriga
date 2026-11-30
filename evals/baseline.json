@@ -33,6 +33,15 @@
         { "type": "file_contains", "path": "roundtrip.txt", "needle": "seed" },
         { "type": "file_contains", "path": "roundtrip.txt", "needle": "done" }
       ]
+    },
+    {
+      "name": "list-files",
+      "goal": "List the files in the current directory and report which files exist.",
+      "setup": { "files": { "marker-auriga.txt": "auriga bootstrap marker" } },
+      "checks": [
+        { "type": "completed" },
+        { "type": "answer_matches", "pattern": "marker-auriga" }
+      ]
     }
   ]
 }
