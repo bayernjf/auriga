@@ -42,7 +42,7 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 
   while (true) {
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
-    const messages = deps.assembler.build(session, tools);
+    const messages = await deps.assembler.build(session, tools);
 
     let msg: Message;
     try {
