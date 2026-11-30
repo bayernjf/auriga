@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
-import { runAgentLoop, type LoopDeps } from "./loop/loop.js";
+import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
@@ -10,6 +10,9 @@ import { runShellTool } from "./tools/builtin/run-shell.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
+import { FileEventLog } from "./log/file-event-log.js";
+import { CompressingAssembler } from "./context/compression.js";
+import { ModelSummarizer } from "./model/summarizer.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 
@@ -18,6 +21,9 @@ interface CliArgs {
   nonInteractive: boolean;
   maxTurns: number;
   maxOutputTokens: number;
+  logFile?: string;
+  compress?: number;
+  resume?: boolean;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -29,15 +35,25 @@ function parseArgs(argv: string[]): CliArgs {
   let nonInteractive = false;
   let maxTurns = 50;
   let maxOutputTokens = 8000;
+  let logFile: string | undefined;
+  let compress: number | undefined;
+  let resume = false;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-p" || a === "--print") nonInteractive = true;
     else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
+    else if (a === "--log-file") logFile = argv[++i];
+    else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--resume") resume = true;
     else rest.push(a);
   }
-  return { goal: rest.join(" "), nonInteractive, maxTurns, maxOutputTokens };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, maxTurns, maxOutputTokens };
+  if (logFile !== undefined) args.logFile = logFile;
+  if (compress !== undefined) args.compress = compress;
+  if (resume) args.resume = true;
+  return args;
 }
 
 /** Scripted demo used when no model env is configured (mock-first M1). */
@@ -120,8 +136,8 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  if (!args.goal) {
-    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] <goal>\n");
+  if (!args.goal && !args.resume) {
+    process.stderr.write("usage: auriga [-p] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--compress N] [--resume] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -133,16 +149,25 @@ async function main(): Promise<void> {
 
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
+  const baseAssembler = new FullReplayAssembler();
+  const assembler = args.compress && !usingMock
+    ? new CompressingAssembler(baseAssembler, {
+        maxMessages: args.compress,
+        keepMessages: Math.max(1, Math.floor(args.compress / 2)),
+        summarizer: new ModelSummarizer(model),
+      })
+    : baseAssembler;
   const deps: LoopDeps = {
-    assembler: new FullReplayAssembler(),
+    assembler,
     model,
     registry,
     executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
     config,
   };
+  if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
 
   if (args.nonInteractive) {
-    const term = await runAgentLoop(args.goal, deps);
+    const term = args.resume ? await resumeAgentLoop(deps) : await runAgentLoop(args.goal, deps);
     process.stdout.write(`${term.lastOutput}\n`);
     process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
     return;

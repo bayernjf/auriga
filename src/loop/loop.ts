@@ -21,19 +21,45 @@ export interface LoopDeps {
   log?: EventLog;
 }
 
-/**
- * M3 agent loop: a stateless driver over an append-only event log. The log is
- * the single source of truth; each turn rebuilds context via replayMessages.
- */
+/** Start a new session: record the goal, then drive the loop. */
 export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termination> {
-  const sessionId = randomUUID();
   const log = deps.log ?? new InMemoryEventLog();
   log.append({ type: "goal", message: { role: "user", content: goal } });
+  return driveLoop(log, deps);
+}
 
+/** Resume an interrupted session: reconcile unsettled effects, then drive on. */
+export async function resumeAgentLoop(deps: LoopDeps): Promise<Termination> {
+  const log = deps.log ?? new InMemoryEventLog();
+  const ctx: ToolContext = { cwd: deps.config.cwd };
+  await reconcilePending(log, deps, ctx);
+  return driveLoop(log, deps);
+}
+
+/** Re-run unsettled tool intents so every effect is settled before continuing (M4-3). */
+async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext): Promise<void> {
+  for (const pending of log.pendingEffects()) {
+    if (!deps.registry.isAllowed(pending.call.name)) {
+      log.append({ type: "tool_error", call: pending.call, effectId: pending.effectId, error: `tool not allowed: ${pending.call.name}` });
+      continue;
+    }
+    try {
+      const result = await deps.executor.run(pending.call, ctx);
+      result.effectId = pending.effectId;
+      log.append({ type: "tool_settled", call: pending.call, effectId: pending.effectId, result });
+    } catch (e) {
+      log.append({ type: "tool_error", call: pending.call, effectId: pending.effectId, error: (e as Error).message });
+    }
+  }
+}
+
+/** Stateless driver over the event log; the turn count restores from the log. */
+async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
+  const sessionId = randomUUID();
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
   const ctx: ToolContext = { cwd: deps.config.cwd };
   const tools = deps.registry.list();
-  let turns = 0;
+  let turns = log.events.filter((e) => e.type === "assistant").length;
 
   const terminate = (term: Termination): Termination => {
     log.append({ type: "termination", term });
@@ -42,7 +68,7 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 
   while (true) {
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
-    const messages = deps.assembler.build(session, tools);
+    const messages = await deps.assembler.build(session, tools);
 
     let msg: Message;
     try {

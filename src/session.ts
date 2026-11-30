@@ -14,7 +14,7 @@ export interface Session {
 }
 
 export interface ContextAssembler {
-  build(session: Session, tools: Tool[]): Message[];
+  build(session: Session, tools: Tool[]): Promise<Message[]>;
 }
 
 const SYSTEM_PROMPT =
@@ -22,7 +22,7 @@ const SYSTEM_PROMPT =
 
 /** M1 context strategy: full replay (ADR-0001). Future compression/repo-map swaps this implementation only. */
 export class FullReplayAssembler implements ContextAssembler {
-  build(session: Session, tools: Tool[]): Message[] {
+  async build(session: Session, tools: Tool[]): Promise<Message[]> {
     const toolList = tools.map((t) => `- ${t.name}: ${t.description}`).join("\n");
     const system: Message = {
       role: "system",

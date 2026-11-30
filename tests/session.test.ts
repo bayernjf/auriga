@@ -22,9 +22,9 @@ function makeSession(): Session {
 }
 
 describe("FullReplayAssembler", () => {
-  it("prepends system prompt with tool list and replays full history", () => {
+  it("prepends system prompt with tool list and replays full history", async () => {
     const a = new FullReplayAssembler();
-    const out = a.build(makeSession(), [tool]);
+    const out = await a.build(makeSession(), [tool]);
     expect(out[0]?.role).toBe("system");
     expect(out[0]?.content).toContain("read_file");
     expect(out[1]?.role).toBe("user");
