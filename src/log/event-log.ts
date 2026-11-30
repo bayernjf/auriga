@@ -45,6 +45,9 @@ export class InMemoryEventLog implements EventLog {
         case "tool_error":
           out.push({ role: "tool", toolCallId: e.call.id, content: e.error });
           break;
+        case "compaction":
+          out.push({ role: "system", content: `[compressed summary of ${e.compactedCount} earlier event(s)]\n${e.summary}` });
+          break;
         case "termination":
           break;
       }
@@ -68,4 +71,20 @@ export class InMemoryEventLog implements EventLog {
     }
     return out;
   }
+}
+
+/**
+ * Derive a compacted child log: replace the earliest events with a single
+ * compaction summary, keeping the most recent `keepCount` events (Hermes-style
+ * rotation, M5-1). The source log stays untouched.
+ */
+export function compactLog(log: EventLog, summary: string, keepCount: number): EventLog {
+  const events = log.events;
+  const cut = Math.max(0, events.length - keepCount);
+  const child = new InMemoryEventLog();
+  if (cut > 0) {
+    child.append({ type: "compaction", summary, compactedCount: cut });
+  }
+  for (const e of events.slice(cut)) child.append(e);
+  return child;
 }
