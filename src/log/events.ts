@@ -11,4 +11,5 @@ export type LogEvent =
   | { type: "tool_intent"; call: ToolCall; effectId: string }
   | { type: "tool_settled"; call: ToolCall; effectId: string; result: ToolResult }
   | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
+  | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
   | { type: "termination"; term: Termination };

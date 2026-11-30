@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { InMemoryEventLog } from "./event-log.js";
 import type { EventLog, PendingEffect } from "./event-log.js";
 import type { LogEvent } from "./events.js";
@@ -54,5 +55,38 @@ export class FileEventLog implements EventLog {
 
   pendingEffects(): PendingEffect[] {
     return this.memory.pendingEffects();
+  }
+
+  /** Archive early events to a parent file and keep a compacted child (M5-2). */
+  rotate(summary: string, keepCount: number, parentPath: string): FileEventLog {
+    const events = this.memory.events;
+    const cut = Math.max(0, events.length - keepCount);
+    if (cut <= 0) return this;
+
+    const parentMemory = new InMemoryEventLog();
+    for (const e of events.slice(0, cut)) parentMemory.append(e);
+    const parent = new FileEventLog(parentPath, parentMemory);
+    parent.writeAll();
+
+    const childMemory = new InMemoryEventLog();
+    childMemory.append({ type: "compaction", summary, compactedCount: cut, parent: parentPath });
+    for (const e of events.slice(cut)) childMemory.append(e);
+    const child = new FileEventLog(this.path, childMemory);
+    child.writeAll();
+    return child;
+  }
+
+  /** Atomically rewrite the file via a temp file + rename (crash-safe). */
+  private writeAll(): void {
+    const lines = this.memory.events.map((e) => JSON.stringify(e));
+    const content = lines.length ? `${lines.join("\n")}\n` : "";
+    const tmp = `${this.path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmp, content);
+      renameSync(tmp, this.path);
+    } catch (e) {
+      try { rmSync(tmp, { force: true }); } catch { /* ignore cleanup failure */ }
+      throw e;
+    }
   }
 }
