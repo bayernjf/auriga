@@ -1,5 +1,6 @@
 import type { LogEvent } from "../log/events.js";
 import type { Termination } from "../types.js";
+import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
 import type { EvalCase } from "./eval-set.js";
 
 /** One executed case: the run outcome plus its wall-clock cost. */
@@ -26,10 +27,12 @@ export interface EvalSummary {
 }
 
 /** Run every case and aggregate pass rate + turn/time cost (rsi.md §5). */
-export async function runEvalSet(cases: EvalCase[], run: RunCase): Promise<EvalSummary> {
+export async function runEvalSet(cases: EvalCase[], run: RunCase, budget?: ImprovementBudget): Promise<EvalSummary> {
+  const tracker = budget ? new BudgetTracker(budget) : undefined;
   const results: EvalResult[] = [];
   for (const c of cases) {
     const r = await run(c.goal);
+    tracker?.consume(r.term.turns, r.elapsedMs);
     results.push({
       caseName: c.name,
       passed: c.pass(r.term, r.events),
