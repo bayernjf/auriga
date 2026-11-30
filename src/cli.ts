@@ -18,6 +18,7 @@ import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
 import { BASELINE_EVAL_SET } from "./eval/eval-set.js";
+import { loadEvalSet } from "./eval/load.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
 import type { ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
@@ -32,6 +33,7 @@ interface CliArgs {
   maxOutputTokens: number;
   logFile?: string;
   promptFile: string;
+  evalSet?: string;
   compress?: number;
   resume?: boolean;
 }
@@ -48,6 +50,7 @@ function parseArgs(argv: string[]): CliArgs {
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
   let promptFile = ".auriga/prompt.json";
+  let evalSet: string | undefined;
   let compress: number | undefined;
   let resume = false;
   const rest: string[] = [];
@@ -59,12 +62,14 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
     else if (a === "--log-file") logFile = argv[++i];
     else if (a === "--prompt-file") promptFile = argv[++i] ?? promptFile;
+    else if (a === "--eval-set") evalSet = argv[++i];
     else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--resume") resume = true;
     else rest.push(a);
   }
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, maxTurns, maxOutputTokens, promptFile };
   if (logFile !== undefined) args.logFile = logFile;
+  if (evalSet !== undefined) args.evalSet = evalSet;
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
   return args;
@@ -195,6 +200,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
   }
 
   const prompt = loadPromptFile(args.promptFile);
+  const cases = args.evalSet ? loadEvalSet(args.evalSet) : BASELINE_EVAL_SET;
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const makeRun = makeEvalRun(model, registry, config);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -205,7 +211,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
       logFile: args.logFile,
       prompt,
       propose: new ModelProposalGenerator(model),
-      cases: BASELINE_EVAL_SET,
+      cases,
       makeRun,
       reviewer: interactiveReviewer(ask),
       budget: IMPROVE_BUDGET,
@@ -232,7 +238,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal && !args.resume && !args.improve) {
-    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--compress N] [--resume] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--compress N] [--resume] <goal>\n");
     process.exitCode = 2;
     return;
   }
