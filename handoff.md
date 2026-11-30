@@ -39,6 +39,7 @@
 
 ## 最近变更
 
+- 2026-12-01：M6 发布到 main（PR #7）——`dev → main` 合并完成（`50421c7`），7 个提交随 PR 进 main，PR 阶段 CI 与 main 合并后 CI 均 success；`main` 与 `dev` 内容零差异（差异仅为 main 侧 7 个 merge commit，按约定不做 main→dev 回同步）。
 - 2026-12-01：M6 自优化闭环落地（AU-15）——第一次真闭环（ADR-0008 的「分类 + 预算 + 回滚 + 闭环」合并）：失败分类 → 改进提案 → 版本化回滚 → 独立 eval A/B → 人审门 → 预算硬停 → 端到端编排。四门槛（eval 独立 / 回滚可执行 / 审批有人 / 预算有上限）机制全部落地，69 测试全绿。RSI 纪律不变：仍不对外宣称 RSI，只叫「可审计的自优化闭环」。
 - 2026-12-01：M5 落地（AU-14）——日志 compaction + rotation：`compactLog` 把早期事件压成 compaction 事件（结果入日志、可审计），`FileEventLog.rotate` 归档 parent 文件 + 保留 compacted child + parent 标记；rotation 用临时文件 + rename 原子重写（crash-safe）。41 测试全绿。SQLite/WAL 仍后置。
 - 2026-12-01：M4 落地（AU-13）——会话持久化与恢复：①日志落盘（FileEventLog JSONL + `--log-file`）；②上下文压缩（CompressingAssembler + ModelSummarizer + `--compress`，build 改 async）；③resume reconcile（resumeAgentLoop 重启未 settle effect + `--resume --log-file`）。36 测试全绿，resume 冒烟通过。日志 rotation（parent→child 文件）与 SQLite/WAL 仍后置。
