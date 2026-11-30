@@ -31,6 +31,7 @@
 | AU-20 | eval 集外部化（SWE-bench 式独立集的承载机制） | done | p1 | self | 声明式 eval 集格式（version 1：`name`/`goal`/`setup.files`/`checks`）+ 校验 loader（`parseEvalSet`/`loadEvalSet`，坏 JSON/坏版本/缺字段/未知断言类型/非法正则都在加载期报错并带定位）+ 断言工具抽到 `asserts.ts`（消除 loader 循环依赖）+ 内置 `evals/baseline.json` 成为唯一事实来源（`BASELINE_EVAL_SET` 从它加载，代码默认集与磁盘集零漂移）+ CLI `--improve --eval-set PATH`；106 测试全绿（`8155290` + `8862e59` + `a8d16ef`）。足量真实任务集的内容扩充仍后置 | `src/eval/{types,asserts,load,eval-set}.ts` + `evals/baseline.json` + `src/cli.ts` + `tests/eval-load.test.ts` | 2026-12-01 |
 | AU-21 | 真·M6 自举第一次闭环（用 auriga 开发 auriga） | done | p1 | self | auriga 用真实模型 `doubao-seed-evolving` + 真工具（read_file/write_file/run_shell）在自身仓库完成真实开发：给 `evals/baseline.json` 加第 5 例 `list-files` + 给 `tests/eval-acceptance.test.ts` 补 `scriptFor` 分支，跑 `npm test` 并准确诊断出「缺测试脚本分支」这一根因；人工 review 后采纳（`6199790`），验证门全绿（typecheck + 106 测试 + build）。trace 留 `/tmp/auriga-bootstrap*.jsonl`（可审计，不提交）。这是最小闭环，任务复杂度后续逐步提升 | `evals/baseline.json` + `tests/eval-acceptance.test.ts` | 2026-12-01 |
 | AU-22 | L4 严格 RSI 第一步：改进策略对象化 | done | p1 | self | 硬编码 `PROMPT_DIRECTIVES` 升级为可注入、可序列化的 `ImprovementStrategy` 一等对象（`strategyToJson`/`strategyFromJson` 带校验）；`TemplateProposalGenerator`/`ModelProposalGenerator` 支持策略注入，默认策略迁移后行为不变；116 测试全绿（`28be603` + `c91cbfa`）。这是 L4 第一步，策略版本化/外部文件加载/CLI 接线与 L5 元改进仍后置 | `src/improvement/strategy.ts` + `src/analysis/{improvement,model-proposal}.ts` + `tests/strategy.test.ts` | 2026-12-01 |
+| AU-23 | L4 严格 RSI 第二步：策略外部文件加载 + CLI `--strategy` | done | p1 | self | `loadStrategyFile` 读外部 JSON 策略（文件缺失/坏 JSON 均报错，缺省回 `DEFAULT_IMPROVEMENT_STRATEGY`）；CLI `--improve --strategy PATH` 加载外部策略注入 `ModelProposalGenerator`，让「改策略」有了不碰源码的实际入口；119 测试全绿（`5233c7f` + `4840cc3`）。策略版本化/回滚与「改策略」proposal 类型仍后置到 L5 元改进 | `src/improvement/strategy-store.ts` + `src/cli.ts` + `tests/strategy-store.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -45,6 +46,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：L4 严格 RSI 第二步（AU-23）——策略外部文件加载 + CLI `--strategy` 接线：`loadStrategyFile` 读外部 JSON 策略（缺失/坏 JSON 报错），`--improve --strategy PATH` 让「改策略」有不碰源码的实际入口，缺省回 `DEFAULT_IMPROVEMENT_STRATEGY`；119 测试全绿。策略版本化/回滚与「改策略」proposal 类型后置到 L5。
 
 - 2026-12-01：L4 严格 RSI 第一步（AU-22）——硬编码 `PROMPT_DIRECTIVES` 升级为可注入、可序列化的 `ImprovementStrategy` 一等对象，提案生成器支持策略注入，默认行为不变；116 测试全绿。策略版本化/外部加载/CLI 接线与 L5 元改进仍后置。
 
