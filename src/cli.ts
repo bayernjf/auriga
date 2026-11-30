@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { runAgentLoop } from "./loop/loop.js";
+import { createInterface } from "node:readline";
+import { runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
@@ -73,21 +74,38 @@ async function main(): Promise<void> {
 
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
-
-  const term = await runAgentLoop(args.goal, {
+  const deps: LoopDeps = {
     assembler: new FullReplayAssembler(),
     model,
     registry,
     executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
     config,
-  });
+  };
 
   if (args.nonInteractive) {
+    const term = await runAgentLoop(args.goal, deps);
     process.stdout.write(`${term.lastOutput}\n`);
     process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
-  } else {
-    if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
-    process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
+    return;
+  }
+
+  // Interactive REPL: keep accepting follow-up goals until exit/quit/empty.
+  if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let goal: string | undefined = args.goal;
+  try {
+    while (goal) {
+      const term = await runAgentLoop(goal, deps);
+      process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
+      goal = await new Promise<string | undefined>((resolve) => {
+        rl.question("auriga> ", (answer) => {
+          const t = answer.trim();
+          resolve(t === "" || t === "exit" || t === "quit" ? undefined : t);
+        });
+      });
+    }
+  } finally {
+    rl.close();
   }
 }
 

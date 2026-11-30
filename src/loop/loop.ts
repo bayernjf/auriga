@@ -14,6 +14,8 @@ export interface LoopDeps {
   config: SessionConfig;
   /** Consecutive identical assistant signatures before forced stop (ADR-0003). */
   loopThreshold?: number;
+  /** Steering messages queued while the agent runs (Pi-style); drained before completing. */
+  getSteeringMessages?: () => Promise<Message[]>;
 }
 
 /** M1 agent loop: goal in, serial tool execution, terminal when the model stops or a guard trips. */
@@ -42,6 +44,11 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 
     const calls = msg.toolCalls ?? [];
     if (calls.length === 0) {
+      const steering = await deps.getSteeringMessages?.();
+      if (steering && steering.length > 0) {
+        session.messages.push(...steering);
+        continue;
+      }
       return { reason: "completed", turns: session.turns, lastOutput: msg.content };
     }
 

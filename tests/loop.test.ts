@@ -96,4 +96,18 @@ describe("runAgentLoop", () => {
     expect(t.reason).toBe("completed");
     expect(t.turns).toBe(2);
   });
+
+  it("drains steering messages before completing", async () => {
+    const model = new MockAdapter([
+      { role: "assistant", content: "first done." },
+      { role: "assistant", content: "second done." },
+    ]);
+    const steeringQueue: Message[] = [{ role: "user", content: "also do Y" }];
+    const deps = makeDeps(model);
+    deps.getSteeringMessages = async () => steeringQueue.splice(0);
+    const t = await runAgentLoop("do X", deps);
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(2);
+    expect(t.lastOutput).toBe("second done.");
+  });
 });
