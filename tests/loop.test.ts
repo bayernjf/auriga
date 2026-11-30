@@ -1,0 +1,69 @@
+import { describe, it, expect } from "vitest";
+import { runAgentLoop } from "../src/loop/loop.js";
+import type { LoopDeps } from "../src/loop/loop.js";
+import { FullReplayAssembler } from "../src/session.js";
+import { MapToolRegistry } from "../src/tools/registry.js";
+import { DefaultToolExecutor } from "../src/tools/executor.js";
+import { MockAdapter } from "../src/model/mock.js";
+import type { ModelAdapter } from "../src/model/adapter.js";
+import type { Tool } from "../src/types.js";
+
+const noopTool: Tool = {
+  name: "noop",
+  description: "no-op",
+  inputSchema: { type: "object", properties: {} },
+  async execute() {
+    return { ok: true, output: "ok", truncated: false };
+  },
+};
+
+function makeDeps(model: ModelAdapter, opts?: { maxTurns?: number; loopThreshold?: number }): LoopDeps {
+  const registry = new MapToolRegistry();
+  registry.register(noopTool);
+  const deps: LoopDeps = {
+    assembler: new FullReplayAssembler(),
+    model,
+    registry,
+    executor: new DefaultToolExecutor(registry, 8000),
+    config: { cwd: "/tmp", maxTurns: opts?.maxTurns ?? 50, maxOutputTokens: 8000 },
+  };
+  if (opts?.loopThreshold !== undefined) deps.loopThreshold = opts.loopThreshold;
+  return deps;
+}
+
+const alwaysTool: ModelAdapter = {
+  async generate() {
+    return { role: "assistant", content: "trying", toolCalls: [{ id: "c", name: "noop", arguments: {} }] };
+  },
+};
+
+describe("runAgentLoop", () => {
+  it("stops with completed when the model returns no tool call", async () => {
+    const model = new MockAdapter([{ role: "assistant", content: "Done." }]);
+    const t = await runAgentLoop("do x", makeDeps(model));
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(1);
+    expect(t.lastOutput).toBe("Done.");
+  });
+
+  it("stops with max_turns when the turn budget is exhausted", async () => {
+    const t = await runAgentLoop("do x", makeDeps(alwaysTool, { maxTurns: 2, loopThreshold: 3 }));
+    expect(t.reason).toBe("max_turns");
+    expect(t.turns).toBe(2);
+  });
+
+  it("stops with loop_detected on repeated identical assistant output", async () => {
+    const t = await runAgentLoop("do x", makeDeps(alwaysTool, { maxTurns: 50, loopThreshold: 3 }));
+    expect(t.reason).toBe("loop_detected");
+    expect(t.turns).toBe(3);
+  });
+
+  it("returns error for an unregistered tool", async () => {
+    const model = new MockAdapter([
+      { role: "assistant", content: "try", toolCalls: [{ id: "c", name: "missing", arguments: {} }] },
+    ]);
+    const t = await runAgentLoop("do x", makeDeps(model));
+    expect(t.reason).toBe("error");
+    expect(t.lastOutput).toContain("not allowed");
+  });
+});
