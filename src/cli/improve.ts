@@ -1,9 +1,10 @@
 import { classifyFailure, type FailureAnalysis } from "../analysis/failure.js";
 import type { ImprovementProposal, ProposalGenerator } from "../analysis/improvement.js";
-import { reviewAndApply, type Reviewer } from "../approval/gate.js";
-import { compareEval, runEvalSet, type EvalDiff, type RunCase } from "../eval/runner.js";
+import type { Reviewer } from "../approval/gate.js";
+import type { EvalDiff, RunCase } from "../eval/runner.js";
 import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "../improvement/budget.js";
+import { DefaultImprovementPipeline, type ImprovementPipeline } from "../improvement/pipeline.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
 import { FileEventLog } from "../log/file-event-log.js";
 
@@ -25,6 +26,8 @@ export interface ImproveOptions {
   makeRun: (systemPrompt: string) => RunCase;
   reviewer: Reviewer;
   budget: ImprovementBudget;
+  /** Flow to run; defaults to the built-in propose → eval → review pipeline. */
+  pipeline?: ImprovementPipeline;
 }
 
 export interface ImproveResult {
@@ -53,21 +56,21 @@ export async function runImprove(options: ImproveOptions): Promise<ImproveResult
     };
   }
 
-  const proposal = await options.propose.generate(failure);
-  const baselinePrompt = options.prompt.current();
-  const candidatePrompt = `${baselinePrompt}\n\n${proposal.patch}`;
-
-  const suite = { budget: options.budget };
-  const baseline = await runEvalSet(options.cases, options.makeRun(baselinePrompt), suite);
-  const candidate = await runEvalSet(options.cases, options.makeRun(candidatePrompt), suite);
-  const diff = compareEval(baseline, candidate);
-
-  const outcome = await reviewAndApply(proposal, diff, options.reviewer, options.prompt);
+  const pipeline = options.pipeline ?? new DefaultImprovementPipeline();
+  const outcome = await pipeline.run({
+    failure,
+    cases: options.cases,
+    propose: options.propose,
+    makeRun: options.makeRun,
+    reviewer: options.reviewer,
+    budget: options.budget,
+    prompt: options.prompt,
+  });
 
   const result: ImproveResult = {
     failure,
-    proposal,
-    diff,
+    proposal: outcome.proposal,
+    diff: outcome.diff,
     approved: outcome.approval.decision === "approved",
     promptAfter: options.prompt.current(),
   };
