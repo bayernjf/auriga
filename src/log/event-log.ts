@@ -1,0 +1,71 @@
+import type { Message, ToolCall } from "../types.js";
+import type { LogEvent } from "./events.js";
+
+export interface PendingEffect {
+  call: ToolCall;
+  effectId: string;
+}
+
+export interface EventLog {
+  readonly events: readonly LogEvent[];
+  append(event: LogEvent): void;
+  /** Rebuild the model-facing message sequence from the log. */
+  replayMessages(): Message[];
+  /** Intent events whose effect has not settled (resume reconcile hook, M4). */
+  pendingEffects(): PendingEffect[];
+}
+
+/** In-memory append-only event log (persistence deferred to M4). */
+export class InMemoryEventLog implements EventLog {
+  private entries: LogEvent[] = [];
+
+  get events(): readonly LogEvent[] {
+    return this.entries;
+  }
+
+  append(event: LogEvent): void {
+    this.entries.push(event);
+  }
+
+  replayMessages(): Message[] {
+    const out: Message[] = [];
+    for (const e of this.entries) {
+      switch (e.type) {
+        case "goal":
+        case "assistant":
+        case "steering":
+          out.push(e.message);
+          break;
+        case "tool_intent":
+          // No message yet: the tool result arrives as settled/error.
+          break;
+        case "tool_settled":
+          out.push({ role: "tool", toolCallId: e.call.id, content: e.result.output });
+          break;
+        case "tool_error":
+          out.push({ role: "tool", toolCallId: e.call.id, content: e.error });
+          break;
+        case "termination":
+          break;
+      }
+    }
+    return out;
+  }
+
+  pendingEffects(): PendingEffect[] {
+    const settled = new Set<string>();
+    for (const e of this.entries) {
+      if (e.type === "tool_settled" || e.type === "tool_error") settled.add(e.effectId);
+    }
+
+    const out: PendingEffect[] = [];
+    const seen = new Set<string>();
+    for (const e of this.entries) {
+      if (e.type === "tool_intent" && !settled.has(e.effectId) && !seen.has(e.effectId)) {
+        out.push({ call: e.call, effectId: e.effectId });
+        seen.add(e.effectId);
+      }
+    }
+    return out;
+  }
+}

@@ -1,0 +1,14 @@
+import type { Message, Termination, ToolCall, ToolResult } from "../types.js";
+
+/**
+ * Append-only events that reconstruct the model-facing conversation (M3-1).
+ * The log is the single source of truth; the loop becomes a stateless driver.
+ */
+export type LogEvent =
+  | { type: "goal"; message: Message }
+  | { type: "assistant"; message: Message }
+  | { type: "steering"; message: Message }
+  | { type: "tool_intent"; call: ToolCall; effectId: string }
+  | { type: "tool_settled"; call: ToolCall; effectId: string; result: ToolResult }
+  | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
+  | { type: "termination"; term: Termination };
