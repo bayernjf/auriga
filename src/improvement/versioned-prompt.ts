@@ -19,6 +19,16 @@ export class VersionedPrompt {
     this.versions = [{ version: 1, prompt: initial, appliedAt: new Date(0).toISOString() }];
   }
 
+  /** Rebuild a prompt from a persisted version list (prompt-store.ts). */
+  static restore(versions: PromptVersion[]): VersionedPrompt {
+    if (versions.length === 0) {
+      throw new Error("cannot restore an empty prompt history");
+    }
+    const prompt = new VersionedPrompt("");
+    prompt.versions = [...versions];
+    return prompt;
+  }
+
   current(): string {
     return this.versions[this.versions.length - 1]?.prompt ?? "";
   }
