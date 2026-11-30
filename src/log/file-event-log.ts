@@ -55,4 +55,27 @@ export class FileEventLog implements EventLog {
   pendingEffects(): PendingEffect[] {
     return this.memory.pendingEffects();
   }
+
+  /** Archive early events to a parent file and keep a compacted child (M5-2). */
+  rotate(summary: string, keepCount: number, parentPath: string): FileEventLog {
+    const events = this.memory.events;
+    const cut = Math.max(0, events.length - keepCount);
+    if (cut <= 0) return this;
+
+    const parent = new FileEventLog(parentPath, new InMemoryEventLog());
+    for (const e of events.slice(0, cut)) parent.append(e);
+
+    const childMemory = new InMemoryEventLog();
+    childMemory.append({ type: "compaction", summary, compactedCount: cut, parent: parentPath });
+    for (const e of events.slice(cut)) childMemory.append(e);
+
+    const child = new FileEventLog(this.path, childMemory);
+    child.writeAll();
+    return child;
+  }
+
+  private writeAll(): void {
+    const lines = this.memory.events.map((e) => JSON.stringify(e));
+    writeFileSync(this.path, lines.length ? `${lines.join("\n")}\n` : "");
+  }
 }
