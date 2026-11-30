@@ -9,6 +9,7 @@ import { writeFileTool } from "./tools/builtin/write-file.js";
 import { runShellTool } from "./tools/builtin/run-shell.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
+import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 
@@ -50,12 +51,24 @@ function demoScript(): Message[] {
 }
 
 function makeModel(): { model: ModelAdapter; usingMock: boolean } {
+  // 1) model-hub catalog (preferred): pull /pub/v1/models then call upstream.
+  const hubUrl = process.env.MODEL_HUB_URL;
+  const hubToken = process.env.MODEL_HUB_TOKEN;
+  if (hubUrl && hubToken) {
+    const hubConfig: ModelHubConfig = { hubUrl, hubToken };
+    if (process.env.MODEL_NAME) hubConfig.model = process.env.MODEL_NAME;
+    return { model: new ModelHubAdapter(hubConfig), usingMock: false };
+  }
+
+  // 2) direct OpenAI-compatible upstream (no catalog).
   const baseUrl = process.env.MODEL_HUB_BASE_URL;
   const apiKey = process.env.MODEL_HUB_API_KEY;
   const modelName = process.env.MODEL_NAME;
   if (baseUrl && apiKey && modelName) {
     return { model: new OpenAIAdapter({ baseUrl, apiKey, model: modelName }), usingMock: false };
   }
+
+  // 3) scripted demo.
   return { model: new MockAdapter(demoScript()), usingMock: true };
 }
 

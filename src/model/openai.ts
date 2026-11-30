@@ -5,14 +5,18 @@ export interface OpenAIConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** Chat endpoint path; default "/chat/completions". */
+  chatPath?: string;
 }
 
 /** OpenAI-compatible chat completions client (Node built-in fetch). */
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
+  private fetchImpl: typeof fetch;
 
-  constructor(config: OpenAIConfig) {
+  constructor(config: OpenAIConfig, fetchImpl: typeof fetch = fetch) {
     this.config = config;
+    this.fetchImpl = fetchImpl;
   }
 
   async generate(messages: Message[], tools: Tool[]): Promise<Message> {
@@ -24,7 +28,8 @@ export class OpenAIAdapter implements ModelAdapter {
         function: { name: t.name, description: t.description, parameters: t.inputSchema },
       })),
     };
-    const res = await fetch(`${this.config.baseUrl}/chat/completions`, {
+    const chatPath = this.config.chatPath ?? "/chat/completions";
+    const res = await this.fetchImpl(`${this.config.baseUrl}${chatPath}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.apiKey}` },
       body: JSON.stringify(body),
