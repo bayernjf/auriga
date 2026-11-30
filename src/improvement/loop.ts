@@ -1,7 +1,7 @@
 import type { FailureAnalysis } from "../analysis/failure.js";
 import { proposePromptImprovement, type ImprovementProposal } from "../analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../approval/gate.js";
-import { compareEval, runEvalSet, type EvalDiff, type RunCase } from "../eval/runner.js";
+import { compareEval, runEvalSet, type EvalDiff, type EvalSuiteOptions, type RunCase } from "../eval/runner.js";
 import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "./budget.js";
 import type { VersionedPrompt } from "./versioned-prompt.js";
@@ -35,8 +35,9 @@ export async function runSelfOptimization(
   prompt: VersionedPrompt,
 ): Promise<OptimizationResult> {
   const proposal = proposePromptImprovement(failure);
-  const baseline = await runEvalSet(cases, deps.runBaseline, deps.budget);
-  const candidate = await runEvalSet(cases, deps.runCandidate, deps.budget);
+  const options: EvalSuiteOptions = { budget: deps.budget };
+  const baseline = await runEvalSet(cases, deps.runBaseline, options);
+  const candidate = await runEvalSet(cases, deps.runCandidate, options);
   const diff = compareEval(baseline, candidate);
   const outcome = await reviewAndApply(proposal, diff, deps.reviewer, prompt);
   const result: OptimizationResult = { proposal, diff, approval: outcome.approval };
