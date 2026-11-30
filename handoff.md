@@ -24,6 +24,7 @@
 | AU-13 | M4 会话持久化与恢复（落盘 / 压缩 / resume） | done | p1 | self | M4 三步全落地：M4-1 日志落盘（FileEventLog JSONL + CLI `--log-file`，`5371fc1`）、M4-2 上下文压缩（CompressingAssembler + ModelSummarizer + CLI `--compress`，`ff8663d`）、M4-3 resume reconcile（resumeAgentLoop 重启未 settle effect + CLI `--resume`，`b96576d`）；36 测试全绿，resume 冒烟（echo resumed-effect）通过 | `src/log/file-event-log.ts` + `src/context/compression.ts` + `src/loop/loop.ts` + `tests/` | 2026-12-01 |
 | AU-14 | M5 日志 compaction + rotation | done | p1 | self | M5 两步 + 收尾落地：M5-1 日志 compaction（compaction 事件 + compactLog 派生 + replay 支持，`a06b0ae`）、M5-2 FileEventLog rotation（rotate 归档 parent 文件 + child 保留 + parent 标记，`5114a0f`）、atomic rotation（临时文件 + rename 原子重写，`b308cff`）；41 测试全绿 | `src/log/events.ts` + `src/log/event-log.ts` + `src/log/file-event-log.ts` + `tests/` | 2026-12-01 |
 | AU-15 | M6 自优化闭环（第一次真闭环） | done | p1 | self | M6 六步全落地 + 四门槛齐：M6-1 失败分类（`classifyFailure` 吃日志→类别/证据/方向，`648d29b`）、M6-2 改进提案 + 版本化回滚（`ImprovementProposal` + `VersionedPrompt` apply/history/rollback + `FullReplayAssembler` 注入 prompt，`00b463a`）、M6-3 独立 eval 集 + A/B runner（`BASELINE_EVAL_SET` + `runEvalSet`/`compareEval` 三指标，`42af643`）、M6-4 人审门（`reviewAndApply` approved 才沉淀 / rejected 不动，`de44d11`）、M6-5 预算硬停（`ImprovementBudget`/`BudgetTracker` 接 `runEvalSet`，`17852f0`）、M6-6 端到端闭环（`runSelfOptimization` 串联全链路，`ba5b970`）；69 测试全绿 | `src/analysis/` + `src/improvement/` + `src/eval/` + `src/approval/` + `tests/` | 2026-12-01 |
+| AU-16 | eval 集强化：副作用断言 + 用例隔离 | done | p1 | self | `EvalCase.pass` → `check(EvalContext)`（term + events + workspace）；每个用例独立 workspace（`setup` 播种、`check` 断言文件真实落盘、跑完清理）；基线集 4 例全是副作用断言（读到的内容必须带种子标记 / `eval.txt` 内容必须为 `ok` / shell 输出必须含真实版本号 / 读写往返两行都在）；新增 `tests/eval-acceptance.test.ts` 用真 loop + 真工具跑通全部用例，并验证「拿掉工具后通过率必掉」；79 测试全绿（`22898a7` + `f3bc4eb`） | `src/eval/` + `src/improvement/loop.ts` + `tests/eval*.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -38,6 +39,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：eval 集强化落地（AU-16）——把「只看 terminated」换成真副作用断言：`EvalCase.check(EvalContext)` 能看 termination + 事件日志 + 独立 workspace；每个用例种子/断言/清理自成一体；4 个基线用例分别验证「读到种子标记」「文件内容真落盘」「shell 输出真版本号」「读写往返两行都在」；`tests/eval-acceptance.test.ts` 用真 loop + 真工具跑通全套，并证明拿掉工具后通过率必掉。79 测试全绿。
 
 - 2026-12-01：M6 发布到 main（PR #7）——`dev → main` 合并完成（`50421c7`），7 个提交随 PR 进 main，PR 阶段 CI 与 main 合并后 CI 均 success；`main` 与 `dev` 内容零差异（差异仅为 main 侧 7 个 merge commit，按约定不做 main→dev 回同步）。
 - 2026-12-01：M6 自优化闭环落地（AU-15）——第一次真闭环（ADR-0008 的「分类 + 预算 + 回滚 + 闭环」合并）：失败分类 → 改进提案 → 版本化回滚 → 独立 eval A/B → 人审门 → 预算硬停 → 端到端编排。四门槛（eval 独立 / 回滚可执行 / 审批有人 / 预算有上限）机制全部落地，69 测试全绿。RSI 纪律不变：仍不对外宣称 RSI，只叫「可审计的自优化闭环」。
