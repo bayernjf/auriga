@@ -26,6 +26,7 @@
 | AU-15 | M6 自优化闭环（第一次真闭环） | done | p1 | self | M6 六步全落地 + 四门槛齐：M6-1 失败分类（`classifyFailure` 吃日志→类别/证据/方向，`648d29b`）、M6-2 改进提案 + 版本化回滚（`ImprovementProposal` + `VersionedPrompt` apply/history/rollback + `FullReplayAssembler` 注入 prompt，`00b463a`）、M6-3 独立 eval 集 + A/B runner（`BASELINE_EVAL_SET` + `runEvalSet`/`compareEval` 三指标，`42af643`）、M6-4 人审门（`reviewAndApply` approved 才沉淀 / rejected 不动，`de44d11`）、M6-5 预算硬停（`ImprovementBudget`/`BudgetTracker` 接 `runEvalSet`，`17852f0`）、M6-6 端到端闭环（`runSelfOptimization` 串联全链路，`ba5b970`）；69 测试全绿 | `src/analysis/` + `src/improvement/` + `src/eval/` + `src/approval/` + `tests/` | 2026-12-01 |
 | AU-16 | eval 集强化：副作用断言 + 用例隔离 | done | p1 | self | `EvalCase.pass` → `check(EvalContext)`（term + events + workspace）；每个用例独立 workspace（`setup` 播种、`check` 断言文件真实落盘、跑完清理）；基线集 4 例全是副作用断言（读到的内容必须带种子标记 / `eval.txt` 内容必须为 `ok` / shell 输出必须含真实版本号 / 读写往返两行都在）；新增 `tests/eval-acceptance.test.ts` 用真 loop + 真工具跑通全部用例，并验证「拿掉工具后通过率必掉」；79 测试全绿（`22898a7` + `f3bc4eb`） | `src/eval/` + `src/improvement/loop.ts` + `tests/eval*.test.ts` | 2026-12-01 |
 | AU-17 | 素材补全：materials/zh|en 逐阶段对齐 | done | p1 | self | 补齐此前只做「迭代文档 + handoff」而漏掉的素材步骤：zh 补 6 份（M2 三护栏 / M3 日志驱动 / M4 持久化 / M5 压缩轮转 / M6 自优化闭环 / eval 集强化）并更新「设计过程」过期状态与待办；en 镜像 8 份（design-process / m0 / m2~m6 / eval-hardening）；另对称补 `docs/design/m2-implementation.md` + `m5-implementation.md`（`35c8a07`）。素材文件按约定 `materials/` 不追踪 | `materials/zh|en/`（不追踪）+ `docs/design/m{2,5}-implementation.md` | 2026-12-01 |
+| AU-18 | 提案生成接 LLM | done | p1 | self | `ProposalGenerator` 改为对象接口（`generate(failure)`）+ `TemplateProposalGenerator` 包装模板版；新增 `ModelProposalGenerator`（把失败分析喂给模型 → 要求只回 JSON → 解析 `summary`/`patch`，容 markdown fence，解析失败 fallback 模板）；`runSelfOptimization` 的 `SelfOptimizationDeps.propose` 可注入，默认模板；85 测试全绿（`1571355`） | `src/analysis/{improvement,model-proposal}.ts` + `src/improvement/loop.ts` + `tests/model-proposal.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -40,6 +41,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：提案生成接 LLM（AU-18）——真第④步落地：`ModelProposalGenerator` 把失败分析喂给模型、只回 JSON 提案，解析失败 fallback 模板；`runSelfOptimization` 的 `propose` 可注入。85 测试全绿。
 
 - 2026-12-01：素材补全落地（AU-17）——补齐漏掉的「整理素材到 materials/zh|en」步骤：中文逐阶段 8 份（设计过程 + M0 + M2~M6 + eval）、英文镜像 8 份，并对称补 `docs/design/m2-implementation.md` + `m5-implementation.md`。素材不追踪（`.gitignore` 已忽略 `materials/`），design 文档已提交（`35c8a07`）。
 
