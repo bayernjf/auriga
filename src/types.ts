@@ -9,6 +9,8 @@ export interface Message {
   toolCalls?: ToolCall[];
   /** Tool-role messages link back to the originating call id. */
   toolCallId?: string;
+  /** OpenAI-compatible finish_reason; "length" means the model output was truncated (Pi-style guard). */
+  finishReason?: string;
 }
 
 export interface ToolCall {
@@ -23,6 +25,8 @@ export interface ToolResult {
   /** Whether the output was truncated (ADR-0004). */
   truncated: boolean;
   error?: string;
+  /** Effect id linking intent → settled (M3-3); assigned by the loop. */
+  effectId?: string;
 }
 
 export type TerminationReason = "completed" | "max_turns" | "loop_detected" | "error";

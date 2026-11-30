@@ -16,8 +16,14 @@
 | append-only evidence / effect ledger | Agnes Harness（`core-effects`/`core-ledger`） | M3 | 证据模型设计参考 |
 | 沙箱策略一等公民 | Codex（`codex_thread.sandbox_policy`） | M4 | 权限分级设计参考 |
 | 上下文压缩放装配层、不动 loop | Gemini CLI / Codex / Aider | M3+ | 与 ADR-0001"全量回喂 → 未来压缩"一致 |
+| 截断 tool call 直接 fail | Pi（`agent-loop.ts` `stopReason==="length"`） | M2 | 模型输出截断时 fail 全部 tool call、不执行，防参数不完整 |
+| steering/follow-up 消息队列 | Pi（`getSteeringMessages`/`getFollowUpMessages`）、DSH（inbox next-turn/next-step） | M2 | 交互式中途追加/转向 |
+| effect sandwich（intent/settled 成对） | Agnes（`core-effects/src/effects/effect.ts`） | M3 | ToolResult 预留 effectId + 未完成副作用检测 |
+| session-log 驱动 loop | DSH（`packages/core/agent-loop/src/agent.ts`） | M3 | 事件日志是唯一事实来源，loop 是无状态 driver |
+| 压缩 rotation（parent→child session） | Hermes（`hermes_state_mutation_compress.py`） | M3+ | 事务内原子压缩 + 会话恢复 |
+| tool schema 一次转换、注册后不可变 | OpenCode（`packages/core/src/tool.ts`） | M2 | 工具定义注册时固化，避免运行期漂移 |
 
-**明确不采纳**：DeepSeek Harness 的"agent loop 本身插件化"——灵活但复杂度失控，auriga 保持 loop 为内核一等公民。
+**明确不采纳**：DeepSeek Harness 的"agent loop 本身插件化"——灵活但复杂度失控，auriga 保持 loop 为内核一等公民；Codex 的多 agent 树——多 agent 是 zeus/agent-ops 职责（A2A 不做）；OpenCode 的 Effect 框架——函数式 effect 系统过重，auriga 用薄接口 + 显式依赖注入。
 
 ## 依赖与 license 归属（预期，未锁定版本）
 
@@ -35,3 +41,4 @@
 | 日期 | 变更 |
 |---|---|
 | 2026-11-30 | 首版：采纳借鉴点 + 预期依赖 license 归属 |
+| 2026-12-01 | 收口：补 Pi 截断 fail / steering、Agnes effect sandwich、DSH session-log 驱动、Hermes compression rotation、OpenCode tool schema 不可变 + provider 懒加载 |

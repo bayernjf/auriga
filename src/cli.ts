@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { runAgentLoop } from "./loop/loop.js";
+import { createInterface } from "node:readline";
+import { runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
@@ -8,6 +9,7 @@ import { writeFileTool } from "./tools/builtin/write-file.js";
 import { runShellTool } from "./tools/builtin/run-shell.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
+import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 
@@ -49,13 +51,71 @@ function demoScript(): Message[] {
 }
 
 function makeModel(): { model: ModelAdapter; usingMock: boolean } {
+  // 1) model-hub catalog (preferred): pull /pub/v1/models then call upstream.
+  const hubUrl = process.env.MODEL_HUB_URL;
+  const hubToken = process.env.MODEL_HUB_TOKEN;
+  if (hubUrl && hubToken) {
+    const hubConfig: ModelHubConfig = { hubUrl, hubToken };
+    if (process.env.MODEL_NAME) hubConfig.model = process.env.MODEL_NAME;
+    return { model: new ModelHubAdapter(hubConfig), usingMock: false };
+  }
+
+  // 2) direct OpenAI-compatible upstream (no catalog).
   const baseUrl = process.env.MODEL_HUB_BASE_URL;
   const apiKey = process.env.MODEL_HUB_API_KEY;
   const modelName = process.env.MODEL_NAME;
   if (baseUrl && apiKey && modelName) {
     return { model: new OpenAIAdapter({ baseUrl, apiKey, model: modelName }), usingMock: false };
   }
+
+  // 3) scripted demo.
   return { model: new MockAdapter(demoScript()), usingMock: true };
+}
+
+/**
+ * Interactive mode: feed lines into a steering queue that the loop drains
+ * mid-run, and use any leftover lines as the next follow-up goal. EOF or
+ * "exit"/"quit" stops once the queue is empty.
+ */
+async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: boolean): Promise<void> {
+  const steering: Message[] = [];
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
+  process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, or 'exit' to quit\n");
+
+  let exiting = false;
+  rl.on("line", (line) => {
+    const t = line.trim();
+    if (!t) return;
+    if (t === "exit" || t === "quit") {
+      exiting = true;
+      return;
+    }
+    steering.push({ role: "user", content: t });
+  });
+  rl.on("close", () => {
+    exiting = true;
+  });
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  try {
+    let goal: string | undefined = initialGoal;
+    while (true) {
+      while (!goal && steering.length === 0 && !exiting) await sleep(30);
+      if (!goal && steering.length === 0) break;
+      if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
+
+      const term = await runAgentLoop(goal, {
+        ...deps,
+        getSteeringMessages: async () => steering.splice(0),
+      });
+      process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
+      goal = undefined;
+    }
+  } finally {
+    rl.close();
+  }
 }
 
 async function main(): Promise<void> {
@@ -73,22 +133,22 @@ async function main(): Promise<void> {
 
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
-
-  const term = await runAgentLoop(args.goal, {
+  const deps: LoopDeps = {
     assembler: new FullReplayAssembler(),
     model,
     registry,
     executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
     config,
-  });
+  };
 
   if (args.nonInteractive) {
+    const term = await runAgentLoop(args.goal, deps);
     process.stdout.write(`${term.lastOutput}\n`);
     process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
-  } else {
-    if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
-    process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
+    return;
   }
+
+  await runInteractive(args.goal, deps, usingMock);
 }
 
 void main();

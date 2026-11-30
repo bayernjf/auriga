@@ -5,8 +5,9 @@ import { FullReplayAssembler } from "../src/session.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
 import { MockAdapter } from "../src/model/mock.js";
+import { InMemoryEventLog } from "../src/log/event-log.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
-import type { Tool } from "../src/types.js";
+import type { Message, Tool } from "../src/types.js";
 
 const noopTool: Tool = {
   name: "noop",
@@ -65,5 +66,74 @@ describe("runAgentLoop", () => {
     const t = await runAgentLoop("do x", makeDeps(model));
     expect(t.reason).toBe("error");
     expect(t.lastOutput).toContain("not allowed");
+  });
+
+  it("fails tool calls without executing when the output was truncated", async () => {
+    let executed = 0;
+    const countingTool: Tool = {
+      name: "noop",
+      description: "no-op",
+      inputSchema: { type: "object", properties: {} },
+      async execute() {
+        executed += 1;
+        return { ok: true, output: "ok", truncated: false };
+      },
+    };
+    const registry = new MapToolRegistry();
+    registry.register(countingTool);
+    const responses: Message[] = [
+      { role: "assistant", content: "", finishReason: "length", toolCalls: [{ id: "c", name: "noop", arguments: {} }] },
+      { role: "assistant", content: "Done." },
+    ];
+    const deps: LoopDeps = {
+      assembler: new FullReplayAssembler(),
+      model: new MockAdapter(responses),
+      registry,
+      executor: new DefaultToolExecutor(registry, 8000),
+      config: { cwd: "/tmp", maxTurns: 50, maxOutputTokens: 8000 },
+    };
+    const t = await runAgentLoop("do x", deps);
+    expect(executed).toBe(0);
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(2);
+  });
+
+  it("drains steering messages before completing", async () => {
+    const model = new MockAdapter([
+      { role: "assistant", content: "first done." },
+      { role: "assistant", content: "second done." },
+    ]);
+    const steeringQueue: Message[] = [{ role: "user", content: "also do Y" }];
+    const deps = makeDeps(model);
+    deps.getSteeringMessages = async () => steeringQueue.splice(0);
+    const t = await runAgentLoop("do X", deps);
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(2);
+    expect(t.lastOutput).toBe("second done.");
+  });
+
+  it("records paired tool intent/settled events with the same effectId", async () => {
+    const log = new InMemoryEventLog();
+    const model = new MockAdapter([
+      { role: "assistant", content: "trying", toolCalls: [{ id: "c", name: "noop", arguments: {} }] },
+      { role: "assistant", content: "Done." },
+    ]);
+    const deps = makeDeps(model);
+    deps.log = log;
+    const t = await runAgentLoop("do x", deps);
+    expect(t.reason).toBe("completed");
+
+    const intents = log.events.filter((e) => e.type === "tool_intent");
+    const settled = log.events.filter((e) => e.type === "tool_settled");
+    expect(intents).toHaveLength(1);
+    expect(settled).toHaveLength(1);
+
+    const intent = intents[0];
+    const settle = settled[0];
+    if (intent?.type === "tool_intent" && settle?.type === "tool_settled") {
+      expect(intent.effectId).toBe(settle.effectId);
+      expect(settle.result.effectId).toBe(settle.effectId);
+    }
+    expect(log.pendingEffects()).toEqual([]);
   });
 });
