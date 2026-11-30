@@ -49,6 +49,22 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
       return { reason: "loop_detected", turns: session.turns, lastOutput: msg.content, artifactPath: ctx.cwd };
     }
 
+    // Pi-style guard: a model output truncated by the token limit may carry
+    // incomplete tool-call arguments. Do not execute; fail them and re-issue.
+    if (msg.finishReason === "length") {
+      for (const c of calls) {
+        session.messages.push({
+          role: "tool",
+          toolCallId: c.id,
+          content: `Tool call "${c.name}" was not executed: the model output hit the token limit and its arguments may be truncated. Re-issue the call.`,
+        });
+      }
+      if (session.turns >= deps.config.maxTurns) {
+        return { reason: "max_turns", turns: session.turns, lastOutput: msg.content, artifactPath: ctx.cwd };
+      }
+      continue;
+    }
+
     // M1 serial execution: at most one tool call per turn (ADR-0002).
     const call = calls[0]!;
     if (!deps.registry.isAllowed(call.name)) {

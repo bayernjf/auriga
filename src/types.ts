@@ -9,6 +9,8 @@ export interface Message {
   toolCalls?: ToolCall[];
   /** Tool-role messages link back to the originating call id. */
   toolCallId?: string;
+  /** OpenAI-compatible finish_reason; "length" means the model output was truncated (Pi-style guard). */
+  finishReason?: string;
 }
 
 export interface ToolCall {

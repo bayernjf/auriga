@@ -34,13 +34,15 @@ export class OpenAIAdapter implements ModelAdapter {
     }
     const data = (await res.json()) as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: {
           content?: string | null;
           tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
         };
       }>;
     };
-    const m = data.choices?.[0]?.message;
+    const choice = data.choices?.[0];
+    const m = choice?.message;
     if (!m) throw new Error("model returned no message");
 
     const toolCalls: ToolCall[] = (m.tool_calls ?? []).flatMap((tc) => {
@@ -55,6 +57,7 @@ export class OpenAIAdapter implements ModelAdapter {
     });
 
     const msg: Message = { role: "assistant", content: m.content ?? "" };
+    if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
     if (toolCalls.length > 0) msg.toolCalls = toolCalls;
     return msg;
   }

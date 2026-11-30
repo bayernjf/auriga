@@ -6,7 +6,7 @@ import { MapToolRegistry } from "../src/tools/registry.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
 import { MockAdapter } from "../src/model/mock.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
-import type { Tool } from "../src/types.js";
+import type { Message, Tool } from "../src/types.js";
 
 const noopTool: Tool = {
   name: "noop",
@@ -65,5 +65,35 @@ describe("runAgentLoop", () => {
     const t = await runAgentLoop("do x", makeDeps(model));
     expect(t.reason).toBe("error");
     expect(t.lastOutput).toContain("not allowed");
+  });
+
+  it("fails tool calls without executing when the output was truncated", async () => {
+    let executed = 0;
+    const countingTool: Tool = {
+      name: "noop",
+      description: "no-op",
+      inputSchema: { type: "object", properties: {} },
+      async execute() {
+        executed += 1;
+        return { ok: true, output: "ok", truncated: false };
+      },
+    };
+    const registry = new MapToolRegistry();
+    registry.register(countingTool);
+    const responses: Message[] = [
+      { role: "assistant", content: "", finishReason: "length", toolCalls: [{ id: "c", name: "noop", arguments: {} }] },
+      { role: "assistant", content: "Done." },
+    ];
+    const deps: LoopDeps = {
+      assembler: new FullReplayAssembler(),
+      model: new MockAdapter(responses),
+      registry,
+      executor: new DefaultToolExecutor(registry, 8000),
+      config: { cwd: "/tmp", maxTurns: 50, maxOutputTokens: 8000 },
+    };
+    const t = await runAgentLoop("do x", deps);
+    expect(executed).toBe(0);
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(2);
   });
 });
