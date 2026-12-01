@@ -33,6 +33,7 @@ import type { Skill } from "./skill/types.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, type DreamReviewer } from "./memory/dream.js";
+import { makeMemoryPlugin } from "./memory/plugin.js";
 import type { DangerLevel } from "./types.js";
 
 interface CliArgs {
@@ -136,11 +137,12 @@ function makeModel(): { model: ModelAdapter; usingMock: boolean } {
   return { model: new MockAdapter(demoScript()), usingMock: true };
 }
 
-function makeRegistry(skills: Skill[] = []): MapToolRegistry {
+function makeRegistry(skills: Skill[] = [], memory?: SemanticMemoryStore): MapToolRegistry {
   const registry = new MapToolRegistry();
   const host = new MapPluginHost(registry);
   const plugins = [builtinToolsPlugin];
   if (skills.length > 0) plugins.push(makeSkillPlugin(skills));
+  if (memory) plugins.push(makeMemoryPlugin(memory));
   registerPlugins(plugins, host);
   return registry;
 }
@@ -323,7 +325,8 @@ async function main(): Promise<void> {
     process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
   }
 
-  const registry = makeRegistry(skills);
+  const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+  const registry = makeRegistry(skills, memory);
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
 
