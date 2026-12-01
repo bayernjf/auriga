@@ -27,6 +27,9 @@ import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
+import { loadSkills } from "./skill/load.js";
+import { makeSkillPlugin } from "./skill/plugin.js";
+import type { Skill } from "./skill/types.js";
 
 interface CliArgs {
   goal: string;
@@ -40,6 +43,7 @@ interface CliArgs {
   strategy?: string;
   compress?: number;
   resume?: boolean;
+  skillDirs?: string[];
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -58,6 +62,7 @@ function parseArgs(argv: string[]): CliArgs {
   let strategy: string | undefined;
   let compress: number | undefined;
   let resume = false;
+  let skillDirs: string[] | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -71,6 +76,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--strategy") strategy = argv[++i];
     else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--resume") resume = true;
+    else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else rest.push(a);
   }
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, maxTurns, maxOutputTokens, promptFile };
@@ -79,6 +85,7 @@ function parseArgs(argv: string[]): CliArgs {
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
+  if (skillDirs !== undefined) args.skillDirs = skillDirs;
   return args;
 }
 
@@ -114,10 +121,12 @@ function makeModel(): { model: ModelAdapter; usingMock: boolean } {
   return { model: new MockAdapter(demoScript()), usingMock: true };
 }
 
-function makeRegistry(): MapToolRegistry {
+function makeRegistry(skills: Skill[] = []): MapToolRegistry {
   const registry = new MapToolRegistry();
   const host = new MapPluginHost(registry);
-  registerPlugins([builtinToolsPlugin], host);
+  const plugins = [builtinToolsPlugin];
+  if (skills.length > 0) plugins.push(makeSkillPlugin(skills));
+  registerPlugins(plugins, host);
   return registry;
 }
 
@@ -251,12 +260,23 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal && !args.resume && !args.improve) {
-    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] <goal>\n");
     process.exitCode = 2;
     return;
   }
 
-  const registry = makeRegistry();
+  const skills: Skill[] = [];
+  const skillFailures: { dir: string; error: string }[] = [];
+  if (args.skillDirs && args.skillDirs.length > 0) {
+    const result = await loadSkills(args.skillDirs);
+    skills.push(...result.skills);
+    skillFailures.push(...result.failures);
+  }
+  for (const f of skillFailures) {
+    process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
+  }
+
+  const registry = makeRegistry(skills);
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
 
@@ -265,7 +285,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const baseAssembler = new FullReplayAssembler(loadPromptFile(args.promptFile).current());
+  const baseAssembler = new FullReplayAssembler(loadPromptFile(args.promptFile).current(), skills);
   const assembler = args.compress && !usingMock
     ? new CompressingAssembler(baseAssembler, {
         maxMessages: args.compress,

@@ -1,0 +1,82 @@
+import readline from "node:readline";
+
+// Minimal stdio MCP server used by tests/mcp.test.ts. Speaks newline-delimited
+// JSON-RPC on stdin/stdout and implements the tools subset only.
+
+const rl = readline.createInterface({ input: process.stdin });
+
+function send(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
+
+const tools = [
+  {
+    name: "echo",
+    description: "echo the message back",
+    inputSchema: {
+      type: "object",
+      properties: { message: { type: "string" } },
+    },
+  },
+  {
+    name: "add",
+    description: "add two numbers",
+    inputSchema: {
+      type: "object",
+      properties: { a: { type: "number" }, b: { type: "number" } },
+    },
+  },
+];
+
+rl.on("line", (line) => {
+  const text = line.trim();
+  if (!text) return;
+  let msg;
+  try {
+    msg = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (msg.id === undefined || msg.id === null) return; // notification
+
+  switch (msg.method) {
+    case "initialize":
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          serverInfo: { name: "mock", version: "1.0.0" },
+        },
+      });
+      break;
+    case "tools/list":
+      send({ jsonrpc: "2.0", id: msg.id, result: { tools } });
+      break;
+    case "tools/call": {
+      const params = msg.params ?? {};
+      if (params.name === "echo") {
+        const text = String(params.arguments?.message ?? "");
+        send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
+      } else if (params.name === "add") {
+        const a = Number(params.arguments?.a ?? 0);
+        const b = Number(params.arguments?.b ?? 0);
+        send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a + b) }] } });
+      } else {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: { content: [{ type: "text", text: `unknown tool: ${params.name}` }], isError: true },
+        });
+      }
+      break;
+    }
+    default:
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32601, message: `method not found: ${msg.method}` },
+      });
+  }
+});
