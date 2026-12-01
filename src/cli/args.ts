@@ -1,0 +1,77 @@
+export interface CliArgs {
+  goal: string;
+  nonInteractive: boolean;
+  improve: boolean;
+  dream: boolean;
+  maxTurns: number;
+  maxOutputTokens: number;
+  logFile?: string;
+  promptFile: string;
+  evalSet?: string;
+  strategy?: string;
+  compress?: number;
+  resume?: boolean;
+  skillDirs?: string[];
+  dangerLevel?: number;
+  memoryFile?: string;
+  logDir?: string;
+  cwd?: string;
+}
+
+function parseIntArg(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** Parse the CLI argv into typed options (split out for unit testing). */
+export function parseArgs(argv: string[]): CliArgs {
+  let nonInteractive = false;
+  let improve = false;
+  let dream = false;
+  let maxTurns = 50;
+  let maxOutputTokens = 8000;
+  let logFile: string | undefined;
+  let promptFile = ".auriga/prompt.json";
+  let evalSet: string | undefined;
+  let strategy: string | undefined;
+  let compress: number | undefined;
+  let resume = false;
+  let skillDirs: string[] | undefined;
+  let dangerLevel: number | undefined;
+  let memoryFile: string | undefined;
+  let logDir: string | undefined;
+  let cwd: string | undefined;
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "-p" || a === "--print") nonInteractive = true;
+    else if (a === "--improve") improve = true;
+    else if (a === "--dream") dream = true;
+    else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
+    else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
+    else if (a === "--log-file") logFile = argv[++i];
+    else if (a === "--prompt-file") promptFile = argv[++i] ?? promptFile;
+    else if (a === "--eval-set") evalSet = argv[++i];
+    else if (a === "--strategy") strategy = argv[++i];
+    else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--resume") resume = true;
+    else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
+    else if (a === "--memory-file") memoryFile = argv[++i];
+    else if (a === "--log-dir") logDir = argv[++i];
+    else if (a === "-C" || a === "--cwd") cwd = argv[++i];
+    else rest.push(a);
+  }
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, maxTurns, maxOutputTokens, promptFile };
+  if (logFile !== undefined) args.logFile = logFile;
+  if (evalSet !== undefined) args.evalSet = evalSet;
+  if (strategy !== undefined) args.strategy = strategy;
+  if (compress !== undefined) args.compress = compress;
+  if (resume) args.resume = true;
+  if (skillDirs !== undefined) args.skillDirs = skillDirs;
+  if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
+  if (memoryFile !== undefined) args.memoryFile = memoryFile;
+  if (logDir !== undefined) args.logDir = logDir;
+  if (cwd !== undefined) args.cwd = cwd;
+  return args;
+}
