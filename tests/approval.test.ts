@@ -3,6 +3,8 @@ import type { ImprovementProposal } from "../src/analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../src/approval/gate.js";
 import type { EvalDiff } from "../src/eval/runner.js";
 import { VersionedPrompt } from "../src/improvement/versioned-prompt.js";
+import { VersionedStrategy } from "../src/improvement/versioned-strategy.js";
+import { DEFAULT_IMPROVEMENT_STRATEGY } from "../src/improvement/strategy.js";
 
 function proposal(): ImprovementProposal {
   return {
@@ -12,6 +14,22 @@ function proposal(): ImprovementProposal {
     target: "system_prompt",
     patch: "Never invent tool names.",
     from: { category: "tool_missing", evidence: ["tool not allowed"] },
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+}
+
+function strategyProposal(): ImprovementProposal {
+  return {
+    id: "p-strategy",
+    kind: "strategy",
+    summary: "change the default directive",
+    target: "strategy",
+    patch: "",
+    strategy: {
+      name: "next",
+      directives: { tool_missing: { summary: "ground", patch: "Always confirm tool existence." } },
+    },
+    from: { category: "tool_missing", evidence: ["repeated tool_missing"] },
     createdAt: "2026-12-01T00:00:00Z",
   };
 }
@@ -43,7 +61,7 @@ const reject: Reviewer = async () => ({
 describe("reviewAndApply", () => {
   it("applies an approved proposal to the versioned prompt", async () => {
     const prompt = new VersionedPrompt("base");
-    const outcome = await reviewAndApply(proposal(), diff(), approve, prompt, new Date("2026-12-01T01:00:00Z"));
+    const outcome = await reviewAndApply(proposal(), diff(), approve, prompt, undefined, new Date("2026-12-01T01:00:00Z"));
     expect(outcome.approval.decision).toBe("approved");
     expect(outcome.appliedVersion).toBe(2);
     expect(prompt.current()).toContain("Never invent tool names.");
@@ -69,5 +87,49 @@ describe("reviewAndApply", () => {
     await reviewAndApply(proposal(), diff(), reviewer, new VersionedPrompt("base"));
     expect(seen?.proposal.id).toBe("p-1");
     expect(seen?.diff.passRateDelta).toBeCloseTo(0.5);
+  });
+});
+
+describe("reviewAndApply strategy kind", () => {
+  it("applies an approved strategy proposal to the versioned strategy", async () => {
+    const prompt = new VersionedPrompt("base");
+    const strategy = new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
+    const outcome = await reviewAndApply(strategyProposal(), diff(), approve, prompt, strategy);
+    expect(outcome.approval.decision).toBe("approved");
+    expect(outcome.appliedVersion).toBe(2);
+    expect(strategy.current().name).toBe("next");
+    expect(strategy.history()).toHaveLength(2);
+    expect(prompt.current()).toBe("base");
+  });
+
+  it("throws when a strategy proposal is missing the new strategy", async () => {
+    const p: ImprovementProposal = {
+      id: "p-strategy",
+      kind: "strategy",
+      summary: "change strategy",
+      target: "strategy",
+      patch: "",
+      from: { category: "tool_missing", evidence: [] },
+      createdAt: "now",
+    };
+    const strategy = new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
+    await expect(
+      reviewAndApply(p, diff(), approve, new VersionedPrompt("base"), strategy),
+    ).rejects.toThrow(/missing the new strategy/);
+  });
+
+  it("throws when no versioned strategy is supplied", async () => {
+    await expect(
+      reviewAndApply(strategyProposal(), diff(), approve, new VersionedPrompt("base")),
+    ).rejects.toThrow(/versioned strategy/);
+  });
+
+  it("leaves the strategy untouched on rejection", async () => {
+    const strategy = new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
+    const outcome = await reviewAndApply(strategyProposal(), diff(), reject, new VersionedPrompt("base"), strategy);
+    expect(outcome.approval.decision).toBe("rejected");
+    expect(outcome.appliedVersion).toBeUndefined();
+    expect(strategy.history()).toHaveLength(1);
+    expect(strategy.current().name).toBe("default");
   });
 });

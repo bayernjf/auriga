@@ -23,8 +23,9 @@ import { ModelProposalGenerator } from "./analysis/model-proposal.js";
 import type { ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
 import { loadPromptFile, savePromptFile } from "./improvement/prompt-store.js";
-import { loadStrategyFile } from "./improvement/strategy-store.js";
+import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store.js";
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
+import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
 
 interface CliArgs {
@@ -207,7 +208,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
 
   const prompt = loadPromptFile(args.promptFile);
   const cases = args.evalSet ? loadEvalSet(args.evalSet) : BASELINE_EVAL_SET;
-  const strategy = args.strategy ? loadStrategyFile(args.strategy) : DEFAULT_IMPROVEMENT_STRATEGY;
+  const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const makeRun = makeEvalRun(model, registry, config);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -217,7 +218,8 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
     const result = await runImprove({
       logFile: args.logFile,
       prompt,
-      propose: new ModelProposalGenerator(model, strategy),
+      strategy,
+      propose: new ModelProposalGenerator(model, strategy.current()),
       cases,
       makeRun,
       reviewer: interactiveReviewer(ask),
@@ -231,10 +233,15 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
 
     process.stdout.write(`\n[improve] proposal ${result.proposal?.id ?? ""} ${result.approved ? "approved" : "rejected"}\n`);
     if (result.approved) {
-      savePromptFile(args.promptFile, prompt);
-      process.stdout.write(`[improve] applied prompt version ${result.appliedVersion ?? "?"} → ${args.promptFile}\n`);
+      if (result.proposal?.kind === "strategy") {
+        if (args.strategy) saveStrategyFile(args.strategy, strategy);
+        process.stdout.write(`[improve] applied strategy version ${result.appliedVersion ?? "?"} → ${args.strategy ?? "(in-memory)"}\n`);
+      } else {
+        savePromptFile(args.promptFile, prompt);
+        process.stdout.write(`[improve] applied prompt version ${result.appliedVersion ?? "?"} → ${args.promptFile}\n`);
+      }
     } else {
-      process.stdout.write(`[improve] prompt unchanged\n`);
+      process.stdout.write(`[improve] unchanged\n`);
     }
     process.stdout.write(`[improve] passRateDelta=${result.diff?.passRateDelta ?? "n/a"} turnsDelta=${result.diff?.turnsDelta ?? "n/a"}\n`);
   } finally {

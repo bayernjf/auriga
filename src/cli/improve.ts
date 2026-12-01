@@ -6,6 +6,7 @@ import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "../improvement/budget.js";
 import { DefaultImprovementPipeline, type ImprovementPipeline } from "../improvement/pipeline.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
+import type { VersionedStrategy } from "../improvement/versioned-strategy.js";
 import { FileEventLog } from "../log/file-event-log.js";
 
 /**
@@ -20,6 +21,8 @@ export interface ImproveOptions {
   logFile: string;
   /** Versioned prompt loaded from disk; mutated on approval. */
   prompt: VersionedPrompt;
+  /** Versioned strategy; mutated when a kind="strategy" proposal is approved. */
+  strategy?: VersionedStrategy;
   propose: ProposalGenerator;
   cases: EvalCase[];
   /** Build a RunCase bound to one system-prompt variant. */
@@ -65,6 +68,7 @@ export async function runImprove(options: ImproveOptions): Promise<ImproveResult
     reviewer: options.reviewer,
     budget: options.budget,
     prompt: options.prompt,
+    ...(options.strategy !== undefined ? { strategy: options.strategy } : {}),
   });
 
   const result: ImproveResult = {
