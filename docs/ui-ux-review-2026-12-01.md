@@ -39,3 +39,30 @@ auriga 的 CLI 是“能用的工程工具”，但不是“好用的产品”�
 
 - auriga 的目标用户是“终端熟练开发者”还是“通用办公用户”？若后者，AU-02/AU-07 的交互投入需要加大；若前者，可保持纯文本，但仍需 `--help`。
 - 是否要提供 TUI（全屏）？当前无；在全屏 TUI 前，先把 CLI 基础体验补齐。
+
+## 修复记录（2026-12-02）
+
+状态：AU-01～AU-06、AU-08 已完成；AU-07 部分完成（历史与 Ctrl+C 提示已实现，多行编辑器未实现）。
+
+| 编号 | 状态 | 实现 | 验收证据 |
+|---|---|---|---|
+| AU-01 | 完成 | `parseArgs` 识别 `-h/--help`；未知 `-` 开头参数记入 `unknownOption`；`main` 在加载模型前处理帮助与未知参数，无 goal 时把分节帮助写到 stderr 并退出 2 | `node dist/cli.js --help` 退出 0；`node dist/cli.js --unknown` 退出 2，输出 unknown option 与 `auriga --help` 提示 |
+| AU-02 | 完成 | 交互模式固定 `auriga ›` 提示符；模型流式文本前加 `[model]`；工具事件统一 `[ tool ] → name`；每轮结束打印 `[auriga] reason · turns`；读取行与模型输出分层 | PTY 实测提示符可见；`/help` 后提示符恢复；`/exit` 正常退出 |
+| AU-03 | 完成 | 分节帮助：Usage/Run/Model/Output/Context and improvement/Help/Examples/Docs；每项含说明与默认值；4 个典型示例 | `--help` 输出无超过 80 列的行；包含 `--json`、`--progress`、`--improve`、`--dream` 示例 |
+| AU-04 | 完成 | 新增 `--progress`（stderr 输出 start、tool、✓/✗）、`--verbose`、`--quiet`；默认 stdout 仍只有最终结果；`--quiet` 也抑制进度 | `-p --mock --json --quiet` stderr 0 字节；`-p --mock --progress --danger-level 1` 输出阶段事件 |
+| AU-05 | 完成 | 模型解析失败、`--improve` 缺 `--log-file`、`--dream` 缺日志路径三类错误均附“原因 + 可复制示例 + 文档路径”；模型未配置提示列出三种配置方式 | `--improve`/`--dream` 错误含示例与 `docs/iteration/2026-12-01.md`；mock 防误用提示含 model setup hint |
+| AU-06 | 完成 | `--json` 输出 `{reason,turns,lastOutput,logFile}`；stdout 只放 JSON；退出码语义不变 | Python `json.load` 解析成功，键为 `lastOutput/logFile/reason/turns` |
+| AU-07 | 部分完成 | 加载 `~/.auriga/history` 最近 200 条并写入 `readline` history；输入追加到 history（best-effort，只读 HOME 不阻断）；Ctrl+C 首次提示当前运行继续，二次关闭输入；`/help`、`/exit`、`/quit` | 隔离 HOME 实测 history 文件写入 `look around`；PTY 首轮提示符可见；未实现多行编辑器 |
+| AU-08 | 完成 | `permissionHint` 识别 `danger level`/`denied by permission`，解析所需等级并给出 `--danger-level N` 建议；进度输出对相同建议去重 | `--progress --danger-level 1` 对 D3 工具输出一次 `current maximum is D1 ... rerun with --danger-level 3` |
+
+验证命令与结果：
+
+- `npm run typecheck`：通过。
+- `npm run build`：通过。
+- `npm test`：34 个测试文件、208 个测试全部通过（新增 3 个参数解析测试）。
+- `node dist/cli.js --help`：退出 0，帮助文本 ≤80 列。
+- `node dist/cli.js --unknown`：退出 2。
+- `node dist/cli.js -p --mock --json --quiet ...`：stdout 为可解析 JSON，stderr 为空。
+- PTY：`auriga ›`、`/help`、`/exit`、history 文件写入均实测通过。
+
+保留项：多行输入编辑器（Shift+Enter 换行等）未实现；`Ctrl+C` 二次退出在运行中不会立即中止当前 turn，而是等当前 turn 结束后退出，避免中断工具写入。若需要强制中止，应先给 `LoopDeps` 增加 AbortSignal，并保证事件日志与未结算效果可恢复，属于独立改造。
