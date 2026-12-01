@@ -44,18 +44,26 @@
 | AU-33 | Dream 批量巩固：--log-dir 多日志 | done | p1 | self | `listLogFiles`（枚举目录 `*.jsonl`、排序确定性）+ `runDreamBatch`（逐文件 `runDream`、聚合 files/proposed/approved/rejected 写同一 store）；CLI `--dream --log-dir DIR`（与 `--log-file` 并列，逐条人审门不变）。Dream 离线批量闭环成立。183 测试全绿（`bd7a5d9` + `9d7b04e`） | `src/memory/dream.ts` + `src/cli.ts` + `tests/dream.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
-## 当前状态（2026-11-30 决策落地）
+## 当前状态（2026-12-01 主线闭环）
 
-- 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研，反转 PD-9），命名 Auriga（npm `@bayjf/auriga`）。
-- **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；M1 只做 loop 递归原语，严格 RSI 依赖证据/eval/回滚/审批门，现在起设计预留证据埋点 + 可配置上限 + 协议扩展点。
-- **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store），loop 内核一等公民；MCP 向下 / ACP 向上 / A2A 不做；记忆四层 + Dream 后置到 M3 之后。
+- 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
+- **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
+- **主线进度**：handoff 待办 AU-00~AU-33 全部 done；M0–M6 + RSI 五层（L4/L5）+ 插件系统 + 沙箱 D0–D3 + 流式 + Dream 记忆全链路（沉淀/检索/批量）均已闭环，183 测试全绿。
+- **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
 - 技术栈：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计（HR-04）。
 - 边界：auriga 为并列可选执行体，与第三方共存，不吸收 agent-ops/zeus（HR-03）。
-- 入口：M1 先 CLI，IDE/ACP/MCP 后置（HR-05）。
-- M1 已立项；M0 参考研究先行。
+- 入口：CLI 已闭环，IDE/ACP 后置（HR-05）。
+
+## 剩余待办（第⑥项远期 + 已拍板后置）
+
+- **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
+- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline。
+- **条件触发后置**：ACP server（接 IDE）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
 
 ## 最近变更
+
+- 2026-12-01：主线盘点收口——handoff 待办 AU-00~AU-33 全部 done；核心主线（M0–M6 + RSI 五层 + 插件系统 + 沙箱 + 流式 + Dream 全链路）100% 闭环，183 测试全绿。剩余为第⑥项远期（多语言/遥测/插件分发/知识库）+ 已拍板后置项，见「剩余待办」章节。整体进度约 90%（估算，远期无确定分母）。
 
 - 2026-12-01：Dream 批量巩固（AU-33）——`listLogFiles`（目录 `*.jsonl` 排序枚举）+ `runDreamBatch`（逐文件 runDream、聚合计数写同一 store）+ CLI `--dream --log-dir DIR`（与 `--log-file` 并列，逐条人审门不变）。Dream 离线批量闭环成立。183 测试全绿。
 
