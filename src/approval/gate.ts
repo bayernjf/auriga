@@ -1,6 +1,7 @@
 import type { ImprovementProposal } from "../analysis/improvement.js";
 import type { EvalDiff } from "../eval/runner.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
+import type { VersionedStrategy } from "../improvement/versioned-strategy.js";
 
 /**
  * Human approval gate (ADR-0008 gate: "approval is a person"). A proposal only
@@ -33,11 +34,23 @@ export async function reviewAndApply(
   diff: EvalDiff,
   reviewer: Reviewer,
   prompt: VersionedPrompt,
+  strategy?: VersionedStrategy,
   now: Date = new Date(),
 ): Promise<ReviewOutcome> {
   const approval = await reviewer(proposal, diff);
   if (approval.decision === "rejected") {
     return { proposal, approval };
+  }
+  if (proposal.kind === "strategy") {
+    const next = proposal.strategy;
+    if (!next) {
+      throw new Error("strategy proposal is missing the new strategy");
+    }
+    if (!strategy) {
+      throw new Error("cannot apply a strategy proposal without a versioned strategy");
+    }
+    const appliedVersion = strategy.apply(next, proposal.id, now);
+    return { proposal, approval, appliedVersion };
   }
   const nextPrompt = `${prompt.current()}\n\n${proposal.patch}`;
   const appliedVersion = prompt.apply(nextPrompt, proposal.id, now);

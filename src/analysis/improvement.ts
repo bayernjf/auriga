@@ -7,7 +7,7 @@ import {
 } from "../improvement/strategy.js";
 
 /** What an improvement changes (ADR-0008 step ④, wide-RSI scope). */
-export type ImprovementKind = "system_prompt" | "add_tool" | "add_skill";
+export type ImprovementKind = "system_prompt" | "add_tool" | "add_skill" | "strategy";
 
 export interface ImprovementProposal {
   id: string;
@@ -17,6 +17,8 @@ export interface ImprovementProposal {
   target: string;
   /** The concrete change to apply. */
   patch: string;
+  /** New strategy carried by kind="strategy" proposals. */
+  strategy?: ImprovementStrategy;
   from: { category: FailureCategory; evidence: string[] };
   createdAt: string;
 }

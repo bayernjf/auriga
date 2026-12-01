@@ -1,10 +1,11 @@
 import type { FailureAnalysis } from "../analysis/failure.js";
 import type { ImprovementProposal, ProposalGenerator } from "../analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../approval/gate.js";
-import { compareEval, runEvalSet, type EvalDiff, type RunCase } from "../eval/runner.js";
+import { compareEval, runEvalSet, type EvalDiff, type EvalSummary, type RunCase } from "../eval/runner.js";
 import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "./budget.js";
 import type { VersionedPrompt } from "./versioned-prompt.js";
+import type { VersionedStrategy } from "./versioned-strategy.js";
 
 /**
  * L5 meta-improvement, step one: the six-step self-optimization flow as a
@@ -22,6 +23,7 @@ export interface ImprovementPipelineInput {
   reviewer: Reviewer;
   budget: ImprovementBudget;
   prompt: VersionedPrompt;
+  strategy?: VersionedStrategy;
 }
 
 export interface ImprovementPipelineResult {
@@ -44,15 +46,24 @@ export interface ImprovementPipeline {
 export class DefaultImprovementPipeline implements ImprovementPipeline {
   async run(input: ImprovementPipelineInput): Promise<ImprovementPipelineResult> {
     const proposal = await input.propose.generate(input.failure);
-    const baselinePrompt = input.prompt.current();
-    const candidatePrompt = `${baselinePrompt}\n\n${proposal.patch}`;
 
-    const suite = { budget: input.budget };
-    const baseline = await runEvalSet(input.cases, input.makeRun(baselinePrompt), suite);
-    const candidate = await runEvalSet(input.cases, input.makeRun(candidatePrompt), suite);
-    const diff = compareEval(baseline, candidate);
+    let diff: EvalDiff;
+    if (proposal.kind === "strategy") {
+      // Strategy proposals skip A/B eval: a strategy change is reviewed
+      // directly, and its benefit only shows up through later proposals.
+      const empty: EvalSummary = { passRate: 0, totalTurns: 0, totalElapsedMs: 0, results: [] };
+      diff = { baseline: empty, candidate: empty, passRateDelta: 0, turnsDelta: 0, elapsedMsDelta: 0 };
+    } else {
+      const baselinePrompt = input.prompt.current();
+      const candidatePrompt = `${baselinePrompt}\n\n${proposal.patch}`;
 
-    const outcome = await reviewAndApply(proposal, diff, input.reviewer, input.prompt);
+      const suite = { budget: input.budget };
+      const baseline = await runEvalSet(input.cases, input.makeRun(baselinePrompt), suite);
+      const candidate = await runEvalSet(input.cases, input.makeRun(candidatePrompt), suite);
+      diff = compareEval(baseline, candidate);
+    }
+
+    const outcome = await reviewAndApply(proposal, diff, input.reviewer, input.prompt, input.strategy);
 
     const result: ImprovementPipelineResult = { proposal, diff, approval: outcome.approval };
     if (outcome.appliedVersion !== undefined) result.appliedVersion = outcome.appliedVersion;
