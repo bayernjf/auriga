@@ -18,4 +18,9 @@ describe("parseArgs", () => {
     const args = parseArgs(["goal"]);
     expect(args.cwd).toBeUndefined();
   });
+
+  it("parses --version", () => {
+    expect(parseArgs(["--version"]).version).toBe(true);
+    expect(parseArgs(["goal"]).version).toBe(false);
+  });
 });
