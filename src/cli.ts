@@ -193,6 +193,9 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
       const term = await runAgentLoop(goal, {
         ...deps,
         getSteeringMessages: async () => steering.splice(0),
+        onDelta: (text) => process.stdout.write(text),
+        onToolStart: (call) => process.stdout.write(`\n→ ${call.name}`),
+        onToolSettle: (_call, result) => process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`),
       });
       process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
       goal = undefined;

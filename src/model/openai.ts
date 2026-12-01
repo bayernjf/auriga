@@ -9,6 +9,42 @@ export interface OpenAIConfig {
   chatPath?: string;
 }
 
+interface OpenAIToolCallChunk {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string };
+}
+
+interface OpenAIMessage {
+  content?: string | null;
+  tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+}
+
+interface OpenAIChoice {
+  finish_reason?: string | null;
+  message?: OpenAIMessage;
+  delta?: { content?: string | null; tool_calls?: OpenAIToolCallChunk[] };
+}
+
+interface AccToolCall {
+  id: string;
+  name: string;
+  args: string;
+}
+
+function parseToolCalls(list: Array<{ id?: string; function?: { name?: string; arguments?: string } }> | undefined): ToolCall[] {
+  return (list ?? []).flatMap((tc) => {
+    if (!tc.id || !tc.function?.name || !tc.function.arguments) return [];
+    let args: Record<string, unknown>;
+    try {
+      args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+    } catch {
+      args = {};
+    }
+    return [{ id: tc.id, name: tc.function.name, arguments: args }];
+  });
+}
+
 /** OpenAI-compatible chat completions client (Node built-in fetch). */
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
@@ -20,6 +56,71 @@ export class OpenAIAdapter implements ModelAdapter {
   }
 
   async generate(messages: Message[], tools: Tool[]): Promise<Message> {
+    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false));
+    if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { choices?: OpenAIChoice[] };
+    const choice = data.choices?.[0];
+    const m = choice?.message;
+    if (!m) throw new Error("model returned no message");
+
+    const msg: Message = { role: "assistant", content: m.content ?? "" };
+    if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
+    const toolCalls = parseToolCalls(m.tool_calls);
+    if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+    return msg;
+  }
+
+  async generateStream(messages: Message[], tools: Tool[], onDelta: (text: string) => void): Promise<Message> {
+    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true));
+    if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+    if (!res.body) throw new Error("streaming response has no body");
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let content = "";
+    let finishReason: string | undefined;
+    const acc = new Map<number, AccToolCall>();
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx = buffer.indexOf("\n\n");
+      while (idx >= 0) {
+        const frame = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        this.consumeSseFrame(frame, onDelta, (text) => {
+          content += text;
+        }, (reason) => {
+          finishReason = reason;
+        }, acc);
+        idx = buffer.indexOf("\n\n");
+      }
+    }
+
+    const toolCalls: ToolCall[] = [...acc.values()].flatMap((e) => {
+      if (!e.id || !e.name) return [];
+      let args: Record<string, unknown>;
+      try {
+        args = JSON.parse(e.args) as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+      return [{ id: e.id, name: e.name, arguments: args }];
+    });
+
+    const msg: Message = { role: "assistant", content };
+    if (finishReason) msg.finishReason = finishReason;
+    if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+    return msg;
+  }
+
+  private chatUrl(): string {
+    return `${this.config.baseUrl}${this.config.chatPath ?? "/chat/completions"}`;
+  }
+
+  private requestInit(messages: Message[], tools: Tool[], stream: boolean): RequestInit {
     const body = {
       model: this.config.model,
       messages,
@@ -27,43 +128,48 @@ export class OpenAIAdapter implements ModelAdapter {
         type: "function",
         function: { name: t.name, description: t.description, parameters: t.inputSchema },
       })),
+      stream,
     };
-    const chatPath = this.config.chatPath ?? "/chat/completions";
-    const res = await this.fetchImpl(`${this.config.baseUrl}${chatPath}`, {
+    return {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.apiKey}` },
       body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      throw new Error(`model request failed: ${res.status} ${await res.text()}`);
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{
-        finish_reason?: string | null;
-        message?: {
-          content?: string | null;
-          tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
-        };
-      }>;
     };
-    const choice = data.choices?.[0];
-    const m = choice?.message;
-    if (!m) throw new Error("model returned no message");
+  }
 
-    const toolCalls: ToolCall[] = (m.tool_calls ?? []).flatMap((tc) => {
-      if (!tc.id || !tc.function?.name || !tc.function.arguments) return [];
-      let args: Record<string, unknown>;
+  private consumeSseFrame(
+    frame: string,
+    onDelta: (text: string) => void,
+    onContent: (text: string) => void,
+    onFinish: (reason: string) => void,
+    acc: Map<number, AccToolCall>,
+  ): void {
+    for (const line of frame.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let chunk: { choices?: OpenAIChoice[] };
       try {
-        args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+        chunk = JSON.parse(payload) as { choices?: OpenAIChoice[] };
       } catch {
-        args = {};
+        continue;
       }
-      return [{ id: tc.id, name: tc.function.name, arguments: args }];
-    });
-
-    const msg: Message = { role: "assistant", content: m.content ?? "" };
-    if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
-    if (toolCalls.length > 0) msg.toolCalls = toolCalls;
-    return msg;
+      const choice = chunk.choices?.[0];
+      const delta = choice?.delta;
+      if (delta?.content) {
+        onContent(delta.content);
+        onDelta(delta.content);
+      }
+      for (const tc of delta?.tool_calls ?? []) {
+        const i = tc.index ?? 0;
+        const entry = acc.get(i) ?? { id: "", name: "", args: "" };
+        if (tc.id) entry.id = tc.id;
+        if (tc.function?.name) entry.name = tc.function.name;
+        if (tc.function?.arguments) entry.args += tc.function.arguments;
+        acc.set(i, entry);
+      }
+      if (choice?.finish_reason) onFinish(choice.finish_reason);
+    }
   }
 }

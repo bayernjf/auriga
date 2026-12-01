@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Message, Termination, ToolContext } from "../types.js";
+import type { Message, Termination, ToolCall, ToolContext, ToolResult } from "../types.js";
 import type { ContextAssembler, Session, SessionConfig } from "../session.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutor } from "../tools/executor.js";
@@ -23,6 +23,12 @@ export interface LoopDeps {
   log?: EventLog;
   /** Lifecycle hooks (ADR-0005); optional, called around the run and each turn. */
   hooks?: Hook[];
+  /** Streamed text delta from the model (CLI live output; optional). */
+  onDelta?: (text: string) => void;
+  /** Tool-call echo: emitted just before a tool runs (CLI presentation; optional). */
+  onToolStart?: (call: ToolCall) => void;
+  /** Tool-call echo: emitted after a tool settles (CLI presentation; optional). */
+  onToolSettle?: (call: ToolCall, result: ToolResult) => void;
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -83,7 +89,11 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
 
     let msg: Message;
     try {
-      msg = await deps.model.generate(messages, tools);
+      if (deps.onDelta && deps.model.generateStream) {
+        msg = await deps.model.generateStream(messages, tools, deps.onDelta);
+      } else {
+        msg = await deps.model.generate(messages, tools);
+      }
     } catch (e) {
       return await terminate({ reason: "error", turns, lastOutput: (e as Error).message });
     }
@@ -132,9 +142,11 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     // Effect sandwich: record intent before execution, settle after (M3-3).
     const effectId = randomUUID();
     log.append({ type: "tool_intent", call, effectId });
+    deps.onToolStart?.(call);
     const result = await deps.executor.run(call, ctx);
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });
+    deps.onToolSettle?.(call, result);
 
     if (turns >= deps.config.maxTurns) {
       return await terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
