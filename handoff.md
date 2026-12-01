@@ -43,6 +43,7 @@
 | AU-32 | Dream 闭环：read_memory 检索工具（D0） | done | p1 | self | `makeReadMemoryTool`（关键词子串检索、大小写不敏感、新→旧、默认 20 条、无 query 列最近）+ `makeMemoryPlugin` 走同一 `registerTool`；CLI `--memory-file` 在 run 模式加载 store 并注册 read_memory（D0 只读）；记忆内容**不注入 system prompt**、按需拉取。多日志批量巩固仍后置。180 测试全绿（`9238214` + `ea183cc`） | `src/memory/{read-memory,plugin}.ts` + `src/cli.ts` + `tests/memory.test.ts` | 2026-12-01 |
 | AU-33 | Dream 批量巩固：--log-dir 多日志 | done | p1 | self | `listLogFiles`（枚举目录 `*.jsonl`、排序确定性）+ `runDreamBatch`（逐文件 `runDream`、聚合 files/proposed/approved/rejected 写同一 store）；CLI `--dream --log-dir DIR`（与 `--log-file` 并列，逐条人审门不变）。Dream 离线批量闭环成立。183 测试全绿（`bd7a5d9` + `9d7b04e`） | `src/memory/dream.ts` + `src/cli.ts` + `tests/dream.test.ts` | 2026-12-01 |
 | AU-34 | 跨产品联调：auriga 接入 agent-ops Runtime | done | p1 | self | auriga CLI 加 `-C/--cwd`（cwd→SessionConfig→ToolContext→run_shell spawn cwd 全链路）与 `--version`（供 agent-ops 版本探测），参数解析抽 `src/cli/args.ts` 可单测；agent-ops 侧注册 auriga RuntimeAdapter（`verified` + `toolPolicy:native`，buildCommand `auriga -p -C <cwd> <prompt>`）+ builtin catalog 发现（detected / version 0.1.0）。真实模型端到端落盘验证通过（`doubao-seed-evolving` via model-hub Ark Platform 按量 `api/v3`：写 2-byte hello.txt + `ls` + 3 turns + exit 0），apollo→agent-ops→auriga 全链路 execute 放行。187 测试全绿（`06eff0a`+`6185d21`+`4048c41`+`2ee1d7e`） | `src/cli/args.ts` + `src/cli.ts` + `tests/cli-args.test.ts` | 2026-12-01 |
+| AU-35 | 跨产品联调收口：模型配置回退 + 假成功拒绝门 + 真端到端派单 | done | p1 | self | **环境白名单坑**修复：agent-ops `executeCodexPlan` 只透传 `SAFE_ENV_KEYS`（无 MODEL_HUB_*），Profile env 也会被 `validateProfileEnv` 判 unsafeKeys 拒绝，导致被 spawn 的 auriga 落到 mock 脚本、写 `auriga-demo.txt` 后 exit 0 的**假成功**。①新增 `src/model/config.ts`：`resolveModel` 四级解析（env hub → env direct → `--model-config` / `~/.auriga/model.json` → mock），显式文件缺失/坏 JSON 报错；②新增 `--model-config PATH` 与 `--mock`，并在 `-p` 模式下**拒绝**隐式 mock（exit 2，不再产出假成功）；③apollo 侧 `BUILTIN_AGENT_IDS` 补 `auriga`（原先 `@agent:auriga` 直接被判 unknown agent），并透传 `--accept` 到 agent-ops `acceptanceCriteria`。真端到端实测两次：`apollo task run` → agent-ops → auriga（真实模型、worktree 内落盘 `hello.txt=hi` / `notes.md=auriga-e2e`，无 `auriga-demo.txt`，状态 review→in_review，验收标准已透传）。205 测试全绿（auriga）、45 测试全绿（apollo） | `src/model/config.ts` + `src/cli.ts` + `src/cli/args.ts` + `tests/model-config.test.ts` + apollo `src/store/agent-ops.ts` + `src/exec/{agent-ops,delegate}.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-12-01 主线闭环）
@@ -64,6 +65,8 @@
 - **条件触发后置**：ACP server（接 IDE）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
 
 ## 最近变更
+
+- 2026-12-01：跨产品联调收口（AU-35）——解决 agent-ops env 白名单导致的**假成功**：auriga 新增 `src/model/config.ts`（`resolveModel` 四级解析：env hub → env direct → `--model-config`/`~/.auriga/model.json` → mock）与 `-p` 模式隐式 mock 拒绝门（exit 2，必须 `--mock` 显式放行）；apollo 补 `auriga` 到 builtin agent ids 并把 `--accept` 透传为 `acceptanceCriteria`。真端到端两次派单通过：worktree 内真实落盘（`hello.txt`=hi、`notes.md`=auriga-e2e），无 `auriga-demo.txt`，run exit 0 / status review，apollo 映射 in_review。205 + 45 测试全绿。
 
 - 2026-12-01：跨产品联调（AU-34）——auriga CLI 加 `-C/--cwd` 与 `--version`（参数解析抽 `src/cli/args.ts` 可单测），并在 agent-ops 侧注册为 `verified` Runtime（toolPolicy:native）。真实模型端到端落盘验证通过（doubao-seed-evolving via model-hub Ark Platform 按量：写 hello.txt + ls + exit 0），apollo→agent-ops→auriga 全链路 execute 放行。187 测试全绿。
 
