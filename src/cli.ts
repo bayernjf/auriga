@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
@@ -36,6 +37,10 @@ import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { makeMemoryPlugin } from "./memory/plugin.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
 import type { DangerLevel } from "./types.js";
+
+const AURIGA_VERSION: string = (JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string }).version;
 
 /** Scripted demo used when no model env is configured (mock-first M1). */
 function demoScript(): Message[] {
@@ -245,6 +250,10 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.version) {
+    process.stdout.write(`${AURIGA_VERSION}\n`);
+    return;
+  }
   if (!args.goal && !args.resume && !args.improve && !args.dream) {
     process.stderr.write("usage: auriga [-p] [-C DIR] [--improve --log-file PATH] [--dream --log-file PATH | --log-dir DIR] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] <goal>\n");
     process.exitCode = 2;
