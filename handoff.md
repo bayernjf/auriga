@@ -37,6 +37,7 @@
 | AU-26 | 插件系统 M1：Plugin/PluginHost/Hook 接口 + 内置工具插件化 | done | p1 | self | 新增 `src/plugin/{types,host,load,hooks}.ts`（`Plugin`/`PluginHost`/`Hook` 接口、`MapPluginHost`、`registerPlugins` fail-closed、生命周期执行器）；内置 3 工具包成 `builtinToolsPlugin` 走同一 `registerTool`（ADR-0005 不搞两套机制）；`LoopDeps` 加 `hooks`，loop 调 `beforeRun`/`afterRun`/`beforeTurn`/`afterTurn`；cli `makeRegistry` 改走 `MapPluginHost`+`registerPlugins`。133 测试全绿 | `src/plugin/` + `src/plugins/builtin-tools.ts` + `src/loop/loop.ts` + `src/cli.ts` + `tests/plugin.test.ts` | 2026-12-01 |
 | AU-27 | MCP client：外部工具接入总线（stdio） | done | p1 | self | 新增 `src/mcp/{types,stdio,client,adapter,load}.ts`：newline-delimited JSON-RPC over stdio + initialize 握手 + notifications/initialized + tools/list + tools/call + `McpTool→Tool` 适配（inputSchema 同构直通）+ `loadMcpServer` 把 MCP 工具注册进同一 PluginHost。ACP（向上）与 Skill（文件系统包）按 ADR-0006 继续后置。139 测试全绿（`0eaee29` + `4c5489b`） | `src/mcp/` + `tests/mcp.test.ts` + `tests/fixtures/mcp-mock-server.mjs` | 2026-12-01 |
 | AU-28 | Skill 知识包：SKILL.md 加载 + 渐进披露 | done | p1 | self | 新增 `src/skill/{types,load,read-skill,plugin}.ts`：`loadSkill`/`loadSkills` 解析 SKILL.md frontmatter（name/description）+ body（零 YAML 依赖、fail-closed）；`read_skill` 工具按需加载全文（渐进披露第 2 层）；`FullReplayAssembler` 注入元数据（第 1 层，不含 body）；CLI `--skills DIRS`。Skill 内脚本执行仍后置到沙箱（第 ④ 项）。151 测试全绿（`d99f550` + `b2500c3`） | `src/skill/` + `src/session.ts` + `src/cli.ts` + `tests/skill.test.ts` + `tests/fixtures/skills/` | 2026-12-01 |
+| AU-29 | 沙箱分级 D0–D3：权限裁决门（M4） | done | p1 | self | `DangerLevel`(0-3) + `Tool.dangerLevel?`（缺省 D3 fail-closed）+ `Permission`/`PermissionDecision` 接口；`DangerLevelPermission` 阈值裁决（level ≤ max 才放行）；`DefaultToolExecutor` 执行前 consult permission、拒绝 fail-closed 不执行工具；内置工具声明等级（read_file/read_skill=D0、write_file=D1、run_shell=D3）；CLI `--danger-level 0-3`（默认 3 保持 M1 行为）。OS 沙箱隔离仍后置（接 zeus 决策）。158 测试全绿（`2997949` + `4e5b741`） | `src/permission/` + `src/types.ts` + `src/tools/executor.ts` + `src/cli.ts` + 内置工具 + `tests/permission.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -51,6 +52,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：沙箱分级 D0–D3 落地（AU-29）——权限裁决门：`DangerLevel`(0-3) + `Tool.dangerLevel?`（缺省 D3 fail-closed）+ `Permission` 接口 + `DangerLevelPermission` 阈值裁决；executor 执行前 consult permission、拒绝不执行工具；内置工具声明等级（read=D0/write=D1/shell=D3）；CLI `--danger-level 0-3`（默认 3 保持 M1 行为）。OS 沙箱隔离后置（接 zeus 决策）。158 测试全绿。
 
 - 2026-12-01：Skill 知识包落地（AU-28）——第③层「Skill 文件系统包」最小闭环：SKILL.md frontmatter（name/description）+ body 解析（零 YAML 依赖）、`read_skill` 工具按需加载全文（渐进披露第 2 层）、`FullReplayAssembler` 注入元数据（第 1 层，不含 body）、CLI `--skills DIRS`。Skill 内脚本执行后置到沙箱。151 测试全绿。
 
