@@ -12,6 +12,7 @@ export const readFileTool: Tool = {
     },
     required: ["path"],
   },
+  dangerLevel: 0,
   async execute(input, ctx: ToolContext): Promise<ToolResult> {
     const { path } = input as { path?: unknown };
     if (typeof path !== "string") {

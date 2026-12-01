@@ -14,6 +14,7 @@ export const writeFileTool: Tool = {
     },
     required: ["path", "content"],
   },
+  dangerLevel: 1,
   async execute(input, ctx: ToolContext): Promise<ToolResult> {
     const { path, content } = input as { path?: unknown; content?: unknown };
     if (typeof path !== "string" || typeof content !== "string") {

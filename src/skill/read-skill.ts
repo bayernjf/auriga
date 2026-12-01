@@ -14,6 +14,7 @@ export function makeReadSkillTool(skills: Skill[]): Tool {
       properties: { name: { type: "string" } },
       required: ["name"],
     },
+    dangerLevel: 0,
     async execute(input: unknown): Promise<ToolResult> {
       const name = (input as { name?: unknown } | null)?.name;
       if (typeof name !== "string") {

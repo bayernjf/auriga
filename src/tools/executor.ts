@@ -1,4 +1,4 @@
-import type { ToolCall, ToolContext, ToolResult } from "../types.js";
+import type { Permission, ToolCall, ToolContext, ToolResult } from "../types.js";
 import type { ToolRegistry } from "./registry.js";
 
 export interface ToolExecutor {
@@ -8,20 +8,35 @@ export interface ToolExecutor {
 /**
  * M1 executor: looks up the tool, runs it, then applies output truncation
  * (ADR-0004). Tools return raw output; truncation is applied uniformly here.
+ * When a Permission is set (M4, architecture §2.7), it is consulted first and a
+ * denial fails closed without invoking the tool.
  */
 export class DefaultToolExecutor implements ToolExecutor {
   private registry: ToolRegistry;
   private maxOutputTokens: number;
+  private permission: Permission | undefined;
 
-  constructor(registry: ToolRegistry, maxOutputTokens: number) {
+  constructor(registry: ToolRegistry, maxOutputTokens: number, permission?: Permission) {
     this.registry = registry;
     this.maxOutputTokens = maxOutputTokens;
+    this.permission = permission;
   }
 
   async run(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
     const tool = this.registry.get(call.name);
     if (!tool) {
       return { ok: false, output: "", truncated: false, error: `unknown tool: ${call.name}` };
+    }
+    if (this.permission) {
+      const decision = await this.permission.check(tool, call, ctx);
+      if (!decision.allowed) {
+        return {
+          ok: false,
+          output: "",
+          truncated: false,
+          error: decision.reason ?? `tool "${call.name}" denied by permission`,
+        };
+      }
     }
     const raw = await tool.execute(call.arguments, ctx);
     const { output, truncated } = truncateOutput(raw.output, this.maxOutputTokens);

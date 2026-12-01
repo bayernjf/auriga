@@ -42,10 +42,33 @@ export interface ToolContext {
   cwd: string;
 }
 
+/**
+ * Danger level of a tool (architecture §2.7). Higher = more dangerous, and each
+ * level is a superset of the one below:
+ *   D0 read-only · D1 workspace-write (cwd) · D2 system-write (outside cwd) · D3 command-exec
+ */
+export type DangerLevel = 0 | 1 | 2 | 3;
+
+/** The default when a tool does not declare one: treat as most dangerous (fail-closed). */
+export const MAX_DANGER_LEVEL: DangerLevel = 3;
+
 export interface Tool {
   name: string;
   description: string;
   /** JSON Schema, aligned with MCP tool definitions (ADR-0006). */
   inputSchema: object;
+  /** Tool-declared danger level; missing means D3 (fail-closed). */
+  dangerLevel?: DangerLevel;
   execute(input: unknown, ctx: ToolContext): Promise<ToolResult>;
+}
+
+/** Decision from a Permission check; allowed=false carries a reason. */
+export interface PermissionDecision {
+  allowed: boolean;
+  reason?: string;
+}
+
+/** Executed before a tool call to allow or block it (architecture §2.7, M4). */
+export interface Permission {
+  check(tool: Tool, call: ToolCall, ctx: ToolContext): PermissionDecision | Promise<PermissionDecision>;
 }

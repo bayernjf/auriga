@@ -13,6 +13,7 @@ export const runShellTool: Tool = {
     },
     required: ["command"],
   },
+  dangerLevel: 3,
   execute(input, ctx: ToolContext): Promise<ToolResult> {
     const { command } = input as { command?: unknown };
     if (typeof command !== "string") {

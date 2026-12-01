@@ -30,6 +30,8 @@ import { runImprove } from "./cli/improve.js";
 import { loadSkills } from "./skill/load.js";
 import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
+import { DangerLevelPermission } from "./permission/danger-level.js";
+import type { DangerLevel } from "./types.js";
 
 interface CliArgs {
   goal: string;
@@ -44,6 +46,7 @@ interface CliArgs {
   compress?: number;
   resume?: boolean;
   skillDirs?: string[];
+  dangerLevel?: number;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -63,6 +66,7 @@ function parseArgs(argv: string[]): CliArgs {
   let compress: number | undefined;
   let resume = false;
   let skillDirs: string[] | undefined;
+  let dangerLevel: number | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -77,6 +81,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--resume") resume = true;
     else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
     else rest.push(a);
   }
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, maxTurns, maxOutputTokens, promptFile };
@@ -86,6 +91,7 @@ function parseArgs(argv: string[]): CliArgs {
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
   if (skillDirs !== undefined) args.skillDirs = skillDirs;
+  if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
   return args;
 }
 
@@ -260,7 +266,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal && !args.resume && !args.improve) {
-    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -293,11 +299,12 @@ async function main(): Promise<void> {
         summarizer: new ModelSummarizer(model),
       })
     : baseAssembler;
+  const dangerLevel: DangerLevel = (args.dangerLevel ?? 3) as DangerLevel;
   const deps: LoopDeps = {
     assembler,
     model,
     registry,
-    executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
+    executor: new DefaultToolExecutor(registry, config.maxOutputTokens, new DangerLevelPermission(dangerLevel)),
     config,
   };
   if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
