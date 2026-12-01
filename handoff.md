@@ -33,6 +33,7 @@
 | AU-22 | L4 严格 RSI 第一步：改进策略对象化 | done | p1 | self | 硬编码 `PROMPT_DIRECTIVES` 升级为可注入、可序列化的 `ImprovementStrategy` 一等对象（`strategyToJson`/`strategyFromJson` 带校验）；`TemplateProposalGenerator`/`ModelProposalGenerator` 支持策略注入，默认策略迁移后行为不变；116 测试全绿（`28be603` + `c91cbfa`）。这是 L4 第一步，策略版本化/外部文件加载/CLI 接线与 L5 元改进仍后置 | `src/improvement/strategy.ts` + `src/analysis/{improvement,model-proposal}.ts` + `tests/strategy.test.ts` | 2026-12-01 |
 | AU-23 | L4 严格 RSI 第二步：策略外部文件加载 + CLI `--strategy` | done | p1 | self | `loadStrategyFile` 读外部 JSON 策略（文件缺失/坏 JSON 均报错，缺省回 `DEFAULT_IMPROVEMENT_STRATEGY`）；CLI `--improve --strategy PATH` 加载外部策略注入 `ModelProposalGenerator`，让「改策略」有了不碰源码的实际入口；119 测试全绿（`5233c7f` + `4840cc3`）。策略版本化/回滚与「改策略」proposal 类型仍后置到 L5 元改进 | `src/improvement/strategy-store.ts` + `src/cli.ts` + `tests/strategy-store.test.ts` | 2026-12-01 |
 | AU-24 | L5 元改进第一步：自优化流程对象化（pipeline 可替换） | done | p1 | self | 把硬编码在 `runImprove` 的「propose→eval baseline→eval candidate→compare→review→apply」六步抽成 `ImprovementPipeline` 接口 + `DefaultImprovementPipeline` 默认实现（候选 prompt 在提案后绑定），`runImprove` 改为委托 pipeline（可注入 `pipeline` 替换整个流程）；122 测试全绿（`81249ca` + `ccca790`）。这是 L5 第一步，流程结构成为一等对象；「改流程」proposal 类型与 CLI 动态加载 pipeline 仍后置 | `src/improvement/pipeline.ts` + `src/cli/improve.ts` + `tests/pipeline.test.ts` | 2026-12-01 |
+| AU-25 | L4/L5 收尾：改策略 proposal 类型 + 策略版本化回滚 | done | p1 | self | `ImprovementKind` 加 `"strategy"` + `ImprovementProposal` 加 `strategy?`；新建 `VersionedStrategy`（对齐 `VersionedPrompt` 的 apply/history/rollback/restore）；`loadStrategyFile` 升级返回 `VersionedStrategy`（兼容旧单策略文件，自动包 v1）+ 新增 `saveStrategyFile`；`reviewAndApply` 加 strategy 参数并按 kind 分发（strategy 提案 apply 到 strategy 而非 prompt）；pipeline/runImprove/CLI 透传 strategy、`--strategy` 用 `.current()`、approved 落盘。决策：strategy 提案无 A/B 直走人审、LLM 策略生成器后置。128 测试全绿 | `src/analysis/improvement.ts` + `src/improvement/{versioned-strategy,strategy-store,pipeline}.ts` + `src/approval/gate.ts` + `src/cli/{improve,ts}.ts` + `tests/{approval,strategy-store}.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -47,6 +48,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：L4/L5 收尾（AU-25）——「改策略」proposal 类型 + 策略版本化回滚落地：`ImprovementKind` 加 `strategy`、`ImprovementProposal` 加 `strategy?`；新建 `VersionedStrategy`（对齐 `VersionedPrompt`）；`loadStrategyFile` 升级返回版本化策略（兼容旧单策略文件）+ 新增 `saveStrategyFile`；`reviewAndApply` 按 kind 分发（strategy 提案 apply 到 strategy）；pipeline/runImprove/CLI 全程透传 strategy。决策：strategy 提案无 A/B 直走人审、LLM 策略生成器后置。128 测试全绿。
 
 - 2026-12-01：L5 元改进第一步（AU-24）——把 `runImprove` 里硬编码的六步自优化流程抽成 `ImprovementPipeline` 接口 + `DefaultImprovementPipeline` 默认实现，`runImprove` 改为委托可注入的 pipeline，流程结构成为一等对象、可整体替换；122 测试全绿。「改流程」proposal 类型与 CLI 动态加载 pipeline 后置。
 
