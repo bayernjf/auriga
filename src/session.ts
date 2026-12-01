@@ -1,4 +1,5 @@
 import type { Message, Tool } from "./types.js";
+import type { Skill } from "./skill/types.js";
 
 export interface SessionConfig {
   maxTurns: number;
@@ -23,16 +24,21 @@ export const SYSTEM_PROMPT =
 /** M1 context strategy: full replay (ADR-0001). Future compression/repo-map swaps this implementation only. */
 export class FullReplayAssembler implements ContextAssembler {
   private systemPrompt: string;
+  private skills: Skill[];
 
-  constructor(systemPrompt: string = SYSTEM_PROMPT) {
+  constructor(systemPrompt: string = SYSTEM_PROMPT, skills: Skill[] = []) {
     this.systemPrompt = systemPrompt;
+    this.skills = skills;
   }
 
   async build(session: Session, tools: Tool[]): Promise<Message[]> {
     const toolList = tools.map((t) => `- ${t.name}: ${t.description}`).join("\n");
+    const skillList = this.skills.length
+      ? `\n\nAvailable skills:\n${this.skills.map((s) => `- ${s.name}: ${s.description}`).join("\n")}`
+      : "";
     const system: Message = {
       role: "system",
-      content: `${this.systemPrompt}\n\nAvailable tools:\n${toolList}`,
+      content: `${this.systemPrompt}\n\nAvailable tools:\n${toolList}${skillList}`,
     };
     return [system, ...session.messages];
   }
