@@ -39,6 +39,7 @@
 | AU-28 | Skill 知识包：SKILL.md 加载 + 渐进披露 | done | p1 | self | 新增 `src/skill/{types,load,read-skill,plugin}.ts`：`loadSkill`/`loadSkills` 解析 SKILL.md frontmatter（name/description）+ body（零 YAML 依赖、fail-closed）；`read_skill` 工具按需加载全文（渐进披露第 2 层）；`FullReplayAssembler` 注入元数据（第 1 层，不含 body）；CLI `--skills DIRS`。Skill 内脚本执行仍后置到沙箱（第 ④ 项）。151 测试全绿（`d99f550` + `b2500c3`） | `src/skill/` + `src/session.ts` + `src/cli.ts` + `tests/skill.test.ts` + `tests/fixtures/skills/` | 2026-12-01 |
 | AU-29 | 沙箱分级 D0–D3：权限裁决门（M4） | done | p1 | self | `DangerLevel`(0-3) + `Tool.dangerLevel?`（缺省 D3 fail-closed）+ `Permission`/`PermissionDecision` 接口；`DangerLevelPermission` 阈值裁决（level ≤ max 才放行）；`DefaultToolExecutor` 执行前 consult permission、拒绝 fail-closed 不执行工具；内置工具声明等级（read_file/read_skill=D0、write_file=D1、run_shell=D3）；CLI `--danger-level 0-3`（默认 3 保持 M1 行为）。OS 沙箱隔离仍后置（接 zeus 决策）。158 测试全绿（`2997949` + `4e5b741`） | `src/permission/` + `src/types.ts` + `src/tools/executor.ts` + `src/cli.ts` + 内置工具 + `tests/permission.test.ts` | 2026-12-01 |
 | AU-30 | 流式输出 + 工具回显（M1 TUI） | done | p1 | self | `ModelAdapter` 加可选 `generateStream(messages,tools,onDelta)`（无此方法的适配器回退 `generate`）；`OpenAIAdapter` 实现 SSE 流式（stream:true，content delta + tool_calls 增量组装）；`LoopDeps` 加 `onDelta`/`onToolStart`/`onToolSettle`，driveLoop 优先 generateStream + 工具 intent/settle 回显；交互式 CLI 实时打印文本 + `→ name ✓/✗`。diff 高亮仍后置（m1-implementation.md）。162 测试全绿（`69b9c35` + `bc8599f`） | `src/model/{adapter,openai}.ts` + `src/loop/loop.ts` + `src/cli.ts` + `tests/streaming.test.ts` | 2026-12-01 |
+| AU-31 | Dream M1：离线语义记忆巩固（M4 首片） | done | p1 | self | ADR-0007 Dream 最小闭环：`SemanticMemoryStore`（JSONL append-only，load/append/list）+ `runDream`（replay transcript → 模型提炼经验条目 → 逐条人审 → approved 写 store）+ CLI `--dream --log-file PATH [--memory-file PATH]`；只写语义记忆、不碰 prompt/strategy（改 prompt 仍走 `--improve` 完整 eval+回滚门）。检索工具与多日志批量后置。171 测试全绿（`b2cc89b` + `19c923b`） | `src/memory/` + `src/cli.ts` + `tests/dream.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -53,6 +54,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：Dream M1 落地（AU-31）——离线语义记忆巩固最小闭环（ADR-0007）：`SemanticMemoryStore`（JSONL append-only，load/append/list）+ `runDream`（replay transcript → 模型提炼经验条目 → 逐条人审 → approved 写 store）+ CLI `--dream --log-file PATH [--memory-file PATH]`。只写语义记忆、不碰 prompt/strategy（改 prompt 仍走 `--improve` 完整 eval+回滚门）；检索工具与多日志批量后置。171 测试全绿。
 
 - 2026-12-01：流式输出 + 工具回显（AU-30）——`ModelAdapter.generateStream?`（OpenAIAdapter 实现 SSE：content delta + tool_calls 增量组装，无该方法回退 `generate`）；loop 加 `onDelta`/`onToolStart`/`onToolSettle` 并优先走 generateStream；交互式 CLI 实时打印文本 + `→ name ✓/✗`。diff 高亮仍后置。162 测试全绿。
 
