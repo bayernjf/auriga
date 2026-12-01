@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { SemanticMemoryStore } from "../src/memory/semantic-store.js";
-import { parseMemories, runDream, type DreamReviewer } from "../src/memory/dream.js";
+import { parseMemories, runDream, listLogFiles, runDreamBatch, type DreamReviewer } from "../src/memory/dream.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 
 const memoryModel: ModelAdapter = {
@@ -99,6 +99,49 @@ describe("runDream", () => {
     const reviewer: DreamReviewer = async () => true;
 
     const result = await runDream({ logFile, model: emptyModel, store, reviewer });
+    expect(result.proposed).toBe(0);
+    expect(result.approved).toBe(0);
+    expect(store.memories).toHaveLength(0);
+  });
+});
+
+describe("listLogFiles", () => {
+  it("lists only *.jsonl, sorted by name", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-list-"));
+    writeFileSync(join(dir, "b.jsonl"), "");
+    writeFileSync(join(dir, "a.jsonl"), "");
+    writeFileSync(join(dir, "notes.txt"), "");
+
+    expect(listLogFiles(dir).map((p) => basename(p))).toEqual(["a.jsonl", "b.jsonl"]);
+  });
+});
+
+describe("runDreamBatch", () => {
+  it("consolidates every *.jsonl and aggregates counts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-batch-"));
+    writeFileSync(join(dir, "a.jsonl"), JSON.stringify({ type: "goal", message: { role: "user", content: "x" } }) + "\n");
+    writeFileSync(join(dir, "b.jsonl"), JSON.stringify({ type: "goal", message: { role: "user", content: "y" } }) + "\n");
+    writeFileSync(join(dir, "skip.txt"), "not a log");
+
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    const reviewer: DreamReviewer = async () => true;
+
+    const result = await runDreamBatch({ logDir: dir, model: memoryModel, store, reviewer });
+
+    expect(result.files).toBe(2);
+    expect(result.proposed).toBe(4);
+    expect(result.approved).toBe(4);
+    expect(result.rejected).toBe(0);
+    expect(store.memories).toHaveLength(4);
+  });
+
+  it("returns zero counts for an empty directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-batch-empty-"));
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    const reviewer: DreamReviewer = async () => true;
+
+    const result = await runDreamBatch({ logDir: dir, model: memoryModel, store, reviewer });
+    expect(result.files).toBe(0);
     expect(result.proposed).toBe(0);
     expect(result.approved).toBe(0);
     expect(store.memories).toHaveLength(0);

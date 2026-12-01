@@ -32,7 +32,8 @@ import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
-import { runDream, type DreamReviewer } from "./memory/dream.js";
+import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
+import { makeMemoryPlugin } from "./memory/plugin.js";
 import type { DangerLevel } from "./types.js";
 
 interface CliArgs {
@@ -51,6 +52,7 @@ interface CliArgs {
   skillDirs?: string[];
   dangerLevel?: number;
   memoryFile?: string;
+  logDir?: string;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -73,6 +75,7 @@ function parseArgs(argv: string[]): CliArgs {
   let skillDirs: string[] | undefined;
   let dangerLevel: number | undefined;
   let memoryFile: string | undefined;
+  let logDir: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -90,6 +93,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
     else if (a === "--memory-file") memoryFile = argv[++i];
+    else if (a === "--log-dir") logDir = argv[++i];
     else rest.push(a);
   }
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, maxTurns, maxOutputTokens, promptFile };
@@ -101,6 +105,7 @@ function parseArgs(argv: string[]): CliArgs {
   if (skillDirs !== undefined) args.skillDirs = skillDirs;
   if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
   if (memoryFile !== undefined) args.memoryFile = memoryFile;
+  if (logDir !== undefined) args.logDir = logDir;
   return args;
 }
 
@@ -136,11 +141,12 @@ function makeModel(): { model: ModelAdapter; usingMock: boolean } {
   return { model: new MockAdapter(demoScript()), usingMock: true };
 }
 
-function makeRegistry(skills: Skill[] = []): MapToolRegistry {
+function makeRegistry(skills: Skill[] = [], memory?: SemanticMemoryStore): MapToolRegistry {
   const registry = new MapToolRegistry();
   const host = new MapPluginHost(registry);
   const plugins = [builtinToolsPlugin];
   if (skills.length > 0) plugins.push(makeSkillPlugin(skills));
+  if (memory) plugins.push(makeMemoryPlugin(memory));
   registerPlugins(plugins, host);
   return registry;
 }
@@ -281,8 +287,8 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
     process.exitCode = 2;
     return;
   }
-  if (!args.logFile) {
-    process.stderr.write("--dream requires --log-file PATH (the completed session's event log).\n");
+  if (!args.logFile && !args.logDir) {
+    process.stderr.write("--dream requires --log-file PATH or --log-dir DIR (completed session logs).\n");
     process.exitCode = 2;
     return;
   }
@@ -297,8 +303,13 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
   };
 
   try {
-    const result = await runDream({ logFile: args.logFile, model, store, reviewer });
-    process.stdout.write(`\n[dream] proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
+    if (args.logDir) {
+      const result = await runDreamBatch({ logDir: args.logDir, model, store, reviewer });
+      process.stdout.write(`\n[dream] files=${result.files} proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
+    } else {
+      const result = await runDream({ logFile: args.logFile!, model, store, reviewer });
+      process.stdout.write(`\n[dream] proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
+    }
   } finally {
     rl.close();
   }
@@ -307,7 +318,7 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.goal && !args.resume && !args.improve && !args.dream) {
-    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--dream --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--dream --log-file PATH | --log-dir DIR] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -323,7 +334,8 @@ async function main(): Promise<void> {
     process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
   }
 
-  const registry = makeRegistry(skills);
+  const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+  const registry = makeRegistry(skills, memory);
   const config: SessionConfig = { cwd: process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const { model, usingMock } = makeModel();
 
