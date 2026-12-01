@@ -42,7 +42,7 @@
 | AU-31 | Dream M1：离线语义记忆巩固（M4 首片） | done | p1 | self | ADR-0007 Dream 最小闭环：`SemanticMemoryStore`（JSONL append-only，load/append/list）+ `runDream`（replay transcript → 模型提炼经验条目 → 逐条人审 → approved 写 store）+ CLI `--dream --log-file PATH [--memory-file PATH]`；只写语义记忆、不碰 prompt/strategy（改 prompt 仍走 `--improve` 完整 eval+回滚门）。检索工具与多日志批量后置。171 测试全绿（`b2cc89b` + `19c923b`） | `src/memory/` + `src/cli.ts` + `tests/dream.test.ts` | 2026-12-01 |
 | AU-32 | Dream 闭环：read_memory 检索工具（D0） | done | p1 | self | `makeReadMemoryTool`（关键词子串检索、大小写不敏感、新→旧、默认 20 条、无 query 列最近）+ `makeMemoryPlugin` 走同一 `registerTool`；CLI `--memory-file` 在 run 模式加载 store 并注册 read_memory（D0 只读）；记忆内容**不注入 system prompt**、按需拉取。多日志批量巩固仍后置。180 测试全绿（`9238214` + `ea183cc`） | `src/memory/{read-memory,plugin}.ts` + `src/cli.ts` + `tests/memory.test.ts` | 2026-12-01 |
 | AU-33 | Dream 批量巩固：--log-dir 多日志 | done | p1 | self | `listLogFiles`（枚举目录 `*.jsonl`、排序确定性）+ `runDreamBatch`（逐文件 `runDream`、聚合 files/proposed/approved/rejected 写同一 store）；CLI `--dream --log-dir DIR`（与 `--log-file` 并列，逐条人审门不变）。Dream 离线批量闭环成立。183 测试全绿（`bd7a5d9` + `9d7b04e`） | `src/memory/dream.ts` + `src/cli.ts` + `tests/dream.test.ts` | 2026-12-01 |
-| AU-34 | 跨产品联调：auriga 接入 agent-ops Runtime | done | p1 | self | auriga CLI 加 `-C/--cwd`（cwd→SessionConfig→ToolContext→run_shell spawn cwd 全链路）与 `--version`（供 agent-ops 版本探测），参数解析抽 `src/cli/args.ts` 可单测；agent-ops 侧注册 auriga RuntimeAdapter（`candidate` + `toolPolicy:native`，buildCommand `auriga -p -C <cwd> <prompt>`）+ builtin catalog 发现（detected / version 0.1.0）。apollo→agent-ops→auriga 的 dry-run 计划已打通；execute 仍被 `candidate` 门挡住——升 `verified` 需真实模型端到端落盘验证，当前被火山方舟 AgentPlan 订阅过期（400 InvalidSubscription）阻塞。187 测试全绿（`06eff0a`+`6185d21`+`4048c41`+`2ee1d7e`） | `src/cli/args.ts` + `src/cli.ts` + `tests/cli-args.test.ts` | 2026-12-01 |
+| AU-34 | 跨产品联调：auriga 接入 agent-ops Runtime | done | p1 | self | auriga CLI 加 `-C/--cwd`（cwd→SessionConfig→ToolContext→run_shell spawn cwd 全链路）与 `--version`（供 agent-ops 版本探测），参数解析抽 `src/cli/args.ts` 可单测；agent-ops 侧注册 auriga RuntimeAdapter（`verified` + `toolPolicy:native`，buildCommand `auriga -p -C <cwd> <prompt>`）+ builtin catalog 发现（detected / version 0.1.0）。真实模型端到端落盘验证通过（`doubao-seed-evolving` via model-hub Ark Platform 按量 `api/v3`：写 2-byte hello.txt + `ls` + 3 turns + exit 0），apollo→agent-ops→auriga 全链路 execute 放行。187 测试全绿（`06eff0a`+`6185d21`+`4048c41`+`2ee1d7e`） | `src/cli/args.ts` + `src/cli.ts` + `tests/cli-args.test.ts` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-12-01 主线闭环）
@@ -50,7 +50,7 @@
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
 - **主线进度**：handoff 待办 AU-00~AU-34 全部 done；M0–M6 + RSI 五层（L4/L5）+ 插件系统 + 沙箱 D0–D3 + 流式 + Dream 记忆全链路（沉淀/检索/批量）+ 跨产品联调（接入 agent-ops Runtime）均已闭环，187 测试全绿。
-- **联调状态（AU-34）**：auriga 已作为候选 Runtime（candidate + toolPolicy:native）注册进 agent-ops 并出现在 builtin 目录（detected / version 0.1.0）；`apollo 派活 → agent-ops 调度 → auriga 执行` 的 dry-run 计划可生成。execute 尚未放行——升 `verified` 需真实模型端到端落盘验证，当前被火山方舟 AgentPlan 订阅过期（400 InvalidSubscription）阻塞。
+- **联调状态（AU-34）**：auriga 已作为 `verified` Runtime 注册进 agent-ops 并出现在 builtin 目录（detected / version 0.1.0）；真实模型端到端落盘验证通过（`doubao-seed-evolving` via model-hub Ark Platform 按量 `api/v3`：写 2-byte hello.txt + `ls` + exit 0），`apollo 派活 → agent-ops 调度 → auriga 执行` 全链路 execute 放行。
 - **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
 - 技术栈：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计（HR-04）。
@@ -65,7 +65,7 @@
 
 ## 最近变更
 
-- 2026-12-01：跨产品联调（AU-34）——auriga CLI 加 `-C/--cwd` 与 `--version`（参数解析抽 `src/cli/args.ts` 可单测），并在 agent-ops 侧注册为候选 Runtime（candidate + toolPolicy:native）。apollo→agent-ops→auriga 的 dry-run 计划打通；execute 待真实模型落盘验证，被火山方舟 AgentPlan 订阅过期（400 InvalidSubscription）阻塞。187 测试全绿。
+- 2026-12-01：跨产品联调（AU-34）——auriga CLI 加 `-C/--cwd` 与 `--version`（参数解析抽 `src/cli/args.ts` 可单测），并在 agent-ops 侧注册为 `verified` Runtime（toolPolicy:native）。真实模型端到端落盘验证通过（doubao-seed-evolving via model-hub Ark Platform 按量：写 hello.txt + ls + exit 0），apollo→agent-ops→auriga 全链路 execute 放行。187 测试全绿。
 
 - 2026-12-01：主线盘点收口——handoff 待办 AU-00~AU-33 全部 done；核心主线（M0–M6 + RSI 五层 + 插件系统 + 沙箱 + 流式 + Dream 全链路）100% 闭环，183 测试全绿。剩余为第⑥项远期（多语言/遥测/插件分发/知识库）+ 已拍板后置项，见「剩余待办」章节。整体进度约 90%（估算，远期无确定分母）。
 
