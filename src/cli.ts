@@ -31,12 +31,15 @@ import { loadSkills } from "./skill/load.js";
 import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
+import { SemanticMemoryStore } from "./memory/semantic-store.js";
+import { runDream, type DreamReviewer } from "./memory/dream.js";
 import type { DangerLevel } from "./types.js";
 
 interface CliArgs {
   goal: string;
   nonInteractive: boolean;
   improve: boolean;
+  dream: boolean;
   maxTurns: number;
   maxOutputTokens: number;
   logFile?: string;
@@ -47,6 +50,7 @@ interface CliArgs {
   resume?: boolean;
   skillDirs?: string[];
   dangerLevel?: number;
+  memoryFile?: string;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -57,6 +61,7 @@ function parseIntArg(value: string | undefined, fallback: number): number {
 function parseArgs(argv: string[]): CliArgs {
   let nonInteractive = false;
   let improve = false;
+  let dream = false;
   let maxTurns = 50;
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
@@ -67,11 +72,13 @@ function parseArgs(argv: string[]): CliArgs {
   let resume = false;
   let skillDirs: string[] | undefined;
   let dangerLevel: number | undefined;
+  let memoryFile: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-p" || a === "--print") nonInteractive = true;
     else if (a === "--improve") improve = true;
+    else if (a === "--dream") dream = true;
     else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
     else if (a === "--log-file") logFile = argv[++i];
@@ -82,9 +89,10 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--resume") resume = true;
     else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
+    else if (a === "--memory-file") memoryFile = argv[++i];
     else rest.push(a);
   }
-  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, maxTurns, maxOutputTokens, promptFile };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, maxTurns, maxOutputTokens, promptFile };
   if (logFile !== undefined) args.logFile = logFile;
   if (evalSet !== undefined) args.evalSet = evalSet;
   if (strategy !== undefined) args.strategy = strategy;
@@ -92,6 +100,7 @@ function parseArgs(argv: string[]): CliArgs {
   if (resume) args.resume = true;
   if (skillDirs !== undefined) args.skillDirs = skillDirs;
   if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
+  if (memoryFile !== undefined) args.memoryFile = memoryFile;
   return args;
 }
 
@@ -266,10 +275,39 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
   }
 }
 
+async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
+  if (usingMock) {
+    process.stderr.write("--dream requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME).\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (!args.logFile) {
+    process.stderr.write("--dream requires --log-file PATH (the completed session's event log).\n");
+    process.exitCode = 2;
+    return;
+  }
+
+  const memoryFile = args.memoryFile ?? ".auriga/memory.jsonl";
+  const store = SemanticMemoryStore.load(memoryFile);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const reviewer: DreamReviewer = async (memory) => {
+    const answer = await new Promise<string>((resolve) => rl.question(`\n[memory] ${memory}\nKeep? [y/N] `, (a) => resolve(a)));
+    const t = answer.trim().toLowerCase();
+    return t === "y" || t === "yes";
+  };
+
+  try {
+    const result = await runDream({ logFile: args.logFile, model, store, reviewer });
+    process.stdout.write(`\n[dream] proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
+  } finally {
+    rl.close();
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  if (!args.goal && !args.resume && !args.improve) {
-    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] <goal>\n");
+  if (!args.goal && !args.resume && !args.improve && !args.dream) {
+    process.stderr.write("usage: auriga [-p] [--improve --log-file PATH] [--dream --log-file PATH] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -291,6 +329,11 @@ async function main(): Promise<void> {
 
   if (args.improve) {
     await runImproveCommand(args, model, registry, usingMock);
+    return;
+  }
+
+  if (args.dream) {
+    await runDreamCommand(args, model, usingMock);
     return;
   }
 

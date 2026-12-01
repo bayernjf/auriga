@@ -1,0 +1,122 @@
+import { randomUUID } from "node:crypto";
+import type { ModelAdapter } from "../model/adapter.js";
+import type { Message } from "../types.js";
+import { FileEventLog } from "../log/file-event-log.js";
+import type { SemanticMemory } from "./types.js";
+import type { SemanticMemoryStore } from "./semantic-store.js";
+
+/**
+ * Human-in-the-loop gate for one candidate memory. Return true to keep and
+ * persist it, false to drop it. Dream never writes without an approval (ADR-0007
+ * guardrail: no unattended memory mutation).
+ */
+export type DreamReviewer = (memory: string) => Promise<boolean>;
+
+export interface DreamOptions {
+  /** Completed session log (JSONL, the single source of truth). */
+  logFile: string;
+  model: ModelAdapter;
+  store: SemanticMemoryStore;
+  reviewer: DreamReviewer;
+}
+
+export interface DreamResult {
+  transcriptMessages: number;
+  proposed: number;
+  approved: number;
+  rejected: number;
+  memories: SemanticMemory[];
+}
+
+/**
+ * Offline memory consolidation (ADR-0007 "Dream", M4 first slice): replay a
+ * finished session transcript, ask the model to distill reusable lessons, then
+ * gate each one through the reviewer before it lands in the semantic store.
+ * It only appends memories — it never edits prompts or strategies, which keep
+ * their own full eval + rollback + approval gates (`--improve`).
+ */
+export async function runDream(options: DreamOptions): Promise<DreamResult> {
+  const log = FileEventLog.load(options.logFile);
+  const messages = log.replayMessages();
+  const candidates = await proposeMemories(options.model, messages);
+
+  const memories: SemanticMemory[] = [];
+  let approved = 0;
+  let rejected = 0;
+  for (const content of candidates) {
+    const keep = await options.reviewer(content);
+    if (!keep) {
+      rejected++;
+      continue;
+    }
+    const entry: SemanticMemory = {
+      id: randomUUID(),
+      content,
+      source: options.logFile,
+      createdAt: new Date().toISOString(),
+    };
+    options.store.append(entry);
+    memories.push(entry);
+    approved++;
+  }
+
+  return {
+    transcriptMessages: messages.length,
+    proposed: candidates.length,
+    approved,
+    rejected,
+    memories,
+  };
+}
+
+/** Ask the model to distill the transcript into reusable memory strings. */
+export async function proposeMemories(model: ModelAdapter, messages: Message[]): Promise<string[]> {
+  const resp = await model.generate([{ role: "user", content: buildDreamPrompt(messages) }], []);
+  return parseMemories(resp.content);
+}
+
+function buildDreamPrompt(messages: Message[]): string {
+  const transcript = messages.map(formatMessage).join("\n");
+  return [
+    "You are consolidating a completed coding-agent session into reusable memories.",
+    "Below is the session transcript. Extract 1-5 concrete, reusable lessons",
+    "(techniques, pitfalls, or patterns), each as a self-contained sentence.",
+    'Reply with ONLY a JSON array of strings, e.g. ["lesson one", "lesson two"].',
+    "",
+    "Transcript:",
+    transcript || "(empty)",
+  ].join("\n");
+}
+
+function formatMessage(m: Message): string {
+  if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+    const calls = m.toolCalls.map((c) => c.name).join(", ");
+    return `assistant: ${m.content}\n[assistant calls tool(s): ${calls}]`;
+  }
+  if (m.role === "tool") {
+    return `tool result (${m.toolCallId ?? "unknown"}): ${truncate(m.content)}`;
+  }
+  return `${m.role}: ${m.content}`;
+}
+
+function truncate(text: string, max = 500): string {
+  return text.length <= max ? text : `${text.slice(0, max)}…`;
+}
+
+/**
+ * Extract a JSON array of non-empty strings from model text; tolerant of
+ * markdown fences. Returns [] on any unparseable or empty input (fail-open to
+ * "nothing to consolidate" rather than throwing the whole Dream run).
+ */
+export function parseMemories(text: string): string[] {
+  const start = text.indexOf("[");
+  const end = text.lastIndexOf("]");
+  if (start < 0 || end <= start) return [];
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1)) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === "string" && x.trim() !== "");
+  } catch {
+    return [];
+  }
+}
