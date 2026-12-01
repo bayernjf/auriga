@@ -1,0 +1,131 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  defaultModelConfigPath,
+  loadModelConfigFile,
+  parseModelConfig,
+  resolveModel,
+} from "../src/model/config.js";
+
+const temps: string[] = [];
+function tempDir(name: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `auriga-model-config-${name}-`));
+  temps.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("parseModelConfig", () => {
+  it("parses the hub shape", () => {
+    const source = parseModelConfig(
+      JSON.stringify({ hubUrl: "http://127.0.0.1:8791", hubToken: "t", model: "doubao-seed-evolving" }),
+    );
+    expect(source.kind).toBe("hub");
+    if (source.kind !== "hub") throw new Error("expected hub");
+    expect(source.hubUrl).toBe("http://127.0.0.1:8791");
+    expect(source.model).toBe("doubao-seed-evolving");
+  });
+
+  it("parses the direct shape", () => {
+    const source = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://ark.example/api/v3", apiKey: "k", model: "m" }),
+    );
+    expect(source.kind).toBe("openai");
+  });
+
+  it("rejects unknown keys so typos fail loudly", () => {
+    expect(() => parseModelConfig(JSON.stringify({ hubUrl: "u", hubToken: "t", tokn: "typo" }))).toThrow(
+      /unknown keys/,
+    );
+  });
+
+  it("rejects a missing hubToken", () => {
+    expect(() => parseModelConfig(JSON.stringify({ hubUrl: "u" }))).toThrow(/hubToken/);
+  });
+
+  it("rejects a missing apiKey in the direct shape", () => {
+    expect(() => parseModelConfig(JSON.stringify({ baseUrl: "u", model: "m" }))).toThrow(/apiKey/);
+  });
+
+  it("rejects a document with neither shape", () => {
+    expect(() => parseModelConfig(JSON.stringify({ nothing: true }))).toThrow(/expected hubUrl/);
+  });
+
+  it("rejects invalid JSON", () => {
+    expect(() => parseModelConfig("{ nope")).toThrow(/not valid JSON/);
+  });
+});
+
+describe("resolveModel", () => {
+  const hubEnv = { MODEL_HUB_URL: "http://hub", MODEL_HUB_TOKEN: "tok" };
+
+  it("prefers the hub env over a config file", () => {
+    const home = tempDir("hub-wins");
+    mkdirSync(join(home, ".auriga"), { recursive: true });
+    writeFileSync(join(home, ".auriga", "model.json"), JSON.stringify({ baseUrl: "b", apiKey: "k", model: "m" }));
+    const resolved = resolveModel({ env: hubEnv, home });
+    expect(resolved.kind).toBe("hub");
+  });
+
+  it("uses the direct env when the hub env is incomplete", () => {
+    const resolved = resolveModel({
+      env: { MODEL_HUB_URL: "http://hub", MODEL_HUB_BASE_URL: "b", MODEL_HUB_API_KEY: "k", MODEL_NAME: "m" },
+      home: tempDir("direct-env"),
+    });
+    expect(resolved.kind).toBe("openai");
+  });
+
+  it("falls back to the config file in the home directory", () => {
+    const home = tempDir("home-file");
+    mkdirSync(join(home, ".auriga"), { recursive: true });
+    writeFileSync(
+      join(home, ".auriga", "model.json"),
+      JSON.stringify({ hubUrl: "http://hub", hubToken: "tok" }),
+    );
+    const resolved = resolveModel({ env: {}, home });
+    expect(resolved.kind).toBe("hub");
+  });
+
+  it("ignores a missing default config file and returns mock", () => {
+    expect(resolveModel({ env: {}, home: tempDir("no-file") }).kind).toBe("mock");
+  });
+
+  it("throws when an explicitly requested config file is missing", () => {
+    expect(() =>
+      resolveModel({ env: {}, home: tempDir("explicit"), explicitPath: join(tempDir("explicit2"), "nope.json") }),
+    ).toThrow(/not found/);
+  });
+
+  it("prefers an explicit path over the default home location", () => {
+    const home = tempDir("explicit-wins-home");
+    mkdirSync(join(home, ".auriga"), { recursive: true });
+    writeFileSync(join(home, ".auriga", "model.json"), JSON.stringify({ hubUrl: "http://home", hubToken: "t" }));
+    const dir = tempDir("explicit-wins");
+    const path = join(dir, "model.json");
+    writeFileSync(path, JSON.stringify({ baseUrl: "https://explicit", apiKey: "k", model: "m" }));
+    const resolved = resolveModel({ env: {}, home, explicitPath: path });
+    expect(resolved.kind).toBe("openai");
+  });
+});
+
+describe("loadModelConfigFile / defaultModelConfigPath", () => {
+  it("places the default config under ~/.auriga/model.json", () => {
+    expect(defaultModelConfigPath("/Users/someone")).toBe("/Users/someone/.auriga/model.json");
+  });
+
+  it("loads a valid file", () => {
+    const dir = tempDir("load");
+    const path = join(dir, "model.json");
+    writeFileSync(path, JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m" }));
+    expect(loadModelConfigFile(path).kind).toBe("openai");
+  });
+
+  it("throws for a missing file", () => {
+    expect(() => loadModelConfigFile(join(tempDir("load-missing"), "none.json"))).toThrow(/not found/);
+  });
+});

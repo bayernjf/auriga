@@ -11,6 +11,7 @@ import { builtinToolsPlugin } from "./plugins/builtin-tools.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
+import { resolveModel } from "./model/config.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import { InMemoryEventLog } from "./log/event-log.js";
 import { CompressingAssembler } from "./context/compression.js";
@@ -52,25 +53,22 @@ function demoScript(): Message[] {
   ];
 }
 
-function makeModel(): { model: ModelAdapter; usingMock: boolean } {
-  // 1) model-hub catalog (preferred): pull /pub/v1/models then call upstream.
-  const hubUrl = process.env.MODEL_HUB_URL;
-  const hubToken = process.env.MODEL_HUB_TOKEN;
-  if (hubUrl && hubToken) {
-    const hubConfig: ModelHubConfig = { hubUrl, hubToken };
-    if (process.env.MODEL_NAME) hubConfig.model = process.env.MODEL_NAME;
+function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
+  const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
+
+  if (resolved.kind === "hub") {
+    const hubConfig: ModelHubConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
+    if (resolved.model !== undefined) hubConfig.model = resolved.model;
     return { model: new ModelHubAdapter(hubConfig), usingMock: false };
   }
 
-  // 2) direct OpenAI-compatible upstream (no catalog).
-  const baseUrl = process.env.MODEL_HUB_BASE_URL;
-  const apiKey = process.env.MODEL_HUB_API_KEY;
-  const modelName = process.env.MODEL_NAME;
-  if (baseUrl && apiKey && modelName) {
-    return { model: new OpenAIAdapter({ baseUrl, apiKey, model: modelName }), usingMock: false };
+  if (resolved.kind === "openai") {
+    return {
+      model: new OpenAIAdapter({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey, model: resolved.model }),
+      usingMock: false,
+    };
   }
 
-  // 3) scripted demo.
   return { model: new MockAdapter(demoScript()), usingMock: true };
 }
 
@@ -255,7 +253,7 @@ async function main(): Promise<void> {
     return;
   }
   if (!args.goal && !args.resume && !args.improve && !args.dream) {
-    process.stderr.write("usage: auriga [-p] [-C DIR] [--improve --log-file PATH] [--dream --log-file PATH | --log-dir DIR] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] <goal>\n");
+    process.stderr.write("usage: auriga [-p] [-C DIR] [--improve --log-file PATH] [--dream --log-file PATH | --log-dir DIR] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] [--model-config PATH] [--mock] <goal>\n");
     process.exitCode = 2;
     return;
   }
@@ -274,7 +272,15 @@ async function main(): Promise<void> {
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
   const registry = makeRegistry(skills, memory);
   const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
-  const { model, usingMock } = makeModel();
+  let model: ModelAdapter;
+  let usingMock: boolean;
+  try {
+    ({ model, usingMock } = makeModel(args));
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+    return;
+  }
 
   if (args.improve) {
     await runImproveCommand(args, model, registry, usingMock);
@@ -283,6 +289,20 @@ async function main(): Promise<void> {
 
   if (args.dream) {
     await runDreamCommand(args, model, usingMock);
+    return;
+  }
+
+  // A scripted demo in --print mode is indistinguishable from a real run to a
+  // supervising process: it exits 0 and writes files. Refuse it unless the
+  // caller asked for the demo explicitly, so an integration that forgot to
+  // pass credentials fails loudly instead of reporting a fake success.
+  if (args.nonInteractive && usingMock && !args.mock) {
+    process.stderr.write(
+      "no real model configured; refusing to run the scripted demo in --print mode.\n" +
+        "configure one of: MODEL_HUB_URL+MODEL_HUB_TOKEN, MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME,\n" +
+        "--model-config PATH, or ~/.auriga/model.json — or pass --mock to run the demo deliberately.\n",
+    );
+    process.exitCode = 2;
     return;
   }
 
