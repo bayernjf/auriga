@@ -36,6 +36,7 @@
 | AU-25 | L4/L5 收尾：改策略 proposal 类型 + 策略版本化回滚 | done | p1 | self | `ImprovementKind` 加 `"strategy"` + `ImprovementProposal` 加 `strategy?`；新建 `VersionedStrategy`（对齐 `VersionedPrompt` 的 apply/history/rollback/restore）；`loadStrategyFile` 升级返回 `VersionedStrategy`（兼容旧单策略文件，自动包 v1）+ 新增 `saveStrategyFile`；`reviewAndApply` 加 strategy 参数并按 kind 分发（strategy 提案 apply 到 strategy 而非 prompt）；pipeline/runImprove/CLI 透传 strategy、`--strategy` 用 `.current()`、approved 落盘。决策：strategy 提案无 A/B 直走人审、LLM 策略生成器后置。128 测试全绿 | `src/analysis/improvement.ts` + `src/improvement/{versioned-strategy,strategy-store,pipeline}.ts` + `src/approval/gate.ts` + `src/cli/{improve,ts}.ts` + `tests/{approval,strategy-store}.test.ts` | 2026-12-01 |
 | AU-26 | 插件系统 M1：Plugin/PluginHost/Hook 接口 + 内置工具插件化 | done | p1 | self | 新增 `src/plugin/{types,host,load,hooks}.ts`（`Plugin`/`PluginHost`/`Hook` 接口、`MapPluginHost`、`registerPlugins` fail-closed、生命周期执行器）；内置 3 工具包成 `builtinToolsPlugin` 走同一 `registerTool`（ADR-0005 不搞两套机制）；`LoopDeps` 加 `hooks`，loop 调 `beforeRun`/`afterRun`/`beforeTurn`/`afterTurn`；cli `makeRegistry` 改走 `MapPluginHost`+`registerPlugins`。133 测试全绿 | `src/plugin/` + `src/plugins/builtin-tools.ts` + `src/loop/loop.ts` + `src/cli.ts` + `tests/plugin.test.ts` | 2026-12-01 |
 | AU-27 | MCP client：外部工具接入总线（stdio） | done | p1 | self | 新增 `src/mcp/{types,stdio,client,adapter,load}.ts`：newline-delimited JSON-RPC over stdio + initialize 握手 + notifications/initialized + tools/list + tools/call + `McpTool→Tool` 适配（inputSchema 同构直通）+ `loadMcpServer` 把 MCP 工具注册进同一 PluginHost。ACP（向上）与 Skill（文件系统包）按 ADR-0006 继续后置。139 测试全绿（`0eaee29` + `4c5489b`） | `src/mcp/` + `tests/mcp.test.ts` + `tests/fixtures/mcp-mock-server.mjs` | 2026-12-01 |
+| AU-28 | Skill 知识包：SKILL.md 加载 + 渐进披露 | done | p1 | self | 新增 `src/skill/{types,load,read-skill,plugin}.ts`：`loadSkill`/`loadSkills` 解析 SKILL.md frontmatter（name/description）+ body（零 YAML 依赖、fail-closed）；`read_skill` 工具按需加载全文（渐进披露第 2 层）；`FullReplayAssembler` 注入元数据（第 1 层，不含 body）；CLI `--skills DIRS`。Skill 内脚本执行仍后置到沙箱（第 ④ 项）。151 测试全绿（`d99f550` + `b2500c3`） | `src/skill/` + `src/session.ts` + `src/cli.ts` + `tests/skill.test.ts` + `tests/fixtures/skills/` | 2026-12-01 |
 <!-- /tier0:todos -->
 
 ## 当前状态（2026-11-30 决策落地）
@@ -50,6 +51,8 @@
 - M1 已立项；M0 参考研究先行。
 
 ## 最近变更
+
+- 2026-12-01：Skill 知识包落地（AU-28）——第③层「Skill 文件系统包」最小闭环：SKILL.md frontmatter（name/description）+ body 解析（零 YAML 依赖）、`read_skill` 工具按需加载全文（渐进披露第 2 层）、`FullReplayAssembler` 注入元数据（第 1 层，不含 body）、CLI `--skills DIRS`。Skill 内脚本执行后置到沙箱。151 测试全绿。
 
 - 2026-12-01：MCP client 落地（AU-27）——auriga 作为 MCP client（向下接工具）的最小闭环：`StdioMcpTransport`（newline-delimited JSON-RPC over stdio）+ `McpClient`（initialize 握手 + tools/list + tools/call）+ `McpTool→Tool` 适配（inputSchema 同构直通）+ `loadMcpServer` 把 MCP 工具注册进同一 PluginHost。ACP（向上）与 Skill（文件系统包）按 ADR-0006 继续后置。139 测试全绿。
 
