@@ -23,4 +23,15 @@ describe("parseArgs", () => {
     expect(parseArgs(["--version"]).version).toBe(true);
     expect(parseArgs(["goal"]).version).toBe(false);
   });
+
+  it("parses --model-config and keeps it out of the goal", () => {
+    const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
+    expect(args.modelConfig).toBe("/tmp/model.json");
+    expect(args.goal).toBe("do it");
+  });
+
+  it("parses --mock as an explicit opt-in", () => {
+    expect(parseArgs(["-p", "--mock", "goal"]).mock).toBe(true);
+    expect(parseArgs(["-p", "goal"]).mock).toBeUndefined();
+  });
 });
