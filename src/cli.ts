@@ -4,9 +4,9 @@ import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
-import { readFileTool } from "./tools/builtin/read-file.js";
-import { writeFileTool } from "./tools/builtin/write-file.js";
-import { runShellTool } from "./tools/builtin/run-shell.js";
+import { MapPluginHost } from "./plugin/host.js";
+import { registerPlugins } from "./plugin/load.js";
+import { builtinToolsPlugin } from "./plugins/builtin-tools.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
@@ -116,9 +116,8 @@ function makeModel(): { model: ModelAdapter; usingMock: boolean } {
 
 function makeRegistry(): MapToolRegistry {
   const registry = new MapToolRegistry();
-  registry.register(readFileTool);
-  registry.register(writeFileTool);
-  registry.register(runShellTool);
+  const host = new MapPluginHost(registry);
+  registerPlugins([builtinToolsPlugin], host);
   return registry;
 }
 
