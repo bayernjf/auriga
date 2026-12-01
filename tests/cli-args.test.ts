@@ -34,4 +34,24 @@ describe("parseArgs", () => {
     expect(parseArgs(["-p", "--mock", "goal"]).mock).toBe(true);
     expect(parseArgs(["-p", "goal"]).mock).toBeUndefined();
   });
+
+  it("parses help without turning it into a goal", () => {
+    const args = parseArgs(["--help"]);
+    expect(args.help).toBe(true);
+    expect(args.goal).toBe("");
+    expect(parseArgs(["-h"]).help).toBe(true);
+  });
+
+  it("parses machine-readable and progress flags", () => {
+    const args = parseArgs(["-p", "--json", "--progress", "--quiet", "goal"]);
+    expect(args.json).toBe(true);
+    expect(args.progress).toBe(true);
+    expect(args.quiet).toBe(true);
+    expect(parseArgs(["--verbose", "goal"]).verbose).toBe(true);
+  });
+
+  it("records unknown dash options", () => {
+    expect(parseArgs(["--unknown", "goal"]).unknownOption).toBe("--unknown");
+    expect(parseArgs(["goal"]).unknownOption).toBeUndefined();
+  });
 });

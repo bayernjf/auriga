@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
@@ -42,6 +44,84 @@ import type { DangerLevel } from "./types.js";
 const AURIGA_VERSION: string = (JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version: string }).version;
+
+function helpText(): string {
+  return `auriga ${AURIGA_VERSION} — model + tool loop in your terminal
+
+Usage:
+  auriga [options] "<goal>"
+  auriga --improve --log-file <failed-run.jsonl> [options]
+  auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
+
+Run:
+  -p, --print              Non-interactive; stdout is only the result
+  -C, --cwd <dir>          Working directory (default: current directory)
+  --max-turns <n>          Turn cap (default: 50)
+  --max-output-tokens <n>  Tool output cap (default: 8000)
+  --danger-level <0-3>     Maximum allowed tool danger (default: 3)
+  --resume                 Resume from --log-file
+  --mock                   Explicitly run the scripted demo without a model
+
+Model:
+  --model-config <path>    Explicit model config file
+                           Also: MODEL_HUB_URL + MODEL_HUB_TOKEN, or
+                           MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME
+
+Output:
+  --json                   Machine-readable result on stdout
+  --progress               Tool progress on stderr
+  --verbose                Progress plus tool settle details on stderr
+  --quiet                  Suppress the stderr turn summary
+
+Context and improvement:
+  --prompt-file <path>     Versioned prompt JSON (default: .auriga/prompt.json)
+  --memory-file <path>     Semantic memory JSONL
+  --skills <dirs>          Comma-separated skill directories
+  --compress <n>           Compress context after n messages
+  --log-file <path>        Event log JSONL
+  --improve                Run the self-improvement loop (needs --log-file)
+  --eval-set <path>        Eval cases for --improve
+  --strategy <path>        Strategy JSON for --improve
+  --dream                  Review run logs into semantic memory
+  --log-dir <dir>          Batch logs for --dream
+
+Help:
+  -h, --help               Show this help
+  --version                Print version
+
+Examples:
+  auriga "inspect this repo and write a marker file"
+  auriga -p --json "summarize the failing tests"
+  auriga --improve --log-file .auriga/runs/failed.jsonl
+  auriga --dream --log-dir .auriga/runs --danger-level 1
+
+Docs: README.md  ·  Exit 0 success, 2 invalid usage or configuration.
+`;
+}
+
+function printHelp(toError = false): void {
+  const text = helpText();
+  if (toError) process.stderr.write(text);
+  else process.stdout.write(text);
+}
+
+function modelSetupHint(): string {
+  return [
+    "configure one of:",
+    "  MODEL_HUB_URL + MODEL_HUB_TOKEN",
+    "  MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME",
+    "  --model-config PATH, or ~/.auriga/model.json",
+    "Example: MODEL_HUB_URL=http://127.0.0.1:8791 MODEL_HUB_TOKEN=<project-token> auriga -p \"<goal>\"",
+    "Docs: docs/iteration/2026-12-01.md",
+  ].join("\n");
+}
+
+function permissionHint(error: string, dangerLevel: DangerLevel): string | null {
+  if (!/danger level|denied by permission/i.test(error)) return null;
+  const required = error.match(/requires danger level (\d)/)?.[1];
+  const target = required ?? String(Math.min(3, dangerLevel + 1));
+  return `[permission] current maximum is D${dangerLevel}. To allow this tool, rerun with --danger-level ${target}; review the tool's side effects first.`;
+}
 
 /** Scripted demo used when no model env is configured (mock-first M1). */
 function demoScript(): Message[] {
@@ -107,21 +187,61 @@ function makeEvalRun(model: ModelAdapter, registry: MapToolRegistry, config: Ses
  * mid-run, and use any leftover lines as the next follow-up goal. EOF or
  * "exit"/"quit" stops once the queue is empty.
  */
-async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: boolean): Promise<void> {
+async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: boolean, dangerLevel: DangerLevel): Promise<void> {
   const steering: Message[] = [];
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const interactive = Boolean(process.stdin.isTTY);
+  const historyFile = join(homedir(), ".auriga", "history");
+  let history: string[] = [];
+  try {
+    history = readFileSync(historyFile, "utf8").split("\n").filter(Boolean).slice(-200).reverse();
+  } catch {
+    history = [];
+  }
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: interactive,
+    history,
+    historySize: 200,
+  });
   if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
-  process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, or 'exit' to quit\n");
+  process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, /help for commands, or /exit to quit\n");
 
   let exiting = false;
-  rl.on("line", (line) => {
-    const t = line.trim();
-    if (!t) return;
-    if (t === "exit" || t === "quit") {
-      exiting = true;
+  let sigints = 0;
+  const showPrompt = () => {
+    if (interactive) process.stdout.write("\nauriga › ");
+  };
+  rl.on("SIGINT", () => {
+    if (sigints++ === 0) {
+      process.stdout.write("\n[auriga] press Ctrl+C again to quit; the current run keeps going\n");
+      showPrompt();
       return;
     }
-    steering.push({ role: "user", content: t });
+    exiting = true;
+    rl.close();
+  });
+  rl.on("line", (line) => {
+    sigints = 0;
+    const text = line.trim();
+    if (!text) return;
+    if (text === "exit" || text === "quit" || text === "/exit") {
+      exiting = true;
+      rl.close();
+      return;
+    }
+    if (text === "/help") {
+      process.stdout.write("\n[auriga] /exit quit · Ctrl+C twice quit · Up/Down recalls history · typing steers the current run\n");
+      showPrompt();
+      return;
+    }
+    try {
+      mkdirSync(join(homedir(), ".auriga"), { recursive: true });
+      appendFileSync(historyFile, `${text}\n`);
+    } catch {
+      // History is best-effort; a read-only home must not break the run.
+    }
+    steering.push({ role: "user", content: text });
   });
   rl.on("close", () => {
     exiting = true;
@@ -131,19 +251,36 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
 
   try {
     let goal: string | undefined = initialGoal;
+    showPrompt();
     while (true) {
       while (!goal && steering.length === 0 && !exiting) await sleep(30);
       if (!goal && steering.length === 0) break;
       if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
 
+      let deltaStarted = false;
       const term = await runAgentLoop(goal, {
         ...deps,
         getSteeringMessages: async () => steering.splice(0),
-        onDelta: (text) => process.stdout.write(text),
-        onToolStart: (call) => process.stdout.write(`\n→ ${call.name}`),
-        onToolSettle: (_call, result) => process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`),
+        onDelta: (text) => {
+          if (!deltaStarted) {
+            process.stdout.write("\n[model] ");
+            deltaStarted = true;
+          }
+          process.stdout.write(text);
+        },
+        onToolStart: (call) => {
+          process.stdout.write(`\n[ tool ] → ${call.name}`);
+        },
+        onToolSettle: (_call, result) => {
+          process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`);
+          if (!result.ok) {
+            const hint = permissionHint(result.error ?? "", dangerLevel);
+            if (hint) process.stdout.write(`\n${hint}`);
+          }
+        },
       });
-      process.stdout.write(`\n[${term.reason}] ${term.turns} turn(s)\n${term.lastOutput}\n`);
+      process.stdout.write(`\n[auriga] ${term.reason} · ${term.turns} turn(s)\n${term.lastOutput}\n`);
+      showPrompt();
       goal = undefined;
     }
   } finally {
@@ -164,7 +301,11 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
     return;
   }
   if (!args.logFile) {
-    process.stderr.write("--improve requires --log-file PATH (the failed run's event log).\n");
+    process.stderr.write(
+      "--improve requires --log-file PATH (the failed run's event log).\n" +
+        "Example: auriga --improve --log-file .auriga/runs/failed.jsonl --prompt-file .auriga/prompt.json\n" +
+        "Docs: docs/iteration/2026-12-01.md\n",
+    );
     process.exitCode = 2;
     return;
   }
@@ -219,7 +360,11 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
     return;
   }
   if (!args.logFile && !args.logDir) {
-    process.stderr.write("--dream requires --log-file PATH or --log-dir DIR (completed session logs).\n");
+    process.stderr.write(
+      "--dream requires --log-file PATH or --log-dir DIR (completed session logs).\n" +
+        "Example: auriga --dream --log-dir .auriga/runs --memory-file .auriga/memory.jsonl\n" +
+        "Docs: docs/iteration/2026-12-01.md\n",
+    );
     process.exitCode = 2;
     return;
   }
@@ -252,11 +397,21 @@ async function main(): Promise<void> {
     process.stdout.write(`${AURIGA_VERSION}\n`);
     return;
   }
-  if (!args.goal && !args.resume && !args.improve && !args.dream) {
-    process.stderr.write("usage: auriga [-p] [-C DIR] [--improve --log-file PATH] [--dream --log-file PATH | --log-dir DIR] [--max-turns N] [--max-output-tokens N] [--log-file PATH] [--prompt-file PATH] [--eval-set PATH] [--strategy PATH] [--compress N] [--resume] [--skills DIRS] [--danger-level 0-3] [--memory-file PATH] [--model-config PATH] [--mock] <goal>\n");
+  if (args.help) {
+    printHelp();
+    return;
+  }
+  if (args.unknownOption) {
+    process.stderr.write(`unknown option: ${args.unknownOption}\nRun "auriga --help" for supported flags.\n`);
     process.exitCode = 2;
     return;
   }
+  if (!args.goal && !args.resume && !args.improve && !args.dream) {
+    printHelp(true);
+    process.exitCode = 2;
+    return;
+  }
+  const isPrint = args.nonInteractive || args.json;
 
   const skills: Skill[] = [];
   const skillFailures: { dir: string; error: string }[] = [];
@@ -277,7 +432,7 @@ async function main(): Promise<void> {
   try {
     ({ model, usingMock } = makeModel(args));
   } catch (err) {
-    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
     return;
   }
@@ -296,11 +451,11 @@ async function main(): Promise<void> {
   // supervising process: it exits 0 and writes files. Refuse it unless the
   // caller asked for the demo explicitly, so an integration that forgot to
   // pass credentials fails loudly instead of reporting a fake success.
-  if (args.nonInteractive && usingMock && !args.mock) {
+  if (isPrint && usingMock && !args.mock) {
     process.stderr.write(
-      "no real model configured; refusing to run the scripted demo in --print mode.\n" +
-        "configure one of: MODEL_HUB_URL+MODEL_HUB_TOKEN, MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME,\n" +
-        "--model-config PATH, or ~/.auriga/model.json — or pass --mock to run the demo deliberately.\n",
+      "no real model configured; refusing to run the scripted demo in --print/--json mode.\n" +
+        `${modelSetupHint()}\n` +
+        "Or pass --mock to run the demo deliberately.\n",
     );
     process.exitCode = 2;
     return;
@@ -324,14 +479,43 @@ async function main(): Promise<void> {
   };
   if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
 
-  if (args.nonInteractive) {
+  const progress = (args.progress || args.verbose) && !args.quiet;
+  if (progress) {
+    const started = Date.now();
+    const shownHints = new Set<string>();
+    process.stderr.write(`[progress] start cwd=${config.cwd} maxTurns=${config.maxTurns}\n`);
+    deps.onToolStart = (call) => {
+      process.stderr.write(`[progress] ${Date.now() - started}ms tool → ${call.name}\n`);
+    };
+    deps.onToolSettle = (call, result) => {
+      process.stderr.write(`[progress] ${Date.now() - started}ms ${result.ok ? "✓" : "✗"} ${call.name}\n`);
+      if (!result.ok) {
+        const hint = permissionHint(result.error ?? "", dangerLevel);
+        if (hint && !shownHints.has(hint)) {
+          shownHints.add(hint);
+          process.stderr.write(`${hint}\n`);
+        }
+      }
+    };
+  }
+
+  if (isPrint) {
     const term = args.resume ? await resumeAgentLoop(deps) : await runAgentLoop(args.goal, deps);
-    process.stdout.write(`${term.lastOutput}\n`);
-    process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify({
+        reason: term.reason,
+        turns: term.turns,
+        lastOutput: term.lastOutput,
+        logFile: args.logFile ?? null,
+      })}\n`);
+    } else {
+      process.stdout.write(`${term.lastOutput}\n`);
+    }
+    if (!args.quiet && !args.json) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
     return;
   }
 
-  await runInteractive(args.goal, deps, usingMock);
+  await runInteractive(args.goal, deps, usingMock, dangerLevel);
 }
 
 void main();
