@@ -17,6 +17,8 @@ export interface CliArgs {
   memoryFile?: string;
   logDir?: string;
   cwd?: string;
+  modelConfig?: string;
+  mock?: boolean;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -43,6 +45,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let memoryFile: string | undefined;
   let logDir: string | undefined;
   let cwd: string | undefined;
+  let modelConfig: string | undefined;
+  let mock = false;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -62,6 +66,8 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
     else if (a === "--memory-file") memoryFile = argv[++i];
     else if (a === "--log-dir") logDir = argv[++i];
+    else if (a === "--model-config") modelConfig = argv[++i];
+    else if (a === "--mock") mock = true;
     else if (a === "-C" || a === "--cwd") cwd = argv[++i];
     else rest.push(a);
   }
@@ -76,5 +82,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (memoryFile !== undefined) args.memoryFile = memoryFile;
   if (logDir !== undefined) args.logDir = logDir;
   if (cwd !== undefined) args.cwd = cwd;
+  if (modelConfig !== undefined) args.modelConfig = modelConfig;
+  if (mock) args.mock = true;
   return args;
 }
