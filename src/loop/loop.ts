@@ -6,6 +6,8 @@ import type { ToolExecutor } from "../tools/executor.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import { RepeatLoopDetector } from "./loop-detector.js";
 import { InMemoryEventLog, type EventLog } from "../log/event-log.js";
+import type { Hook, RunContext, TurnContext } from "../plugin/types.js";
+import { runAfterRun, runAfterTurn, runBeforeRun, runBeforeTurn } from "../plugin/hooks.js";
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -19,6 +21,8 @@ export interface LoopDeps {
   getSteeringMessages?: () => Promise<Message[]>;
   /** Append-only event log; defaults to an in-memory log (M3). */
   log?: EventLog;
+  /** Lifecycle hooks (ADR-0005); optional, called around the run and each turn. */
+  hooks?: Hook[];
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -60,22 +64,30 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   const ctx: ToolContext = { cwd: deps.config.cwd };
   const tools = deps.registry.list();
   let turns = log.events.filter((e) => e.type === "assistant").length;
+  const hooks = deps.hooks ?? [];
+  const runCtx: RunContext = { config: deps.config };
 
-  const terminate = (term: Termination): Termination => {
+  await runBeforeRun(hooks, runCtx);
+
+  const terminate = async (term: Termination): Promise<Termination> => {
     log.append({ type: "termination", term });
+    await runAfterRun(hooks, runCtx, term);
     return term;
   };
 
   while (true) {
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
     const messages = await deps.assembler.build(session, tools);
+    const turnCtx: TurnContext = { turns: turns + 1, messages };
+    await runBeforeTurn(hooks, turnCtx);
 
     let msg: Message;
     try {
       msg = await deps.model.generate(messages, tools);
     } catch (e) {
-      return terminate({ reason: "error", turns, lastOutput: (e as Error).message });
+      return await terminate({ reason: "error", turns, lastOutput: (e as Error).message });
     }
+    await runAfterTurn(hooks, turnCtx);
 
     log.append({ type: "assistant", message: msg });
     turns += 1;
@@ -87,11 +99,11 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
         for (const s of steering) log.append({ type: "steering", message: s });
         continue;
       }
-      return terminate({ reason: "completed", turns, lastOutput: msg.content });
+      return await terminate({ reason: "completed", turns, lastOutput: msg.content });
     }
 
     if (detector.feed(msg)) {
-      return terminate({ reason: "loop_detected", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
+      return await terminate({ reason: "loop_detected", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
     }
 
     // Pi-style guard: a model output truncated by the token limit may carry
@@ -106,7 +118,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
         });
       }
       if (turns >= deps.config.maxTurns) {
-        return terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
+        return await terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
       }
       continue;
     }
@@ -114,7 +126,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     // M1 serial execution: at most one tool call per turn (ADR-0002).
     const call = calls[0]!;
     if (!deps.registry.isAllowed(call.name)) {
-      return terminate({ reason: "error", turns, lastOutput: `tool not allowed: ${call.name}` });
+      return await terminate({ reason: "error", turns, lastOutput: `tool not allowed: ${call.name}` });
     }
 
     // Effect sandwich: record intent before execution, settle after (M3-3).
@@ -125,7 +137,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     log.append({ type: "tool_settled", call, effectId, result });
 
     if (turns >= deps.config.maxTurns) {
-      return terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
+      return await terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });
     }
   }
 }
