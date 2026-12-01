@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { ModelAdapter } from "../model/adapter.js";
 import type { Message } from "../types.js";
 import { FileEventLog } from "../log/file-event-log.js";
@@ -119,4 +121,57 @@ export function parseMemories(text: string): string[] {
   } catch {
     return [];
   }
+}
+
+export interface DreamBatchOptions {
+  /** Directory of completed session logs; *.jsonl files are consolidated in order. */
+  logDir: string;
+  model: ModelAdapter;
+  store: SemanticMemoryStore;
+  reviewer: DreamReviewer;
+}
+
+export interface DreamBatchResult {
+  files: number;
+  proposed: number;
+  approved: number;
+  rejected: number;
+  memories: SemanticMemory[];
+}
+
+/** Enumerate *.jsonl logs under a directory, sorted for deterministic order. */
+export function listLogFiles(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".jsonl"))
+    .sort()
+    .map((name) => join(dir, name));
+}
+
+/**
+ * Offline consolidation over many finished sessions (ADR-0007 "Dream" at its
+ * intended offline-batch shape): run the single-log Dream for every *.jsonl
+ * under a directory, summing counts and collecting approved memories into the
+ * same store. The per-memory human gate is unchanged.
+ */
+export async function runDreamBatch(options: DreamBatchOptions): Promise<DreamBatchResult> {
+  const files = listLogFiles(options.logDir);
+  const memories: SemanticMemory[] = [];
+  let proposed = 0;
+  let approved = 0;
+  let rejected = 0;
+
+  for (const file of files) {
+    const result = await runDream({
+      logFile: file,
+      model: options.model,
+      store: options.store,
+      reviewer: options.reviewer,
+    });
+    proposed += result.proposed;
+    approved += result.approved;
+    rejected += result.rejected;
+    memories.push(...result.memories);
+  }
+
+  return { files: files.length, proposed, approved, rejected, memories };
 }
