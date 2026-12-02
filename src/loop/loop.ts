@@ -15,6 +15,8 @@ export interface LoopDeps {
   registry: ToolRegistry;
   executor: ToolExecutor;
   config: SessionConfig;
+  /** Stop the current turn and return reason "aborted" (interactive Ctrl+C). */
+  signal?: AbortSignal;
   /** Consecutive identical assistant signatures before forced stop (ADR-0003). */
   loopThreshold?: number;
   /** Steering messages queued while the agent runs (Pi-style); drained before completing. */
@@ -41,7 +43,9 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 /** Resume an interrupted session: reconcile unsettled effects, then drive on. */
 export async function resumeAgentLoop(deps: LoopDeps): Promise<Termination> {
   const log = deps.log ?? new InMemoryEventLog();
-  const ctx: ToolContext = { cwd: deps.config.cwd };
+  const ctx: ToolContext = deps.signal
+    ? { cwd: deps.config.cwd, signal: deps.signal }
+    : { cwd: deps.config.cwd };
   await reconcilePending(log, deps, ctx);
   return driveLoop(log, deps);
 }
@@ -67,7 +71,9 @@ async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext)
 async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   const sessionId = randomUUID();
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
-  const ctx: ToolContext = { cwd: deps.config.cwd };
+  const ctx: ToolContext = deps.signal
+    ? { cwd: deps.config.cwd, signal: deps.signal }
+    : { cwd: deps.config.cwd };
   const tools = deps.registry.list();
   let turns = log.events.filter((e) => e.type === "assistant").length;
   const hooks = deps.hooks ?? [];
@@ -82,6 +88,9 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   };
 
   while (true) {
+    if (deps.signal?.aborted) {
+      return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
+    }
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
     const messages = await deps.assembler.build(session, tools);
     const turnCtx: TurnContext = { turns: turns + 1, messages };
@@ -90,11 +99,14 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     let msg: Message;
     try {
       if (deps.onDelta && deps.model.generateStream) {
-        msg = await deps.model.generateStream(messages, tools, deps.onDelta);
+        msg = await deps.model.generateStream(messages, tools, deps.onDelta, deps.signal);
       } else {
-        msg = await deps.model.generate(messages, tools);
+        msg = await deps.model.generate(messages, tools, deps.signal);
       }
     } catch (e) {
+      if (deps.signal?.aborted || (e as Error).name === "AbortError") {
+        return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
+      }
       return await terminate({ reason: "error", turns, lastOutput: (e as Error).message });
     }
     await runAfterTurn(hooks, turnCtx);
@@ -147,6 +159,10 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });
     deps.onToolSettle?.(call, result);
+
+    if (deps.signal?.aborted) {
+      return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
+    }
 
     if (turns >= deps.config.maxTurns) {
       return await terminate({ reason: "max_turns", turns, lastOutput: msg.content, artifactPath: ctx.cwd });

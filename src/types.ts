@@ -29,7 +29,7 @@ export interface ToolResult {
   effectId?: string;
 }
 
-export type TerminationReason = "completed" | "max_turns" | "loop_detected" | "error";
+export type TerminationReason = "completed" | "max_turns" | "loop_detected" | "error" | "aborted";
 
 export interface Termination {
   reason: TerminationReason;
@@ -40,6 +40,8 @@ export interface Termination {
 
 export interface ToolContext {
   cwd: string;
+  /** Set by the loop so long-running tools can stop on Ctrl+C twice. */
+  signal?: AbortSignal;
 }
 
 /**

@@ -42,7 +42,7 @@ auriga 的 CLI 是“能用的工程工具”，但不是“好用的产品”�
 
 ## 修复记录（2026-12-02）
 
-状态：AU-01～AU-06、AU-08 已完成；AU-07 部分完成（历史与 Ctrl+C 提示已实现，多行编辑器未实现）。
+状态：AU-01～AU-08 已完成。
 
 | 编号 | 状态 | 实现 | 验收证据 |
 |---|---|---|---|
@@ -52,7 +52,7 @@ auriga 的 CLI 是“能用的工程工具”，但不是“好用的产品”�
 | AU-04 | 完成 | 新增 `--progress`（stderr 输出 start、tool、✓/✗）、`--verbose`、`--quiet`；默认 stdout 仍只有最终结果；`--quiet` 也抑制进度 | `-p --mock --json --quiet` stderr 0 字节；`-p --mock --progress --danger-level 1` 输出阶段事件 |
 | AU-05 | 完成 | 模型解析失败、`--improve` 缺 `--log-file`、`--dream` 缺日志路径三类错误均附“原因 + 可复制示例 + 文档路径”；模型未配置提示列出三种配置方式 | `--improve`/`--dream` 错误含示例与 `docs/iteration/2026-12-01.md`；mock 防误用提示含 model setup hint |
 | AU-06 | 完成 | `--json` 输出 `{reason,turns,lastOutput,logFile}`；stdout 只放 JSON；退出码语义不变 | Python `json.load` 解析成功，键为 `lastOutput/logFile/reason/turns` |
-| AU-07 | 部分完成 | 加载 `~/.auriga/history` 最近 200 条并写入 `readline` history；输入追加到 history（best-effort，只读 HOME 不阻断）；Ctrl+C 首次提示当前运行继续，二次关闭输入；`/help`、`/exit`、`/quit` | 隔离 HOME 实测 history 文件写入 `look around`；PTY 首轮提示符可见；未实现多行编辑器 |
+| AU-07 | 完成 | 保留 history 与 `/help`；新增反斜杠续行多行编辑器（`\` 结尾进入 `... `，其余行提交整段）；`LoopDeps.signal` 贯穿 model fetch 与 `run_shell`，运行中首次 Ctrl+C 提示、二次 abort 当前 turn（`reason=aborted`），空闲时二次 Ctrl+C 退出 | PTY 实测 `first line \` → `... second line` 合并为一次输入并跑完；慢模型 PTY 二次 Ctrl+C 输出 `aborted · 0 turn(s)`；36 文件 215 测试通过 |
 | AU-08 | 完成 | `permissionHint` 识别 `danger level`/`denied by permission`，解析所需等级并给出 `--danger-level N` 建议；进度输出对相同建议去重 | `--progress --danger-level 1` 对 D3 工具输出一次 `current maximum is D1 ... rerun with --danger-level 3` |
 
 验证命令与结果：
@@ -65,4 +65,11 @@ auriga 的 CLI 是“能用的工程工具”，但不是“好用的产品”�
 - `node dist/cli.js -p --mock --json --quiet ...`：stdout 为可解析 JSON，stderr 为空。
 - PTY：`auriga ›`、`/help`、`/exit`、history 文件写入均实测通过。
 
-保留项：多行输入编辑器（Shift+Enter 换行等）未实现；`Ctrl+C` 二次退出在运行中不会立即中止当前 turn，而是等当前 turn 结束后退出，避免中断工具写入。若需要强制中止，应先给 `LoopDeps` 增加 AbortSignal，并保证事件日志与未结算效果可恢复，属于独立改造。
+保留项：多行输入与运行中二次 Ctrl+C 中止已由 AU-07 关闭（见下节），无剩余实现项。
+
+### AU-07 多行与运行中中止（2026-12-02）
+
+- 多行：`appendInputLine` 以“行尾单个反斜杠”为续行符，`composedText` 保留中间换行；CLI 在续行时显示 `... `，提交后作为一条 steering/goal 消息。纯函数覆盖 4 例（单行、续行、转义反斜杠、空续行）。
+- 中止：`LoopDeps` 增加 `signal?: AbortSignal`，`runAgentLoop` 在 turn 边界、model 调用、tool settle 后检查；`OpenAIAdapter`/`ModelHubAdapter` 把 signal 传入 `fetch`；`ToolContext` 增加 signal，`run_shell` 收到 abort 时 `SIGTERM` 子进程并返回 `aborted by user`。
+- Ctrl+C：运行中首次只提示，二次 `AbortController.abort()`；空闲时仍是二次退出。终止原因新增 `aborted`，失败分类视为非失败，不触发自我改进。
+- 验收：`npm run typecheck`、`npm run build` 通过；`npm test` 36 文件 215 测试通过；PTY 实测多行合并输入与慢模型二次 Ctrl+C 中止。

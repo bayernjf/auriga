@@ -59,6 +59,27 @@ describe("runAgentLoop", () => {
     expect(t.turns).toBe(3);
   });
 
+  it("aborts a running turn with reason aborted", async () => {
+    const controller = new AbortController();
+    const waiting: ModelAdapter = {
+      generate: () =>
+        new Promise<Message>((_resolve, reject) => {
+          controller.signal.addEventListener("abort", () => {
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        }),
+    };
+    const deps = makeDeps(waiting);
+    deps.signal = controller.signal;
+    const running = runAgentLoop("wait", deps);
+    setTimeout(() => controller.abort(), 10);
+    const t = await running;
+    expect(t.reason).toBe("aborted");
+    expect(t.lastOutput).toBe("aborted by user");
+  });
+
   it("returns error for an unregistered tool", async () => {
     const model = new MockAdapter([
       { role: "assistant", content: "try", toolCalls: [{ id: "c", name: "missing", arguments: {} }] },
