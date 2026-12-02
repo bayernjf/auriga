@@ -68,6 +68,8 @@
 
 ## 最近变更
 
+- 2026-12-02：ark-code-latest 真跑通 + OpenAI wire 格式修复（AU-38）——根因是 `OpenAIAdapter` 直接把内部 `Message` 序列化上送，工具调用发成了 camelCase `toolCalls` / `toolCallId`；宽松路由（`doubao-seed-evolving`）能吞，Ark Plan 上 `ark-code-latest` 第二轮严格校验直接 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls` / `tool_call_id` + `arguments` JSON 字符串化，剥离内部字段），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状且不含 camelCase 键。model-hub 侧把 auriga 项目分配改为 `primary/alias=code → ark-code-latest`、`fallback/alias=evolving → doubao-seed-evolving`（revision 91，`~/.auriga/model.json` 不需改）；真跑 `auriga -p --danger-level 3` 建 `hello.txt=hi` + `cat` 复核，`turns=3` 正常结束、无 400。typecheck + 210 测试 + build 全绿。
+
 - 2026-12-01：PATH 收口（AU-37）——agent-ops spawn 时按 PATH 解析 `auriga`，此前只有 Doubao 沙箱 npm 前缀可解析。新增 `~/.local/bin/auriga` 软链（指向活仓 `dist/cli.js`，`~/.zshrc`/`~/.zprofile` 已前置该目录），干净 bash 登录 shell `auriga --version` → 0.1.0；用干净 zsh 环境重启 daemon（PATH 不含沙箱前缀）后派单 t-005，worktree `path-check.txt`=via-local-bin，链路通过。
 
 - 2026-12-01：模型凭据改走 model-hub 投影（AU-36）——把 Ark Plan 订阅 key 收敛为 hub provider 凭据（`prov_9d1f72be…`，hint `****10d1`），新增 `doubao-seed-evolving` 模型与 `auriga` 项目（token hint `****8206`、`primary/alias=code`），auriga 仅改 `~/.auriga/model.json` 为 hub 形态。验证：投影 base=`plan/v3`、直跑 `turns=3`、端到端 `hub.txt`=via-model-hub（task `ab5a6abe…`）。对照发现 `ark-code-latest` 在 plan 端点第二轮 400 `tool_call_id is not found`，故选中 `doubao-seed-evolving`。

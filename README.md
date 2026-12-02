@@ -20,3 +20,9 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+## 模型配置
+
+解析顺序：`MODEL_HUB_URL` + `MODEL_HUB_TOKEN` → `MODEL_HUB_BASE_URL` + `MODEL_HUB_API_KEY` + `MODEL_NAME` → `--model-config` → `~/.auriga/model.json` → mock（`-p` 模式拒绝隐式 mock，演示需显式 `--mock`）。
+
+本地默认走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`），当前 alias `code` 投影到 Ark Plan 的 `ark-code-latest`，`evolving` 为 `doubao-seed-evolving`（fallback）。

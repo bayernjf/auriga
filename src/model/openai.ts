@@ -32,6 +32,41 @@ interface AccToolCall {
   args: string;
 }
 
+/** OpenAI wire shape for outgoing messages (snake_case, JSON-string arguments). */
+interface WireMessage {
+  role: Message["role"];
+  content: string;
+  tool_calls?: Array<{
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }>;
+  tool_call_id?: string;
+}
+
+/**
+ * Internal `Message` uses camelCase (`toolCalls` / `toolCallId`); the OpenAI
+ * protocol expects `tool_calls` / `tool_call_id` with JSON-string arguments.
+ * Sending the internal shape makes strict gateways (e.g. Ark Plan routing
+ * `ark-code-latest`) reject follow-up turns with `tool_call_id is not found`.
+ */
+function toWireMessages(messages: Message[]): WireMessage[] {
+  return messages.map((m) => {
+    const wire: WireMessage = { role: m.role, content: m.content };
+    if (m.toolCalls && m.toolCalls.length > 0) {
+      wire.tool_calls = m.toolCalls.map((c) => ({
+        id: c.id,
+        type: "function" as const,
+        function: { name: c.name, arguments: JSON.stringify(c.arguments) },
+      }));
+    }
+    if (m.role === "tool" && m.toolCallId !== undefined) {
+      wire.tool_call_id = m.toolCallId;
+    }
+    return wire;
+  });
+}
+
 function parseToolCalls(list: Array<{ id?: string; function?: { name?: string; arguments?: string } }> | undefined): ToolCall[] {
   return (list ?? []).flatMap((tc) => {
     if (!tc.id || !tc.function?.name || !tc.function.arguments) return [];
@@ -133,7 +168,7 @@ export class OpenAIAdapter implements ModelAdapter {
   ): RequestInit {
     const body = {
       model: this.config.model,
-      messages,
+      messages: toWireMessages(messages),
       tools: tools.map((t) => ({
         type: "function",
         function: { name: t.name, description: t.description, parameters: t.inputSchema },
