@@ -39,6 +39,7 @@ import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { makeMemoryPlugin } from "./memory/plugin.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
+import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import type { DangerLevel } from "./types.js";
 
 const AURIGA_VERSION: string = (JSON.parse(
@@ -206,15 +207,54 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   });
   if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
   process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, /help for commands, or /exit to quit\n");
+  process.stdout.write("[auriga] end a line with \\ for multi-line; Ctrl+C twice stops a running turn\n");
 
   let exiting = false;
   let sigints = 0;
-  const showPrompt = () => {
-    if (interactive) process.stdout.write("\nauriga › ");
+  let pendingLines: string[] = [];
+  let activeAbort: AbortController | null = null;
+  const showPrompt = (continuation = false) => {
+    if (interactive) process.stdout.write(continuation ? "\n... " : "\nauriga › ");
   };
+  const remember = (text: string) => {
+    try {
+      mkdirSync(join(homedir(), ".auriga"), { recursive: true });
+      appendFileSync(historyFile, `${text}\n`);
+    } catch {
+      // History is best-effort; a read-only home must not break the run.
+    }
+  };
+  const handleInput = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    if (text === "exit" || text === "quit" || text === "/exit") {
+      exiting = true;
+      rl.close();
+      return;
+    }
+    if (text === "/help") {
+      process.stdout.write(
+        "\n[auriga] /exit quit · Ctrl+C twice stops the run or quits when idle · Up/Down recalls history · end a line with \\ for multi-line\n",
+      );
+      showPrompt();
+      return;
+    }
+    remember(text);
+    steering.push({ role: "user", content: text });
+  };
+
   rl.on("SIGINT", () => {
+    if (activeAbort) {
+      if (sigints++ === 0) {
+        process.stdout.write("\n[auriga] press Ctrl+C again to stop the current run\n");
+        return;
+      }
+      activeAbort.abort();
+      process.stdout.write("\n[auriga] stopping current run…\n");
+      return;
+    }
     if (sigints++ === 0) {
-      process.stdout.write("\n[auriga] press Ctrl+C again to quit; the current run keeps going\n");
+      process.stdout.write("\n[auriga] press Ctrl+C again to quit\n");
       showPrompt();
       return;
     }
@@ -223,25 +263,16 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   });
   rl.on("line", (line) => {
     sigints = 0;
-    const text = line.trim();
+    const next = appendInputLine(pendingLines, line);
+    if (!next.submit) {
+      pendingLines = next.lines;
+      showPrompt(true);
+      return;
+    }
+    const text = composedText(next.lines);
+    pendingLines = [];
     if (!text) return;
-    if (text === "exit" || text === "quit" || text === "/exit") {
-      exiting = true;
-      rl.close();
-      return;
-    }
-    if (text === "/help") {
-      process.stdout.write("\n[auriga] /exit quit · Ctrl+C twice quit · Up/Down recalls history · typing steers the current run\n");
-      showPrompt();
-      return;
-    }
-    try {
-      mkdirSync(join(homedir(), ".auriga"), { recursive: true });
-      appendFileSync(historyFile, `${text}\n`);
-    } catch {
-      // History is best-effort; a read-only home must not break the run.
-    }
-    steering.push({ role: "user", content: text });
+    handleInput(text);
   });
   rl.on("close", () => {
     exiting = true;
@@ -258,29 +289,37 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
       if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
 
       let deltaStarted = false;
-      const term = await runAgentLoop(goal, {
-        ...deps,
-        getSteeringMessages: async () => steering.splice(0),
-        onDelta: (text) => {
-          if (!deltaStarted) {
-            process.stdout.write("\n[model] ");
-            deltaStarted = true;
-          }
-          process.stdout.write(text);
-        },
-        onToolStart: (call) => {
-          process.stdout.write(`\n[ tool ] → ${call.name}`);
-        },
-        onToolSettle: (_call, result) => {
-          process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`);
-          if (!result.ok) {
-            const hint = permissionHint(result.error ?? "", dangerLevel);
-            if (hint) process.stdout.write(`\n${hint}`);
-          }
-        },
-      });
-      process.stdout.write(`\n[auriga] ${term.reason} · ${term.turns} turn(s)\n${term.lastOutput}\n`);
-      showPrompt();
+      const controller = new AbortController();
+      activeAbort = controller;
+      try {
+        const term = await runAgentLoop(goal, {
+          ...deps,
+          signal: controller.signal,
+          getSteeringMessages: async () => steering.splice(0),
+          onDelta: (text) => {
+            if (!deltaStarted) {
+              process.stdout.write("\n[model] ");
+              deltaStarted = true;
+            }
+            process.stdout.write(text);
+          },
+          onToolStart: (call) => {
+            process.stdout.write(`\n[ tool ] → ${call.name}`);
+          },
+          onToolSettle: (_call, result) => {
+            process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`);
+            if (!result.ok) {
+              const hint = permissionHint(result.error ?? "", dangerLevel);
+              if (hint) process.stdout.write(`\n${hint}`);
+            }
+          },
+        });
+        process.stdout.write(`\n[auriga] ${term.reason} · ${term.turns} turn(s)\n${term.lastOutput}\n`);
+        showPrompt();
+      } finally {
+        activeAbort = null;
+        sigints = 0;
+      }
       goal = undefined;
     }
   } finally {

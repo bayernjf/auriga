@@ -8,6 +8,7 @@ import type { TerminationReason } from "../types.js";
  */
 export type FailureCategory =
   | "success"
+  | "aborted"
   | "tool_missing"
   | "permission"
   | "context_lost"
@@ -42,6 +43,16 @@ export function classifyFailure(events: readonly LogEvent[]): FailureAnalysis {
   }
 
   const term = termEvent.term;
+  if (term.reason === "aborted") {
+    return {
+      failed: false,
+      category: "aborted",
+      reason: "aborted",
+      evidence: ["user aborted the run"],
+      suggestion: "none",
+    };
+  }
+
   if (term.reason === "completed") {
     return {
       failed: false,

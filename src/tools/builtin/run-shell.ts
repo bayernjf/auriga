@@ -19,6 +19,9 @@ export const runShellTool: Tool = {
     if (typeof command !== "string") {
       return Promise.resolve({ ok: false, output: "", truncated: false, error: "command must be a string" });
     }
+    if (ctx.signal?.aborted) {
+      return Promise.resolve({ ok: false, output: "", truncated: false, error: "aborted by user" });
+    }
     return new Promise<ToolResult>((resolve) => {
       const child = spawn(command, { shell: true, cwd: ctx.cwd });
       let stdout = "";
@@ -29,9 +32,16 @@ export const runShellTool: Tool = {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
+          ctx.signal?.removeEventListener("abort", abort);
           resolve(result);
         }
       };
+
+      const abort = () => {
+        child.kill("SIGTERM");
+        finish({ ok: false, output: "", truncated: false, error: "aborted by user" });
+      };
+      ctx.signal?.addEventListener("abort", abort, { once: true });
 
       const timer = setTimeout(() => {
         child.kill();

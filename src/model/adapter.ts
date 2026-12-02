@@ -1,7 +1,7 @@
 import type { Message, Tool } from "../types.js";
 
 export interface ModelAdapter {
-  generate(messages: Message[], tools: Tool[]): Promise<Message>;
+  generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message>;
   /**
    * Optional streaming variant: same final Message, but emits incremental text
    * deltas as they arrive. The loop only consumes the final Message; the CLI
@@ -11,5 +11,6 @@ export interface ModelAdapter {
     messages: Message[],
     tools: Tool[],
     onDelta: (text: string) => void,
+    signal?: AbortSignal,
   ): Promise<Message>;
 }

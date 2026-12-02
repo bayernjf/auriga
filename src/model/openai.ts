@@ -55,8 +55,8 @@ export class OpenAIAdapter implements ModelAdapter {
     this.fetchImpl = fetchImpl;
   }
 
-  async generate(messages: Message[], tools: Tool[]): Promise<Message> {
-    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false));
+  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false, signal));
     if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
     const data = (await res.json()) as { choices?: OpenAIChoice[] };
     const choice = data.choices?.[0];
@@ -70,8 +70,13 @@ export class OpenAIAdapter implements ModelAdapter {
     return msg;
   }
 
-  async generateStream(messages: Message[], tools: Tool[], onDelta: (text: string) => void): Promise<Message> {
-    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true));
+  async generateStream(
+    messages: Message[],
+    tools: Tool[],
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<Message> {
+    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, signal));
     if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
     if (!res.body) throw new Error("streaming response has no body");
 
@@ -120,7 +125,12 @@ export class OpenAIAdapter implements ModelAdapter {
     return `${this.config.baseUrl}${this.config.chatPath ?? "/chat/completions"}`;
   }
 
-  private requestInit(messages: Message[], tools: Tool[], stream: boolean): RequestInit {
+  private requestInit(
+    messages: Message[],
+    tools: Tool[],
+    stream: boolean,
+    signal?: AbortSignal,
+  ): RequestInit {
     const body = {
       model: this.config.model,
       messages,
@@ -134,6 +144,7 @@ export class OpenAIAdapter implements ModelAdapter {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.apiKey}` },
       body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     };
   }
 

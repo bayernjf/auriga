@@ -9,7 +9,7 @@ export class MockAdapter implements ModelAdapter {
     this.responses = [...responses];
   }
 
-  async generate(_messages: Message[], _tools: Tool[]): Promise<Message> {
+  async generate(_messages: Message[], _tools: Tool[], _signal?: AbortSignal): Promise<Message> {
     return this.responses.shift() ?? { role: "assistant", content: "Done." };
   }
 }

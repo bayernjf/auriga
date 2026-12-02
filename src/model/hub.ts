@@ -43,11 +43,12 @@ export class ModelHubAdapter implements ModelAdapter {
     this.fetchImpl = fetchImpl;
   }
 
-  private async resolve(): Promise<ResolvedModel> {
+  private async resolve(signal?: AbortSignal): Promise<ResolvedModel> {
     if (this.resolved) return this.resolved;
 
     const res = await this.fetchImpl(`${this.config.hubUrl}/pub/v1/models`, {
       headers: { Authorization: `Bearer ${this.config.hubToken}` },
+      ...(signal ? { signal } : {}),
     });
     if (!res.ok) {
       throw new Error(`model hub catalog failed: ${res.status} ${await res.text()}`);
@@ -73,9 +74,9 @@ export class ModelHubAdapter implements ModelAdapter {
     return this.resolved;
   }
 
-  async generate(messages: Message[], tools: Tool[]): Promise<Message> {
-    const r = await this.resolve();
+  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    const r = await this.resolve(signal);
     const inner = new OpenAIAdapter({ baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath }, this.fetchImpl);
-    return inner.generate(messages, tools);
+    return inner.generate(messages, tools, signal);
   }
 }
