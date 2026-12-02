@@ -4,6 +4,12 @@ export interface CliArgs {
   improve: boolean;
   dream: boolean;
   version: boolean;
+  help: boolean;
+  json: boolean;
+  progress: boolean;
+  quiet: boolean;
+  verbose: boolean;
+  unknownOption?: string;
   maxTurns: number;
   maxOutputTokens: number;
   logFile?: string;
@@ -32,6 +38,12 @@ export function parseArgs(argv: string[]): CliArgs {
   let improve = false;
   let dream = false;
   let version = false;
+  let help = false;
+  let json = false;
+  let progress = false;
+  let quiet = false;
+  let verbose = false;
+  let unknownOption: string | undefined;
   let maxTurns = 50;
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
@@ -54,6 +66,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--improve") improve = true;
     else if (a === "--dream") dream = true;
     else if (a === "--version") version = true;
+    else if (a === "-h" || a === "--help") help = true;
+    else if (a === "--json") json = true;
+    else if (a === "--progress") progress = true;
+    else if (a === "--quiet") quiet = true;
+    else if (a === "--verbose") verbose = true;
     else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
     else if (a === "--log-file") logFile = argv[++i];
@@ -69,9 +86,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--model-config") modelConfig = argv[++i];
     else if (a === "--mock") mock = true;
     else if (a === "-C" || a === "--cwd") cwd = argv[++i];
+    else if (a.startsWith("-")) unknownOption = a;
     else rest.push(a);
   }
-  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, maxTurns, maxOutputTokens, promptFile };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
+  if (unknownOption !== undefined) args.unknownOption = unknownOption;
   if (logFile !== undefined) args.logFile = logFile;
   if (evalSet !== undefined) args.evalSet = evalSet;
   if (strategy !== undefined) args.strategy = strategy;
