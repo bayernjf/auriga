@@ -1,4 +1,4 @@
-# auriga — handoff
+# Handoff — auriga
 
 ## 待办登记（标准）
 
@@ -47,6 +47,17 @@
 | AU-36 | 模型凭据改走 model-hub 投影（Ark Plan 订阅） | done | p1 | self | 直连形态把 plan key 复制进消费方本地文件，改为收敛到 hub provider 凭据。hub 侧：`PATCH` `prov_9d1f72be…`（Ark Plan，plan/v3）换 key（hint `****296f`→`****10d1`，同事务同步 provider_keys）；新建模型 `doubao-seed-evolving`（`mdl_2449e36c…`，手工模型默认 disabled，需 PATCH enabled=true）；新建项目 `auriga`（`prj_fda5c90c…`）+ token（hint `****8206`）+ `primary/alias=code` assignment。auriga 侧只改配置：`~/.auriga/model.json` = `{hubUrl,hubToken,model:"code"}`（0600）。验证：`/pub/v1/models` 投影 base=plan/v3、key 尾号 10d1；直跑 `turns=3`/exit 0/`hello.txt`=hi/无 demo 文件；端到端 apollo t-004 → task `ab5a6abe…`/run `584009e9…`，`hub.txt`=via-model-hub，hub token `last_used_at=12:02:15Z`。对照：`ark-code-latest` 在 plan 端点第二轮报 400 `tool_call_id is not found`（网关路由成 `model:"auto"`），故用 `doubao-seed-evolving` | `~/.auriga/model.json`（非 Git）+ model-hub DB（provider/model/project/assignment） + `docs/iteration/2026-12-01.md` | 2026-12-01 |
 | AU-37 | PATH 收口：`~/.local/bin/auriga` 软链 + 干净环境端到端复验 | done | p1 | self | agent-ops 以 `spawn(command[0])` 经 PATH 解析 `auriga`；此前只有 Doubao 沙箱 npm 前缀能解析（`/opt/homebrew/bin`、`/usr/local/bin` 均无），干净登录 shell `command -v auriga` → not found。修复：`ln -sfn /Users/jiangfeng/000mycodes/auriga/dist/cli.js ~/.local/bin/auriga`（`~/.zshrc`/`~/.zprofile` 已把 `~/.local/bin` 前置）；`env -i … PATH=$HOME/.local/bin:/usr/bin:/bin bash -lc 'command -v auriga; auriga --version'` → 路径 + `0.1.0`。复验：用 `env -i … zsh -lic` 重启 daemon（PID 83795，实测 PATH 不含沙箱前缀、含 `~/.local/bin`）；`apollo task run t-005` → task `db3c3f25…`，worktree 产出 `path-check.txt`=via-local-bin，status review → apollo `in_review` | `~/.local/bin/auriga`（非 Git）+ `handoff.md` + `docs/iteration/2026-12-01.md` | 2026-12-01 |
 <!-- /tier0:todos -->
+
+
+## 文档地图
+
+- 文档入口：`docs/README.md`。
+- 待办入口：本文件 `## 待办登记（标准）`。
+
+## 归档惯例
+
+- 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
+- 归档文件冻结只读，不再追加新决策。
 
 ## 当前状态（2026-12-01 主线闭环）
 
