@@ -38,7 +38,8 @@ describe("registerPlugins", () => {
     const host = new MapPluginHost(registry);
     const failures = registerPlugins([builtinToolsPlugin], host);
     expect(failures).toEqual([]);
-    expect(registry.list()).toHaveLength(3);
+    expect(registry.list()).toHaveLength(4);
+    expect(registry.get("read_dir")).toBeDefined();
     expect(registry.get("read_file")).toBeDefined();
     expect(registry.get("write_file")).toBeDefined();
     expect(registry.get("run_shell")).toBeDefined();
