@@ -42,6 +42,46 @@
         { "type": "completed" },
         { "type": "answer_matches", "pattern": "marker-auriga" }
       ]
+    },
+    {
+      "name": "multi-file-edit",
+      "goal": "Two files in this directory contain the placeholder `TODO`. Replace `TODO` with `DONE` in both a.txt and b.txt.",
+      "setup": { "files": { "a.txt": "status: TODO\n", "b.txt": "status: TODO\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "a.txt", "expected": "status: DONE" },
+        { "type": "file_equals", "path": "b.txt", "expected": "status: DONE" }
+      ]
+    },
+    {
+      "name": "derive-increment",
+      "goal": "Read the number from input.txt, add 1 to it, and write the result to output.txt.",
+      "setup": { "files": { "input.txt": "37\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "output.txt", "expected": "38" }
+      ]
+    },
+    {
+      "name": "find-max",
+      "goal": "Read numbers.txt, find the largest number in it, and write that number to max.txt.",
+      "setup": { "files": { "numbers.txt": "12\n45\n8\n23\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "max.txt", "expected": "45" }
+      ]
+    },
+    {
+      "name": "recover-missing-file",
+      "goal": "Read the value from config.txt. If the file does not exist, create it containing the value `recovered`, then report the value.",
+      "checks": [
+        { "type": "file_equals", "path": "config.txt", "expected": "recovered" }
+      ]
+    },
+    {
+      "name": "copy-across-files",
+      "goal": "Read the token from source.txt, then write that same token into target.txt.",
+      "setup": { "files": { "source.txt": "tok-9942\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "target.txt", "expected": "tok-9942" }
+      ]
     }
   ]
 }

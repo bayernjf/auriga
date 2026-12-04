@@ -52,6 +52,36 @@ function scriptFor(name: string): Message[] {
         { role: "assistant", content: "listing", toolCalls: [{ id: "1", name: "run_shell", arguments: { command: "ls -1" } }] },
         { role: "assistant", content: "The directory contains marker-auriga.txt" },
       ];
+    case "multi-file-edit":
+      return [
+        { role: "assistant", content: "editing a", toolCalls: [{ id: "1", name: "write_file", arguments: { path: "a.txt", content: "status: DONE\n" } }] },
+        { role: "assistant", content: "editing b", toolCalls: [{ id: "2", name: "write_file", arguments: { path: "b.txt", content: "status: DONE\n" } }] },
+        { role: "assistant", content: "both updated." },
+      ];
+    case "derive-increment":
+      return [
+        { role: "assistant", content: "reading", toolCalls: [{ id: "1", name: "read_file", arguments: { path: "input.txt" } }] },
+        { role: "assistant", content: "writing", toolCalls: [{ id: "2", name: "write_file", arguments: { path: "output.txt", content: "38\n" } }] },
+        { role: "assistant", content: "wrote 38." },
+      ];
+    case "find-max":
+      return [
+        { role: "assistant", content: "reading", toolCalls: [{ id: "1", name: "read_file", arguments: { path: "numbers.txt" } }] },
+        { role: "assistant", content: "writing", toolCalls: [{ id: "2", name: "write_file", arguments: { path: "max.txt", content: "45\n" } }] },
+        { role: "assistant", content: "wrote 45." },
+      ];
+    case "recover-missing-file":
+      return [
+        { role: "assistant", content: "reading", toolCalls: [{ id: "1", name: "read_file", arguments: { path: "config.txt" } }] },
+        { role: "assistant", content: "creating", toolCalls: [{ id: "2", name: "write_file", arguments: { path: "config.txt", content: "recovered\n" } }] },
+        { role: "assistant", content: "created config.txt with recovered." },
+      ];
+    case "copy-across-files":
+      return [
+        { role: "assistant", content: "reading", toolCalls: [{ id: "1", name: "read_file", arguments: { path: "source.txt" } }] },
+        { role: "assistant", content: "writing", toolCalls: [{ id: "2", name: "write_file", arguments: { path: "target.txt", content: "tok-9942\n" } }] },
+        { role: "assistant", content: "copied token." },
+      ];
     default:
       return [{ role: "assistant", content: "done" }];
   }
