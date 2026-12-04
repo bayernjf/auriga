@@ -85,6 +85,36 @@
 - **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map（tree-sitter 符号排序作上下文前缀，Aider `repomap.py` 借用点）——重依赖 + 当前小任务场景价值低，等真实代码库级任务出现再启。
 - **条件触发后置**：ACP server（接 IDE）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
 
+## 迭代路线图（优先级排序，2026-12-05）
+
+> 排序原则：RSI 是北极星，先补「证明自己在变强」的前提 → 再补「真实代码库能力」与「安全边界」→ 最后产品化外壳。
+
+### P0 — 让 RSI 闭环真正成立（当前最大短板）
+
+- **有效 eval 集 + 判分器加固**：三方向用例全 3/3 送分、通过率尺子失效（AU-45），check 需从字符串匹配升级为语义/行为断言（跑测试 / 自定义 node 校验）；用例需体量更大、需求有歧义、要判断「正确目标」而非照指令执行。
+
+### P1 — 真实代码库能力 + 安全边界
+
+- **repo map**（tree-sitter 符号排序作上下文前缀，Aider `repomap.py`）：打破全量回喂 + 截断的上下文天花板，是真实代码库级任务的前提。
+- **OS 沙箱隔离 + zeus 交互审批**：现 D0–D3 是进程内权限门，`run_shell`(D3) 实际可跑任意命令，缺真隔离边界。
+- **多模型编排/路由**：目前单模型（单一 hub 投影），无「强模型难活 / 弱模型杂活」调度。
+
+### P2 — RSI 元改进补完（L5 收尾）
+
+- LLM 策略提案生成器（「改策略」走「模型提案→人审」，非人写 JSON）。
+- CLI 策略回滚命令（strategy 回滚尚无 CLI 入口）。
+- 「改流程」proposal 类型 + CLI 动态加载 pipeline。
+
+### P2 — 产品化外壳
+
+- 多语言 i18n（CLI 文案）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入）。
+
+### P2 — 生态接入
+
+- ACP server（接 IDE）、MCP resources/prompts + 版本协商 + HTTP/SSE、Skill 脚本执行（依赖 OS 沙箱）、diff 高亮 + PTY/ANSI。
+
+> 依赖链：Skill 脚本执行 ← OS 沙箱；真实代码库任务 ← repo map；RSI 全闭环 ← 有效 eval。下一迭代只攻 P0 的 eval 尺子（RSI「独立 eval」门槛，无有效尺子则整条自优化链路空转）。
+
 ## 最近变更
 
 - 2026-12-05：eval 用例设计进阶 + 判分器假阴性教训（AU-45）。三方向全试（指令式重命名 / 加工具 / 症状诊断 bug-injection）仍 3/3 送分，`ark-code-latest` 对当前体量天花板未破；发现并修正 `restore-truncate-tail` 的 `slice(-tail)` 过严 needle 假阴性（改对了但写法不同被误判失败，放宽为 `tail` 后通过）——eval 的 check 设计跟用例设计一样重要。
