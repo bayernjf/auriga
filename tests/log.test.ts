@@ -46,6 +46,28 @@ describe("InMemoryEventLog", () => {
 
     expect(log.pendingEffects()).toEqual([]);
   });
+
+  it("stamps an appended event with the time it enters the log", () => {
+    const log = new InMemoryEventLog();
+    const before = Date.now();
+    log.append({ type: "goal", message: { role: "user", content: "do it" } });
+    const at = log.events[0]?.at;
+    expect(at).toBeGreaterThanOrEqual(before);
+    expect(at).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("keeps the time an event already carries", () => {
+    const log = new InMemoryEventLog();
+    log.append({ type: "goal", at: 123, message: { role: "user", content: "do it" } });
+    expect(log.events[0]?.at).toBe(123);
+  });
+
+  it("never replays a model_call diagnostic into the conversation", () => {
+    const log = new InMemoryEventLog();
+    log.append({ type: "model_call", elapsedMs: 5, requestBytes: 100, ok: false, error: "fetch failed" });
+    log.append({ type: "model_call", elapsedMs: 5, requestBytes: 100, ok: true });
+    expect(log.replayMessages()).toEqual([]);
+  });
 });
 
 describe("compactLog", () => {
@@ -56,8 +78,21 @@ describe("compactLog", () => {
     }
     const child = compactLog(log, "summary text", 2);
     expect(child.events).toHaveLength(3);
-    expect(child.events[0]).toEqual({ type: "compaction", summary: "summary text", compactedCount: 4 });
+    expect(child.events[0]).toMatchObject({ type: "compaction", summary: "summary text", compactedCount: 4 });
     expect(log.events).toHaveLength(6); // source untouched
+  });
+
+  it("keeps the recorded time of retained events and dates the summary", () => {
+    const log = new InMemoryEventLog();
+    log.append({ type: "goal", at: 111, message: { role: "user", content: "old" } });
+    log.append({ type: "goal", at: 222, message: { role: "user", content: "recent" } });
+
+    const before = Date.now();
+    const child = compactLog(log, "sum", 1);
+
+    expect(child.events[1]?.at).toBe(222);
+    const summaryAt = child.events[0]?.at;
+    expect(summaryAt).toBeGreaterThanOrEqual(before);
   });
 
   it("replays a compaction as a system summary message", () => {

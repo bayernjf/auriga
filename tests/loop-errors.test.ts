@@ -70,6 +70,9 @@ describe("runAgentLoop on a model error", () => {
       config: { cwd: "/tmp", maxTurns: 5, maxOutputTokens: 8000 },
     });
     expect(t.reason).toBe("error");
-    expect(t.lastOutput).toBe("fetch failed ← caused by: read [ECONNRESET]");
+    // The cause chain comes first; the request diagnostics follow in parentheses.
+    expect(t.lastOutput).toMatch(
+      /^fetch failed ← caused by: read \[ECONNRESET\] \(\d+ms into a ~[\d.]+ [KM]?B request, 2 messages\)$/,
+    );
   });
 });

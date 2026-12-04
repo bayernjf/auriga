@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { InMemoryEventLog } from "./event-log.js";
+import { InMemoryEventLog, stampEvent } from "./event-log.js";
 import type { EventLog, PendingEffect } from "./event-log.js";
 import type { LogEvent } from "./events.js";
 import type { Message } from "../types.js";
@@ -32,7 +32,8 @@ export class FileEventLog implements EventLog {
       const line = lines[i]!.trim();
       if (!line) continue;
       try {
-        memory.append(JSON.parse(line) as LogEvent);
+        // Recorded events go back as written: an old log must not be re-dated.
+        memory.appendRecorded(JSON.parse(line) as LogEvent);
       } catch (e) {
         throw new Error(`corrupt event log at ${path}:${i + 1}: ${(e as Error).message}`);
       }
@@ -45,8 +46,10 @@ export class FileEventLog implements EventLog {
   }
 
   append(event: LogEvent): void {
-    this.memory.append(event);
-    appendFileSync(this.path, `${JSON.stringify(event)}\n`);
+    // The file and the memory mirror must hold the same event, time stamp included.
+    const stored = stampEvent(event);
+    this.memory.appendRecorded(stored);
+    appendFileSync(this.path, `${JSON.stringify(stored)}\n`);
   }
 
   replayMessages(): Message[] {
@@ -64,13 +67,13 @@ export class FileEventLog implements EventLog {
     if (cut <= 0) return this;
 
     const parentMemory = new InMemoryEventLog();
-    for (const e of events.slice(0, cut)) parentMemory.append(e);
+    for (const e of events.slice(0, cut)) parentMemory.appendRecorded(e);
     const parent = new FileEventLog(parentPath, parentMemory);
     parent.writeAll();
 
     const childMemory = new InMemoryEventLog();
     childMemory.append({ type: "compaction", summary, compactedCount: cut, parent: parentPath });
-    for (const e of events.slice(cut)) childMemory.append(e);
+    for (const e of events.slice(cut)) childMemory.appendRecorded(e);
     const child = new FileEventLog(this.path, childMemory);
     child.writeAll();
     return child;

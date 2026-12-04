@@ -106,6 +106,13 @@ async function runVerifyCommand(command: string, cwd: string, signal?: AbortSign
   });
 }
 
+/** Size in the unit that keeps the number readable: 812 B, 176.4 KB, 1.2 MB. */
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Stateless driver over the event log; the turn count restores from the log. */
 async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   const sessionId = randomUUID();
@@ -114,6 +121,8 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     ? { cwd: deps.config.cwd, signal: deps.signal }
     : { cwd: deps.config.cwd };
   const tools = deps.registry.list();
+  // Tool schemas are the same on every turn, so size them once.
+  const toolsBytes = Buffer.byteLength(JSON.stringify(tools));
   let turns = log.events.filter((e) => e.type === "assistant").length;
   const hooks = deps.hooks ?? [];
   const runCtx: RunContext = { config: deps.config };
@@ -138,6 +147,12 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     const turnCtx: TurnContext = { turns: turns + 1, messages };
     await runBeforeTurn(hooks, turnCtx);
 
+    // Diagnostics for the request about to be made: how long the model took
+    // and how large the payload was. A `fetch failed` on a 180 KB request at
+    // turn 30 means something different from one on the first turn, and only
+    // the log can tell the two apart.
+    const requestBytes = Buffer.byteLength(JSON.stringify(messages)) + toolsBytes;
+    const callStarted = Date.now();
     let msg: Message;
     try {
       if (deps.onDelta && deps.model.generateStream) {
@@ -149,11 +164,20 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
       if (deps.signal?.aborted || (e as Error).name === "AbortError") {
         return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
       }
+      const elapsedMs = Date.now() - callStarted;
+      const detail = describeError(e);
+      log.append({ type: "model_call", elapsedMs, requestBytes, ok: false, error: detail });
       // The cause chain is the diagnosis: "fetch failed" alone cannot tell a
       // timeout on an oversized request from a reset connection.
-      return await terminate({ reason: "error", turns, lastOutput: describeError(e) });
+      return await terminate({
+        reason: "error",
+        turns,
+        lastOutput: `${detail} (${elapsedMs}ms into a ~${sizeLabel(requestBytes)} request, ${messages.length} messages)`,
+      });
     }
     await runAfterTurn(hooks, turnCtx);
+
+    log.append({ type: "model_call", elapsedMs: Date.now() - callStarted, requestBytes, ok: true });
 
     // Token accounting: the adapter reports usage for the call it just made.
     const used = deps.model.lastUsage;

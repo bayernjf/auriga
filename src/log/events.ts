@@ -1,17 +1,35 @@
 import type { Message, Termination, TokenUsage, ToolCall, ToolResult } from "../types.js";
 
+/** Fields every event may carry. `at` is absent in logs written before time stamps existed. */
+interface EventMeta {
+  /** Wall-clock time the event entered the log, in ms since the epoch. */
+  at?: number;
+}
+
 /**
  * Append-only events that reconstruct the model-facing conversation (M3-1).
  * The log is the single source of truth; the loop becomes a stateless driver.
  */
-export type LogEvent =
-  | { type: "goal"; message: Message }
-  | { type: "assistant"; message: Message }
-  | { type: "steering"; message: Message }
-  | { type: "tool_intent"; call: ToolCall; effectId: string }
-  | { type: "tool_settled"; call: ToolCall; effectId: string; result: ToolResult }
-  | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
-  | { type: "verify"; command: string; stdout: string; stderr: string; exitCode: number | null }
-  | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
-  | { type: "usage"; usage: TokenUsage }
-  | { type: "termination"; term: Termination };
+export type LogEvent = EventMeta &
+  (
+    | { type: "goal"; message: Message }
+    | { type: "assistant"; message: Message }
+    | { type: "steering"; message: Message }
+    | { type: "tool_intent"; call: ToolCall; effectId: string }
+    | { type: "tool_settled"; call: ToolCall; effectId: string; result: ToolResult }
+    | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
+    | { type: "verify"; command: string; stdout: string; stderr: string; exitCode: number | null }
+    | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
+    | { type: "usage"; usage: TokenUsage }
+    | {
+        /** Diagnostics for one model request; never replayed into the conversation. */
+        type: "model_call";
+        elapsedMs: number;
+        /** Approximate size of the request payload: messages plus tool schemas. */
+        requestBytes: number;
+        ok: boolean;
+        /** Flattened error, when the request failed. */
+        error?: string;
+      }
+    | { type: "termination"; term: Termination }
+  );
