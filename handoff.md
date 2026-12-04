@@ -53,6 +53,7 @@
 | AU-42 | 第二次真自举：read_dir 工具 | done | p1 | self | auriga（`ark-code-latest`）在自身仓库自主实现 read_dir（D0、排序列表、resolveWithinCwd 安全解析），注册进 builtin-tools，更新 plugin.test（3→4 工具）。**review 发现：模型自报「建了 read-dir.test.ts」但实际未建**——测试由 reviewer 补写，印证「不信自报、看 git diff 副作用」。15 turns，38 文件/223 测试全绿 | `src/tools/builtin/read-dir.ts` + `src/plugins/builtin-tools.ts` + `tests/{plugin,read-dir}.test.ts` | 2026-12-05 |
 | AU-44 | eval 机制演进：真实仓库 workspace + command_succeeds | done | p1 | self | `EvalSuiteOptions.repo` 用 `git worktree add --detach` 检出真实仓库 + 软链接 node_modules 作 workspace；新增 `command_succeeds` check（跑 shell 命令 exit 0 才算过）；新建 `evals/auriga.json` 3 例针对 auriga 自身代码库（改 description / 加 pwd 工具 / 改 truncate 比例）。真实模型跑 3/3（add-pwd 9 turns 59s），机制验证成功——**突破「只能播种临时文件」的天花板**；通过率区分度仍需更难的真实用例 | `src/eval/{runner,asserts,load}.ts` + `evals/auriga.json` + `tests/eval-repo.test.ts` | 2026-12-05 |
 | AU-45 | eval 用例设计进阶：跨模块 + bug-injection + 判分器假阴性教训 | done | p1 | self | 三方向全试仍 3/3 送分：① `evals/auriga.json` 加 3 例更难跨模块（rename-tool-result-truncated / add-delete-file-tool / verify-after-shell-edit），真实模型 3/3（34 turns / 270s）；② 新建 `evals/auriga-hard.json` 3 例 bug-injection（`setup.files` 往 worktree 注入回归 + 症状诊断：restore-path-safety / restore-danger-fail-closed / restore-truncate-tail），真实模型 3/3。**判分器假阴性教训**：`restore-truncate-tail` 用 `slice(-tail)` 过严 needle 把「改对了但写法不同」误判失败，放宽为 `tail` 后通过——eval 的 check 设计跟用例设计一样重要。`ark-code-latest` 对当前体量全部 3/3，通过率天花板仍未破 | `evals/auriga.json` + `evals/auriga-hard.json` + `tests/eval-repo.test.ts`（修 unused goal param） | 2026-12-05 |
+| AU-46 | P0 有效 eval 集 + 判分器加固（RSI 前置） | planned | p1 | self | check 从字符串匹配升级为行为断言：新增 `hidden_test`（判分时才注入隐藏测试跑 vitest，agent 运行期看不见 → 防改测试/防自报）与 `git_unchanged`（指定路径必须与 HEAD 一致 → 完整性门）；`evals/auriga-hard.json` 三例迁移到行为断言；新增歧义目标用例（指令字面可满足但目标错误，须判断「正确目标」）。目标：打破 `ark-code-latest` 全集送分天花板 | AU-45 + `evals/{baseline,hard,auriga,auriga-hard}.json` + 本文件 §迭代路线图 P0 | 2026-12-05 |
 <!-- /tier0:todos -->
 
 
@@ -70,7 +71,7 @@
 
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
-- **主线进度**：handoff 待办 AU-00~AU-38 全部 done（2026-12-05 复核）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 36 文件 / **215 项全绿**、typecheck + build 通过，工作区干净（`dev` = `origin/dev` = `0e9a915`）。
+- **主线进度**：handoff 待办 AU-00~AU-45 全部 done（2026-12-05 复核），AU-46（P0 eval 尺子）为唯一活跃项；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 39 文件 / **225 项全绿**、typecheck + build 通过，工作区干净（`dev` = `origin/dev` = `38edc58`）。
 - **前沿缺口**：eval 机制已演进（AU-44）+ 用例设计三方向全试（AU-45：指令式重命名 / 加工具 / 症状诊断 bug-injection）——`ark-code-latest` 对 auriga 当前体量**全部 3/3 送分**，通过率天花板仍未破；期间踩到**判分器假阴性**（`slice(-tail)` 过严 needle 误判失败），修正后确认是误报非真失败。结论：区分度瓶颈已从「机制」转「用例」再到「模型能力上限」——需要体量更大、需求有歧义的任务才能打破，auriga 小代码库暂撑不起。真·M6 自举已做 2 次（AU-21 + AU-42）。
 - **联调状态（AU-34/36/38；12-03 集成对象改名）**：auriga 仍作为 `verified` Runtime 注册（detected / version 0.1.0）。**原 `agent-ops` 吸收 apollo 后现名 `apollo`**（12-03 Phase 1/2），当前链路为 `apollo → auriga`；本机目前**无 apollo/agent-ops daemon 运行**，派单需手动起服务才可用。模型来源（AU-38 后）：model-hub 项目投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback），均走 Ark Plan `api/plan/v3`；`~/.auriga/model.json` 为 hub 形态（0600），`hubUrl=http://127.0.0.1:8791`、`model=code`。端到端真跑 `turns=3` 通过（AU-38）。
 - **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
@@ -82,7 +83,7 @@
 ## 剩余待办（第⑥项远期 + 已拍板后置）
 
 - **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
-- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map（tree-sitter 符号排序作上下文前缀，Aider `repomap.py` 借用点）——重依赖 + 当前小任务场景价值低，等真实代码库级任务出现再启。
+- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map 见 §迭代路线图 P1（触发条件：出现真实代码库级任务）。
 - **条件触发后置**：ACP server（接 IDE）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
 
 ## 迭代路线图（优先级排序，2026-12-05）
@@ -95,7 +96,7 @@
 
 ### P1 — 真实代码库能力 + 安全边界
 
-- **repo map**（tree-sitter 符号排序作上下文前缀，Aider `repomap.py`）：打破全量回喂 + 截断的上下文天花板，是真实代码库级任务的前提。
+- **repo map**（tree-sitter 符号排序作上下文前缀，Aider `repomap.py`）：打破全量回喂 + 截断的上下文天花板，是真实代码库级任务的前提。**触发条件**：出现真实代码库级任务（跨多文件、上下文超窗）再启；当前小任务场景价值低、重依赖，不抢 P0。
 - **OS 沙箱隔离 + zeus 交互审批**：现 D0–D3 是进程内权限门，`run_shell`(D3) 实际可跑任意命令，缺真隔离边界。
 - **多模型编排/路由**：目前单模型（单一 hub 投影），无「强模型难活 / 弱模型杂活」调度。
 
