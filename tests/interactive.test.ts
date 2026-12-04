@@ -22,8 +22,8 @@ function diff(): EvalDiff {
       totalTurns: 10,
       totalElapsedMs: 100,
       results: [
-        { caseName: "a", passed: true, turns: 5, elapsedMs: 50 },
-        { caseName: "b", passed: false, turns: 5, elapsedMs: 50 },
+        { caseName: "a", passed: true, turns: 5, elapsedMs: 50, attempts: 1, timedOut: false },
+        { caseName: "b", passed: false, turns: 5, elapsedMs: 50, attempts: 1, timedOut: false },
       ],
     },
     candidate: {
@@ -31,8 +31,8 @@ function diff(): EvalDiff {
       totalTurns: 6,
       totalElapsedMs: 50,
       results: [
-        { caseName: "a", passed: true, turns: 3, elapsedMs: 25 },
-        { caseName: "b", passed: true, turns: 3, elapsedMs: 25 },
+        { caseName: "a", passed: true, turns: 3, elapsedMs: 25, attempts: 1, timedOut: false },
+        { caseName: "b", passed: true, turns: 3, elapsedMs: 25, attempts: 1, timedOut: false },
       ],
     },
     passRateDelta: 0.5,

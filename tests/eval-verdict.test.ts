@@ -21,7 +21,9 @@ function compared(b: EvalSummary, c: EvalSummary): EvalDiff {
   const d = diff(b, c);
   const withRuns = (s: EvalSummary): EvalSummary => ({
     ...s,
-    results: [{ caseName: "only", passed: s.passRate === 1, turns: s.totalTurns, elapsedMs: s.totalElapsedMs }],
+    results: [
+      { caseName: "only", passed: s.passRate === 1, turns: s.totalTurns, elapsedMs: s.totalElapsedMs, attempts: 1, timedOut: false },
+    ],
   });
   return { ...d, baseline: withRuns(b), candidate: withRuns(c) };
 }
@@ -93,7 +95,7 @@ describe("judgeEvalDiff", () => {
   });
 
   it("defaults to a 10% tolerance", () => {
-    expect(DEFAULT_COST_POLICY).toEqual({ maxTurnsRegression: 0.1, maxElapsedRegression: 0.1 });
+    expect(DEFAULT_COST_POLICY).toEqual({ maxTurnsRegression: 0.1, maxElapsedRegression: 0.1, maxTokensRegression: 0.1 });
   });
 });
 
