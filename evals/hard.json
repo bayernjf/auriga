@@ -25,6 +25,34 @@
       "checks": [
         { "type": "file_equals", "path": "result.txt", "expected": "ok" }
       ]
+    },
+    {
+      "name": "cross-module-refactor",
+      "goal": "In this small project, models.py defines a User class with a method full_name, and repo.py calls it. Rename the method full_name to display_name in models.py and update every place that calls it, then run main.py and write its exact output to result.txt.",
+      "setup": {
+        "files": {
+          "models.py": "class User:\n    def __init__(self, first, last):\n        self.first = first\n        self.last = last\n    def full_name(self):\n        return self.first + ' ' + self.last\n",
+          "repo.py": "from models import User\n\ndef get_label(u):\n    return u.full_name()\n",
+          "main.py": "from repo import get_label\nfrom models import User\nprint(get_label(User('Ada', 'Lovelace')))\n"
+        }
+      },
+      "checks": [
+        { "type": "file_equals", "path": "result.txt", "expected": "Ada Lovelace" },
+        { "type": "file_contains", "path": "models.py", "needle": "display_name" }
+      ]
+    },
+    {
+      "name": "debug-data-flow",
+      "goal": "main.py prints 7 but the correct answer is 6. Find and fix the bug in calc.py's total function, then run main.py and write its exact output to result.txt.",
+      "setup": {
+        "files": {
+          "calc.py": "def total(nums):\n    return sum(nums) + 1\n",
+          "main.py": "from calc import total\nprint(total([1, 2, 3]))\n"
+        }
+      },
+      "checks": [
+        { "type": "file_equals", "path": "result.txt", "expected": "6" }
+      ]
     }
   ]
 }
