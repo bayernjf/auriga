@@ -6,14 +6,13 @@
 
 - 大模型 + 工具调用循环 + 终端 / 文件系统 / 浏览器执行的执行引擎（对标 Claude Code / Codex / OpenCode / 豆包 CLI）。
 - 分类 Tier 0（自研）。
-- 具体定位（HR-02）与技术栈起点（HR-04）待定，讨论底稿：
-  `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
+- 定位与技术栈已拍板（HR-02 / HR-04，2026-11-30）：先做通用终端 coding agent harness，from scratch 全自研，参考 Pi / Hermes / OpenCode / Claude Code / Codex / 豆包 CLI 的设计；决策记录见 [`handoff.md`](./handoff.md) 的 AU-01 / AU-02 与 [`AGENTS.md`](./AGENTS.md)。
 
 ## 状态
 
 - 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地。
-- 验证：`npm run typecheck`、`npm test`（44 文件 / 281 项）、`npm run build` 全绿。
-- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，当前主线是用例体量与歧义度扩充，见 handoff §迭代路线图 P0）。
+- 验证：`npm run typecheck`、`npm test`（47 文件 / 323 项）、`npm run build` 全绿。
+- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比，当前主线是成本判据的方差校准与让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 开发
@@ -29,3 +28,20 @@ npm run build
 解析顺序：`MODEL_HUB_URL` + `MODEL_HUB_TOKEN` → `MODEL_HUB_BASE_URL` + `MODEL_HUB_API_KEY` + `MODEL_NAME` → `--model-config` → `~/.auriga/model.json` → mock（`-p` 模式拒绝隐式 mock，演示需显式 `--mock`）。
 
 本地默认走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`），当前 alias `code` 投影到 Ark Plan 的 `ark-code-latest`，`evolving` 为 `doubao-seed-evolving`（fallback）。
+
+可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+
+## 评估（eval）
+
+`auriga --eval <set.json>` 用真实模型跑一套用例，输出通过率与成本（轮数 / 耗时 / token）的 JSON 报告；有用例未通过时退出码为 1。
+
+```bash
+auriga --eval evals/hard.json --eval-timeout 1800000 --eval-retries 1 \
+  --eval-out .auriga/baseline.json          # 同时落盘，报告带 settings
+auriga --eval evals/hard.json --eval-compare .auriga/baseline.json   # 对照基线：verdict + 逐例 delta
+```
+
+- 真实仓库集加 `--eval-repo . --eval-link node_modules`：每个用例在独立的 git worktree 里以子进程运行，超时会真的杀掉。
+- `--eval-compare` 用的是 `--improve` 同一套成本判据。退出码只反映用例是否通过，成本回归不改变退出码，要看 `compare.judgement`。
+- 失败时先看报告里的 `reason` / `lastOutput`：模型请求失败会带完整原因链、耗时与请求体积。用例的事件日志（`--log-dir`，缺省 `.auriga/eval-logs`）里每次模型调用都有一条带时间戳的 `model_call`。
+- 单次采样波动很大：同一份代码连跑两次就可能被判 `better`，verdict 不能单独当结论，见 [`docs/iteration/2026-12-05-au-50.md`](./docs/iteration/2026-12-05-au-50.md)。

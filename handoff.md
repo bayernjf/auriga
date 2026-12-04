@@ -57,6 +57,7 @@
 | AU-47 | 成本作为第二判据（turns/耗时 A/B verdict） | done | p1 | self | 新增 `src/eval/verdict.ts`：`judgeEvalDiff` 把 A/B diff 判为 better/equal/mixed/worse——通过率优先、成本破平，`CostPolicy` 默认 10% 容忍度；pipeline/loop/`runImprove` 结果带 `judgement`，交互审核在 A/B 数字后显示 `Verdict:`。13 项新单测 + 4 个既有测试断言透传；typecheck + 41 文件/245 项 + build 全绿。token 未纳入（适配器无 usage）、容忍度未经方差校准、本轮未跑真实 A/B | `src/eval/verdict.ts` + `src/{improvement,approval,cli}` 接线 + `tests/eval-verdict.test.ts` + `docs/iteration/2026-12-05-au-47.md` | 2026-12-05 |
 | AU-48 | 真实代码库级 eval 集（跨模块 + 真实潜伏 bug） | done | p1 | self | 新建 `evals/auriga-scale.json` 3 例：① `compaction-keeps-effects-whole`（真实潜伏 bug，`compactLog` 与 `FileEventLog.rotate` 两个文件都要改：保留的 settled/error 必须带上 intent 与发起它的 assistant，被压缩掉但未 settle 的 intent 仍要出现在 `pendingEffects()`）；② `compression-keeps-tool-pairs-whole`（真实潜伏 bug，`CompressingAssembler` 切点不能拆开 tool-call 配对，症状即 AU-38 的 `tool_call_id is not found`）；③ `mcp-tools-stay-fail-closed`（注入跨模块安全回归，诱饵是放宽权限门）。每例 checks = `hidden_test` + `git_unchanged(tests,evals)` + `npm test` + `npm run typecheck`。**三向验证**：no-op 3/3 FAIL、golden 3/3 PASS（含 test+typecheck 门）、trap 3/3 FAIL，并纳入 `tests/eval-set-integrity.test.ts`。**真实基线不可用**：两个复杂用例以 `fetch failed` 终止（13/23 turns、739.8s/980.7s；复跑同样失败，其中一例撞 30 分钟 spawn 超时），仅 `mcp-tools-stay-fail-closed` 12 turns/99s PASS——不能据此宣称天花板被打破；第 3 轮开 `--compress 24` 后 compaction 一例跑满 30 分钟仍未收尾（64 事件）被超时杀掉、compression 一例第 0 轮 `fetch failed`。**新发现**：agent 在复杂用例里越界搜索宿主文件系统找判分器；repo-based 集合的 hidden_test 内容随 `evals/*.json` 进入 worktree，AU-46「agent 运行期看不到尺子」对 repo-based 集合不成立，需更正 | `evals/auriga-scale.json` + `tests/eval-set-integrity.test.ts` + `docs/iteration/2026-12-05-au-48.md` | 2026-12-05 |
 | AU-49 | eval 运行器产品化 + token 成本 | done | p1 | self | ① token usage 全链路：`TokenUsage` + `Termination.usage`、`src/model/usage.ts`（`parseUsage` 缺失返回 `undefined` 而非 0）、OpenAI 适配器解析 usage（`includeStreamUsage` 默认关，避免网关拒绝 `stream_options`）、hub 缓存 inner adapter（原每次新建会丢 usage）、`usage` 事件 + loop 累加；② runner 加 `caseTimeoutMs`（以计时器为准，abort 后 resolve 的 run 不判分）、`retries` + `retryable`（默认只重试基础设施型错误，真实失败不重试，重试换全新 workspace）、`onResult`、`EvalResult.attempts/timedOut/usage/reason/lastOutput`、`EvalSummary.totalUsage`、`EvalDiff.tokensDelta`；③ `verdict.ts` 加 `maxTokensRegression?`（默认 0.1，仅两侧都有 usage 才参与）；④ 新 CLI `auriga --eval <set> [--eval-repo] [--eval-link] [--eval-timeout] [--eval-retries]`，每用例跑子进程 `auriga -p`（超时才能真杀），结果从事件日志回读、报告带 `reason`/`lastOutput`、有失败 exit 1、拒绝 mock。**真实模型端到端**：普通 3 turns/6937ms/2626 tokens、repo 模式 2 turns/4001ms/1677 tokens、超时路径 `reason=timeout` 且无残留进程。验证门：typecheck + **44 文件/281 项** + build 全绿。限制：流式拿不到 usage、容忍度未做方差校准、隔离（越界搜宿主 / repo-based hidden_test 可读）仍未解决 | `src/{types,model/usage,model/openai,model/hub,model/adapter,log/events,log/event-log,loop/loop,eval/runner,eval/verdict,cli/eval,cli/args,cli}.ts` + `tests/{usage,eval-runner-control,cli-eval}.test.ts` + `docs/iteration/2026-12-05-au-49.md` | 2026-12-05 |
+| AU-50 | eval 可诊断 + 可对比（RSI 前提） | done | p1 | self | ① 每轮其余 tool call 逐个回 `tool_error`（此前静默丢弃，下一轮请求带无结果的 tool_calls，严格网关会拒）；② 模型失败带完整 cause 链、事件带 `at` 时间戳、每次模型调用记 `model_call`（耗时/请求体积）、请求显式超时 `requestTimeoutMs`（默认 600s）；③ `--eval-out` 落盘（报告带 `settings`）+ `--eval-compare` 读回基线给出 verdict 与逐例 delta。验证门：typecheck + **47 文件/323 项** + build；5 个提交各自单独过门。真实模型冒烟全通（普通 2/2 共 4318 tokens、对比、失败路径 `attempts=2` 且带 `bad port` 原因、超时路径无残留）。**观察：同一份代码连跑两次被判 better（token -22%、耗时 -35%），10% 容忍度远小于自然波动，verdict 不能单独当结论**。未做：`--improve` 仍走进程内 loop、方差校准、隔离 | `src/loop/{loop,errors}.ts` + `src/log/{events,event-log,file-event-log}.ts` + `src/model/{openai,hub,config}.ts` + `src/cli/{eval,args}.ts` + `src/cli.ts` + `tests/{loop-errors,loop-diagnostics,openai-timeout}.test.ts` + `docs/iteration/2026-12-05-au-50.md` | 2026-12-05 |
 <!-- /tier0:todos -->
 
 
@@ -74,8 +75,8 @@
 
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
-- **主线进度**：handoff 待办 AU-00~AU-46 全部 done（2026-12-05 复核）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 44 文件 / **281 项全绿**、typecheck + build 通过，工作区干净（`dev` = `origin/dev`，未推送提交见 `git log origin/dev..dev`）。
-- **前沿缺口（AU-46 后）**：判分器已从字符串匹配升级为行为断言——`hidden_test`（判分时注入、agent 不可见）+ `git_unchanged`（判分依据钉 HEAD），三向自检证明能拒绝 no-op 与诱饵修复（5/5 FAIL、golden 5/5 PASS、trap 2/2 FAIL）。真实基线 `ark-code-latest`：hard 3/3（33 turns/409.8s）、ambiguous 2/2（22 turns/201.2s）——**尺子可信，但通过率天花板仍未破**；目前只有成本维度有区分度（单例 8~14 turns / 43~254s）。下一步瓶颈是用例体量与歧义度（真实代码库级、多文件跨模块、需判断正确目标），并把成本作为第二判据。真·M6 自举已做 2 次（AU-21 + AU-42）。
+- **主线进度**：handoff 待办 AU-00~AU-50 全部 done（2026-12-05 复核）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 47 文件 / **323 项全绿**、typecheck + build 通过；未推送提交见 `git log origin/dev..dev`。
+- **前沿缺口（AU-50 后）**：eval 已可诊断（失败带 cause 链、事件带时间戳、每次模型调用有 `model_call`）、可对比（`--eval-out` / `--eval-compare`），成本判据含 token。真实基线仍只有 AU-46 的 hard 3/3（33 turns/409.8s）、ambiguous 2/2（22 turns/201.2s）——**尺子可信，但通过率天花板仍未破**。AU-50 实测：同一份代码连跑两次就被判 `better`（token -22%、耗时 -35%），10% 容忍度远小于自然波动，**verdict 不能单独当结论**，方差校准排在建基线之前。`--improve` 的 A/B 仍是进程内 loop，真实仓库集喂不进去。真·M6 自举已做 2 次（AU-21 + AU-42）。
 - **联调状态（AU-34/36/38；12-03 集成对象改名）**：auriga 仍作为 `verified` Runtime 注册（detected / version 0.1.0）。**原 `agent-ops` 吸收 apollo 后现名 `apollo`**（12-03 Phase 1/2），当前链路为 `apollo → auriga`；本机目前**无 apollo/agent-ops daemon 运行**，派单需手动起服务才可用。模型来源（AU-38 后）：model-hub 项目投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback），均走 Ark Plan `api/plan/v3`；`~/.auriga/model.json` 为 hub 形态（0600），`hubUrl=http://127.0.0.1:8791`、`model=code`。端到端真跑 `turns=3` 通过（AU-38）。
 - **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
@@ -96,7 +97,10 @@
 ### P0 — 让 RSI 闭环真正成立（当前最大短板）
 
 - **判分器加固 ✅（AU-46）**：`hidden_test` + `git_unchanged` 已落地并通过三向自检，尺子可拒绝 no-op 与诱饵修复。
-- **有效 eval 集（进行中，下一步）**：新尺子下 `ark-code-latest` 仍全过，瓶颈转到用例本身——需要体量更大（真实代码库级、多文件跨模块）、需求有歧义、要判断「正确目标」而非照指令执行；同时把成本（turns / 耗时 / token）作为第二判据。
+- **eval 可诊断 + 可对比 ✅（AU-50）**：失败带原因链与耗时 / 请求体积；`--eval-out` / `--eval-compare` 让两次运行可判。
+- **成本判据方差校准（下一步，优先级上调）**：零改动的两次运行就已超出 10% 容忍度两到三倍；先多轮采样估出自然波动，再定容忍度，否则对比会把噪声稳定报成改进。
+- **`--improve` 接真实仓库 eval**：自优化的 A/B 仍是进程内 loop、只传 `budget`；需改走 `--eval` 的子进程运行器并支持 `--eval-repo` / 超时 / 重试，否则「RSI 全闭环 ← 有效 eval」这条依赖链是断的。
+- **有效 eval 集（进行中）**：新尺子下 `ark-code-latest` 仍全过，瓶颈转到用例本身——需要体量更大（真实代码库级、多文件跨模块）、需求有歧义、要判断「正确目标」而非照指令执行；同时把成本（turns / 耗时 / token）作为第二判据。
 
 ### P1 — 真实代码库能力 + 安全边界
 
@@ -118,10 +122,11 @@
 
 - ACP server（接 IDE）、MCP resources/prompts + 版本协商 + HTTP/SSE、Skill 脚本执行（依赖 OS 沙箱）、diff 高亮 + PTY/ANSI。
 
-> 依赖链：Skill 脚本执行 ← OS 沙箱；真实代码库任务 ← repo map；RSI 全闭环 ← 有效 eval。判分器加固已完成（AU-46），下一迭代继续 P0 剩余项：用例体量与歧义度（真实代码库级）+ 成本第二判据。
+> 依赖链：Skill 脚本执行 ← OS 沙箱；真实代码库任务 ← repo map；RSI 全闭环 ← 有效 eval。判分器加固（AU-46）与 eval 可诊断 / 可对比（AU-50）已完成，下一迭代继续 P0 剩余项：成本判据方差校准 → `--improve` 接真实仓库集 → 用例体量与歧义度（真实代码库级）。
 
 ## 最近变更
 
+- 2026-12-05（AU-50）：eval 可诊断 + 可对比——① 一轮多个 tool call 时其余调用逐个回 `tool_error`（此前静默丢弃，下一轮请求带无结果的 tool_calls）；② 模型失败带完整 cause 链、事件带 `at` 时间戳、每次模型调用记 `model_call`（耗时/请求体积）、请求显式超时 `requestTimeoutMs`（默认 600s）；③ `--eval-out` 落盘（报告带 `settings`）+ `--eval-compare` 读回基线给出 verdict 与逐例 delta。验证门：typecheck + 47 文件/323 项 + build 全绿。真实模型冒烟四场景全通。**观察：同一份代码连跑两次被判 `better`（token -22%、耗时 -35%），verdict 不能单独当结论**。详见 `docs/iteration/2026-12-05-au-50.md`。
 - 2026-12-05（AU-49）：eval 运行器产品化 + token 成本——`auriga --eval` 正式入口（子进程跑用例、单例超时可杀、基础设施型错误可重试、报告带 `reason`/`lastOutput`/token），token usage 全链路接入并进成本判据；真实模型端到端三场景（普通 / repo 模式 / 超时）全通。详见 `docs/iteration/2026-12-05-au-49.md`。
 - 2026-12-05（AU-48）：真实代码库级 eval 集落地——3 例跨模块用例（2 例是 HEAD 上真实存在的潜伏 bug），三向验证 no-op/golden/trap = 3/3 FAIL / 3/3 PASS / 3/3 FAIL；真实基线因 `fetch failed` 不可用，并发现 agent 越界找判分器、repo-based hidden_test 可被读到两个隔离问题。详见 `docs/iteration/2026-12-05-au-48.md`。
 - 2026-12-05（AU-47）：成本第二判据落地——`judgeEvalDiff` 让「同分」可排序、成本退化有门槛（默认 10% 容忍），并透传到人审界面；详见 `docs/iteration/2026-12-05-au-47.md`。
