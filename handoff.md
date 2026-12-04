@@ -50,6 +50,7 @@
 | AU-39 | eval 集扩容 5→10 例 + 真实模型基线 | done | p1 | self | `evals/baseline.json` 增 5 例覆盖三类缺口：multi-file-edit + copy-across-files（多文件）、derive-increment + find-max（跨轮推理）、recover-missing-file（失败恢复），全部 `file_equals` 副作用断言零自述；`tests/eval-acceptance.test.ts` 的 `scriptFor` 补对应脚本。真实模型（`ark-code-latest` via model-hub）跑基线：**10/10 通过、30 turns、110.6s**——满分基线暴露区分度不足（天花板效应），只适合作冒烟基线，不能当改进 A/B 标尺 | `evals/baseline.json` + `tests/eval-acceptance.test.ts` | 2026-12-05 |
 | AU-40 | 难集 hard.json + 真实基线 | done | p1 | self | 新建 `evals/hard.json` 3 例补 baseline 缺失三类：fix-bug-mul（bug 诊断）、rename-across-files（多文件重构）、test-driven-fix（测试闭环），全部 `file_equals` 副作用断言。真实模型 `ark-code-latest` 基线 **3/3 通过、20 turns、83.3s**——通过率仍 100%，但单例平均 6.7 turns 是冒烟集（3 turns）2 倍，成本维度区分度已显现；通过率区分度仍需「真实代码库级」任务 | `evals/hard.json` | 2026-12-05 |
 | AU-41 | 编辑后自动验证（verify-on-edit） | done | p1 | self | loop 加 `verifyCommand` 依赖：write_file 成功后自动跑该命令，结果作 `verify` 事件注入消息流（Aider reflected_message 借用点）。新增 `--verify <command>` CLI + 3 测试；repo map（tree-sitter）因重依赖 + 当前小任务场景价值低，后置（见剩余待办） | `src/loop/loop.ts` + `src/log/{events,event-log}.ts` + `src/cli/{args,ts}.ts` + `tests/verify.test.ts` | 2026-12-05 |
+| AU-42 | 第二次真自举：read_dir 工具 | done | p1 | self | auriga（`ark-code-latest`）在自身仓库自主实现 read_dir（D0、排序列表、resolveWithinCwd 安全解析），注册进 builtin-tools，更新 plugin.test（3→4 工具）。**review 发现：模型自报「建了 read-dir.test.ts」但实际未建**——测试由 reviewer 补写，印证「不信自报、看 git diff 副作用」。15 turns，38 文件/223 测试全绿 | `src/tools/builtin/read-dir.ts` + `src/plugins/builtin-tools.ts` + `tests/{plugin,read-dir}.test.ts` | 2026-12-05 |
 <!-- /tier0:todos -->
 
 
@@ -68,7 +69,7 @@
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
 - **主线进度**：handoff 待办 AU-00~AU-38 全部 done（2026-12-05 复核）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 36 文件 / **215 项全绿**、typecheck + build 通过，工作区干净（`dev` = `origin/dev` = `0e9a915`）。
-- **前沿缺口**：eval 集已扩到 10 例（AU-39），但真实基线 10/10 全过——**区分度不足（天花板效应）**，这 10 例只适合作冒烟基线，不能当改进 A/B 标尺；离 SWE-bench 式足量真实任务集仍远，这是严格 RSI 的硬前置。真·M6 自举只做过 1 次最小任务（AU-21）。下一主线建议：① 补「带 bug 诊断 / 多文件重构 / 跑测试闭环」等有区分度的难用例；② 补 repo map + 编辑后自动 lint/test 反思；③ 第二次真自举。
+- **前沿缺口**：eval 集已扩到 10 例（AU-39）+ 难集 3 例（AU-40），但真实基线 10/10、3/3 全过——**通过率区分度仍不足（天花板效应）**，成本维度（难集单例 6.7 turns vs 冒烟 3 turns）已显现区分度；离 SWE-bench 式足量真实任务集仍远，这是严格 RSI 的硬前置。真·M6 自举已做 2 次（AU-21 最小任务 + AU-42 read_dir 工具）。下一主线建议：eval 集继续往「真实代码库级」任务加难，再做第三次自举。
 - **联调状态（AU-34/36/38；12-03 集成对象改名）**：auriga 仍作为 `verified` Runtime 注册（detected / version 0.1.0）。**原 `agent-ops` 吸收 apollo 后现名 `apollo`**（12-03 Phase 1/2），当前链路为 `apollo → auriga`；本机目前**无 apollo/agent-ops daemon 运行**，派单需手动起服务才可用。模型来源（AU-38 后）：model-hub 项目投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback），均走 Ark Plan `api/plan/v3`；`~/.auriga/model.json` 为 hub 形态（0600），`hubUrl=http://127.0.0.1:8791`、`model=code`。端到端真跑 `turns=3` 通过（AU-38）。
 - **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
@@ -87,6 +88,7 @@
 - 2026-12-05：eval 集扩容 + 真实基线（AU-39）。`evals/baseline.json` 5→10 例（补多文件/跨轮/失败恢复三类），`scriptFor` 同步；真实模型 `ark-code-latest` 跑基线 10/10、30 turns、110.6s，记录「满分基线 = 区分度不足」观察。
 - 2026-12-05：难集 + 基线（AU-40）。新建 `evals/hard.json` 3 例（bug 诊断/多文件重构/测试闭环），真实模型 3/3、20 turns、83.3s——通过率仍满分，但单例 6.7 turns 是冒烟集 2 倍，成本维度区分度显现。
 - 2026-12-05：verify-on-edit（AU-41）。loop 加 `--verify`：write_file 成功后自动跑命令并回喂结果（Aider reflected_message），补齐「编辑后自动 lint/test 反思」借用点；repo map 后置。
+- 2026-12-05：第二次真自举（AU-42）。auriga 自主实现 read_dir 工具（15 turns），review 发现模型自报建了测试但实际未建、由 reviewer 补写；38 文件/223 测试全绿。
 - 2026-12-05：状态复核 + 文档对齐（本提交）。实跑核实：`npm test` 36 文件/215 项全绿、typecheck + build 通过，工作区干净（`dev`=`origin/dev`=`0e9a915`），`origin/main` 与 `origin/dev` diff 为空、无未合并 PR、最近 5 次 CI 全绿。修正四处过期状态：① README「M1 未开工」→ 主线闭环 + 215 测试；② 当前状态段 AU-00~AU-34/187 测试 → AU-00~AU-38/215 测试并记前沿缺口（eval 集仅 5 例）；③ 待办表补 AU-38；④ 联调段记 12-03 改名 `agent-ops`→`apollo`（链路 `apollo → auriga`，本机无 daemon 运行）。同步 `docs/tier0/STATUS.md` 由 bayjf 的 `npm run tier0:status` 重生成。
 - 2026-12-02：ark-code-latest 真跑通 + OpenAI wire 格式修复（AU-38）——根因是 `OpenAIAdapter` 直接把内部 `Message` 序列化上送，工具调用发成了 camelCase `toolCalls` / `toolCallId`；宽松路由（`doubao-seed-evolving`）能吞，Ark Plan 上 `ark-code-latest` 第二轮严格校验直接 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls` / `tool_call_id` + `arguments` JSON 字符串化，剥离内部字段），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状且不含 camelCase 键。model-hub 侧把 auriga 项目分配改为 `primary/alias=code → ark-code-latest`、`fallback/alias=evolving → doubao-seed-evolving`（revision 91，`~/.auriga/model.json` 不需改）；真跑 `auriga -p --danger-level 3` 建 `hello.txt=hi` + `cat` 复核，`turns=3` 正常结束、无 400。typecheck + 210 测试 + build 全绿。
 
