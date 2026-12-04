@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EvalDiff, EvalSummary } from "../src/eval/runner.js";
+import { compareEval, type EvalDiff, type EvalSummary } from "../src/eval/runner.js";
 import { DEFAULT_COST_POLICY, formatJudgement, judgeEvalDiff } from "../src/eval/verdict.js";
 
 function summary(passRate: number, totalTurns: number, totalElapsedMs: number): EvalSummary {
@@ -104,5 +104,38 @@ describe("formatJudgement", () => {
     const s = formatJudgement(judgeEvalDiff(compared(summary(1, 10, 1000), summary(1, 6, 800))));
     expect(s).toContain("Verdict: better");
     expect(s).toContain("lower cost");
+  });
+});
+
+describe("token cost in the A/B verdict", () => {
+  const withUsage = (totalTokens: number, turns: number, passRate: number) => ({
+    passRate,
+    totalTurns: turns,
+    totalElapsedMs: 1000,
+    totalUsage: { promptTokens: totalTokens, completionTokens: 0, totalTokens },
+    results: [{ caseName: "only", passed: passRate === 1, turns, elapsedMs: 1000, attempts: 1, timedOut: false }],
+  });
+
+  it("reports a token delta when both sides reported usage", () => {
+    const diff = compareEval(withUsage(1000, 10, 1), withUsage(1200, 10, 1));
+    expect(diff.tokensDelta).toBe(200);
+    const j = judgeEvalDiff(diff);
+    expect(j.tokensDelta).toBe(200);
+    expect(j.costRegressed).toBe(true);
+    expect(j.verdict).toBe("worse");
+    expect(j.reasons.join(" ")).toContain("tokens +200");
+  });
+
+  it("treats a token increase inside the tolerance as noise", () => {
+    const j = judgeEvalDiff(compareEval(withUsage(1000, 10, 1), withUsage(1050, 10, 1)));
+    expect(j.costRegressed).toBe(false);
+    expect(j.verdict).toBe("equal");
+  });
+
+  it("ignores tokens when a side did not report usage", () => {
+    const { totalUsage: _dropped, ...noUsage } = withUsage(1000, 10, 1);
+    const diff = compareEval(noUsage, withUsage(5000, 10, 1));
+    expect(diff.tokensDelta).toBeUndefined();
+    expect(judgeEvalDiff(diff).costRegressed).toBe(false);
   });
 });

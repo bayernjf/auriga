@@ -20,12 +20,15 @@ export interface CostPolicy {
   maxTurnsRegression: number;
   /** Relative elapsed increase tolerated before cost counts as a regression. */
   maxElapsedRegression: number;
+  /** Relative token increase tolerated; only applied when both sides reported usage. */
+  maxTokensRegression?: number;
 }
 
 /** 10% slack: below that, run-to-run noise is not worth a human decision. */
 export const DEFAULT_COST_POLICY: CostPolicy = {
   maxTurnsRegression: 0.1,
   maxElapsedRegression: 0.1,
+  maxTokensRegression: 0.1,
 };
 
 export interface EvalJudgement {
@@ -35,6 +38,8 @@ export interface EvalJudgement {
   passRateDelta: number;
   turnsDelta: number;
   elapsedMsDelta: number;
+  /** Token delta, when both sides reported usage. */
+  tokensDelta?: number;
   costRegressed: boolean;
 }
 
@@ -52,6 +57,7 @@ function regressed(delta: number, base: number, tolerance: number): boolean {
  */
 export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_POLICY): EvalJudgement {
   const { passRateDelta, turnsDelta, elapsedMsDelta } = diff;
+  const tokensDelta = diff.tokensDelta;
 
   if (diff.baseline.results.length === 0 && diff.candidate.results.length === 0) {
     return {
@@ -66,7 +72,12 @@ export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_
 
   const turnsRegressed = regressed(turnsDelta, diff.baseline.totalTurns, policy.maxTurnsRegression);
   const elapsedRegressed = regressed(elapsedMsDelta, diff.baseline.totalElapsedMs, policy.maxElapsedRegression);
-  const costRegressed = turnsRegressed || elapsedRegressed;
+  // Tokens only count when both sides reported usage: a missing number must
+  // never read as "cheaper".
+  const tokensRegressed =
+    tokensDelta !== undefined &&
+    regressed(tokensDelta, diff.baseline.totalUsage?.totalTokens ?? 0, policy.maxTokensRegression ?? DEFAULT_COST_POLICY.maxTokensRegression ?? 0.1);
+  const costRegressed = turnsRegressed || elapsedRegressed || tokensRegressed;
   const reasons: string[] = [];
 
   let verdict: EvalVerdict;
@@ -97,8 +108,17 @@ export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_
 
   if (turnsRegressed) reasons.push(`turns +${turnsDelta} on ${diff.baseline.totalTurns}`);
   if (elapsedRegressed) reasons.push(`elapsed +${elapsedMsDelta}ms on ${diff.baseline.totalElapsedMs}ms`);
+  if (tokensRegressed) reasons.push(`tokens +${tokensDelta} on ${diff.baseline.totalUsage?.totalTokens ?? 0}`);
 
-  return { verdict, reasons, passRateDelta, turnsDelta, elapsedMsDelta, costRegressed };
+  return {
+    verdict,
+    reasons,
+    passRateDelta,
+    turnsDelta,
+    elapsedMsDelta,
+    ...(tokensDelta !== undefined ? { tokensDelta } : {}),
+    costRegressed,
+  };
 }
 
 /** Verdict block for the human reviewer and CLI output. */
