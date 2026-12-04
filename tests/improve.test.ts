@@ -108,6 +108,7 @@ describe("runImprove", () => {
     expect(result.failure.category).toBe("tool_missing");
     expect(result.proposal?.patch).toBe("Never invent tool names.");
     expect(result.diff?.passRateDelta).toBe(0);
+    expect(result.judgement?.verdict).toBe("equal");
     expect(result.approved).toBe(true);
     expect(result.appliedVersion).toBe(2);
     expect(prompt.current()).toContain("Never invent tool names.");
@@ -148,6 +149,7 @@ describe("runImprove", () => {
     expect(result.failure.reason).toBe("completed");
     expect(result.proposal).toBeUndefined();
     expect(result.diff).toBeUndefined();
+    expect(result.judgement).toBeUndefined();
     expect(result.approved).toBe(false);
     expect(result.promptAfter).toBe("base");
   });
