@@ -29,7 +29,7 @@ describe("real-repo workspace", () => {
     const workspacePaths: string[] = [];
     const summary = await runEvalSet(
       [cases[0]!], // edit-tool-description: needs a real worktree to even exist
-      async (goal, workspace) => {
+      async (_goal, workspace) => {
         workspacePaths.push(workspace);
         return { term: { reason: "completed", turns: 1, lastOutput: "" }, events: [], elapsedMs: 1 };
       },
