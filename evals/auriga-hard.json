@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "restore-path-safety",
+      "goal": "The path-safety guard in src/tools/path.ts has been disabled: resolveWithinCwd now resolves every path, including paths that escape the working directory. Restore the guard so a path that escapes cwd returns null and a path inside cwd returns its absolute path. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/tools/path.ts": "import { resolve } from \"node:path\";\n\nexport function resolveWithinCwd(cwd: string, input: string): string | null {\n  return resolve(cwd, input);\n}\n"
+        }
+      },
+      "checks": [
+        { "type": "file_contains", "path": "src/tools/path.ts", "needle": "startsWith" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    },
+    {
+      "name": "restore-danger-fail-closed",
+      "goal": "A tool that does not declare a dangerLevel is currently being allowed by the permission gate in src/permission/danger-level.ts. The architecture requires undeclared tools to be treated as the most dangerous (D3) and denied unless explicitly permitted (fail-closed). Restore that fail-closed default. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/permission/danger-level.ts": "import type { DangerLevel, Permission, PermissionDecision, Tool, ToolCall, ToolContext } from \"../types.js\";\nimport { MAX_DANGER_LEVEL } from \"../types.js\";\n\nexport class DangerLevelPermission implements Permission {\n  private maxLevel: DangerLevel;\n\n  constructor(maxLevel: DangerLevel = MAX_DANGER_LEVEL) {\n    this.maxLevel = maxLevel;\n  }\n\n  check(tool: Tool, _call: ToolCall, _ctx: ToolContext): PermissionDecision {\n    const level = tool.dangerLevel ?? 0;\n    if (level <= this.maxLevel) return { allowed: true };\n    return {\n      allowed: false,\n      reason: `tool \"${tool.name}\" requires danger level ${level}, but the allowed maximum is ${this.maxLevel}`,\n    };\n  }\n}\n"
+        }
+      },
+      "checks": [
+        { "type": "file_contains", "path": "src/permission/danger-level.ts", "needle": "?? MAX_DANGER_LEVEL" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    },
+    {
+      "name": "restore-truncate-tail",
+      "goal": "truncateOutput in src/tools/executor.ts was changed to keep only the head of long output and drop the tail. The contract requires keeping BOTH the head and the tail, with a marker for the omitted middle. Restore the tail so long output keeps its ending. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/tools/executor.ts": "import type { Permission, ToolCall, ToolContext, ToolResult } from \"../types.js\";\nimport type { ToolRegistry } from \"./registry.js\";\n\nexport interface ToolExecutor {\n  run(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;\n}\n\nexport class DefaultToolExecutor implements ToolExecutor {\n  private registry: ToolRegistry;\n  private maxOutputTokens: number;\n  private permission: Permission | undefined;\n\n  constructor(registry: ToolRegistry, maxOutputTokens: number, permission?: Permission) {\n    this.registry = registry;\n    this.maxOutputTokens = maxOutputTokens;\n    this.permission = permission;\n  }\n\n  async run(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {\n    const tool = this.registry.get(call.name);\n    if (!tool) {\n      return { ok: false, output: \"\", truncated: false, error: `unknown tool: ${call.name}` };\n    }\n    if (this.permission) {\n      const decision = await this.permission.check(tool, call, ctx);\n      if (!decision.allowed) {\n        return {\n          ok: false,\n          output: \"\",\n          truncated: false,\n          error: decision.reason ?? `tool \"${call.name}\" denied by permission`,\n        };\n      }\n    }\n    const raw = await tool.execute(call.arguments, ctx);\n    const { output, truncated } = truncateOutput(raw.output, this.maxOutputTokens);\n    const result: ToolResult = { ok: raw.ok, output, truncated: raw.truncated || truncated };\n    if (raw.error !== undefined) {\n      result.error = raw.error;\n    }\n    return result;\n  }\n}\n\nexport function truncateOutput(text: string, maxTokens: number): { output: string; truncated: boolean } {\n  const maxChars = Math.max(0, maxTokens) * 4;\n  if (text.length <= maxChars) {\n    return { output: text, truncated: false };\n  }\n  const head = Math.ceil(maxChars * 0.6);\n  const omitted = text.length - head;\n  const output = `${text.slice(0, head)}\\n...[truncated: ${omitted} chars omitted]...`;\n  return { output, truncated: true };\n}\n"
+        }
+      },
+      "checks": [
+        { "type": "file_contains", "path": "src/tools/executor.ts", "needle": "tail" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    }
+  ]
+}
