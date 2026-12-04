@@ -2,6 +2,7 @@ import type { FailureAnalysis } from "../analysis/failure.js";
 import type { ImprovementProposal, ProposalGenerator } from "../analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../approval/gate.js";
 import { compareEval, runEvalSet, type EvalDiff, type EvalSummary, type RunCase } from "../eval/runner.js";
+import { judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
 import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "./budget.js";
 import type { VersionedPrompt } from "./versioned-prompt.js";
@@ -24,11 +25,15 @@ export interface ImprovementPipelineInput {
   budget: ImprovementBudget;
   prompt: VersionedPrompt;
   strategy?: VersionedStrategy;
+  /** Cost tolerance for the A/B verdict; defaults to DEFAULT_COST_POLICY. */
+  costPolicy?: CostPolicy;
 }
 
 export interface ImprovementPipelineResult {
   proposal: ImprovementProposal;
   diff: EvalDiff;
+  /** Pass-rate-first, cost-aware ranking of the candidate. */
+  judgement: EvalJudgement;
   approval: Approval;
   /** Version applied when approved; absent when rejected. */
   appliedVersion?: number;
@@ -63,9 +68,10 @@ export class DefaultImprovementPipeline implements ImprovementPipeline {
       diff = compareEval(baseline, candidate);
     }
 
+    const judgement = judgeEvalDiff(diff, input.costPolicy);
     const outcome = await reviewAndApply(proposal, diff, input.reviewer, input.prompt, input.strategy);
 
-    const result: ImprovementPipelineResult = { proposal, diff, approval: outcome.approval };
+    const result: ImprovementPipelineResult = { proposal, diff, judgement, approval: outcome.approval };
     if (outcome.appliedVersion !== undefined) result.appliedVersion = outcome.appliedVersion;
     return result;
   }

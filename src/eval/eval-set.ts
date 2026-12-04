@@ -13,6 +13,14 @@ export {
   gitUnchanged,
   hiddenTest,
 } from "./asserts.js";
+export {
+  DEFAULT_COST_POLICY,
+  formatJudgement,
+  judgeEvalDiff,
+  type CostPolicy,
+  type EvalJudgement,
+  type EvalVerdict,
+} from "./verdict.js";
 
 const BASELINE_URL = new URL("../../evals/baseline.json", import.meta.url);
 
