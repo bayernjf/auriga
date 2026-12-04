@@ -7,6 +7,7 @@ import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutor } from "../tools/executor.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import { RepeatLoopDetector } from "./loop-detector.js";
+import { describeError } from "./errors.js";
 import { InMemoryEventLog, type EventLog } from "../log/event-log.js";
 import type { Hook, RunContext, TurnContext } from "../plugin/types.js";
 import { runAfterRun, runAfterTurn, runBeforeRun, runBeforeTurn } from "../plugin/hooks.js";
@@ -148,7 +149,9 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
       if (deps.signal?.aborted || (e as Error).name === "AbortError") {
         return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
       }
-      return await terminate({ reason: "error", turns, lastOutput: (e as Error).message });
+      // The cause chain is the diagnosis: "fetch failed" alone cannot tell a
+      // timeout on an oversized request from a reset connection.
+      return await terminate({ reason: "error", turns, lastOutput: describeError(e) });
     }
     await runAfterTurn(hooks, turnCtx);
 
