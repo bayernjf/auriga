@@ -1,10 +1,32 @@
-import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evalChildArgv, evalExitCode, formatEvalReport, readChildRun } from "../src/cli/eval.js";
+import {
+  compareEvalRuns,
+  evalChildArgv,
+  evalExitCode,
+  evalRunSettings,
+  finishEvalRun,
+  formatEvalComparison,
+  formatEvalReport,
+  loadEvalReport,
+  parseEvalReport,
+  readChildRun,
+  writeEvalReport,
+} from "../src/cli/eval.js";
 import { parseArgs } from "../src/cli/args.js";
 import type { EvalSummary } from "../src/eval/runner.js";
+
+const temps: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "auriga-eval-report-"));
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 const base = { cliEntry: "/repo/dist/cli.js", logDir: "/logs", maxTurns: 40, dangerLevel: 3 };
 
@@ -147,5 +169,194 @@ describe("eval flags", () => {
   it("accepts zero retries and rejects a non-numeric timeout", () => {
     expect(parseArgs(["--eval", "s.json", "--eval-retries", "0"]).evalRetries).toBe(0);
     expect(parseArgs(["--eval", "s.json", "--eval-timeout", "soon"]).evalTimeout).toBeUndefined();
+  });
+
+  it("parses where to save the report and which baseline to judge against", () => {
+    const args = parseArgs(["--eval", "s.json", "--eval-out", "out.json", "--eval-compare", "old.json"]);
+    expect(args.evalOut).toBe("out.json");
+    expect(args.evalCompare).toBe("old.json");
+    expect(parseArgs(["--eval", "s.json"])).not.toHaveProperty("evalOut");
+    expect(parseArgs(["--eval", "s.json"])).not.toHaveProperty("evalCompare");
+  });
+});
+
+const usage = (totalTokens: number) => ({ promptTokens: totalTokens - 100, completionTokens: 100, totalTokens });
+
+const saved: EvalSummary = {
+  passRate: 0.5,
+  totalTurns: 10,
+  totalElapsedMs: 1000,
+  totalUsage: { promptTokens: 1300, completionTokens: 200, totalTokens: 1500 },
+  results: [
+    { caseName: "c0", passed: true, turns: 6, elapsedMs: 600, attempts: 1, timedOut: false, reason: "completed", usage: usage(1000), lastOutput: "ok" },
+    { caseName: "c1", passed: false, turns: 4, elapsedMs: 400, attempts: 2, timedOut: true, reason: "timeout" },
+  ],
+};
+
+describe("saved reports", () => {
+  it("round-trips through the report format", () => {
+    expect(parseEvalReport(formatEvalReport("s.json", saved))).toEqual(saved);
+  });
+
+  it("keeps the field order stable and adds only what a run has", () => {
+    expect(Object.keys(JSON.parse(formatEvalReport("s.json", summary([true]))))).toEqual([
+      "set",
+      "passRate",
+      "totalTurns",
+      "totalElapsedMs",
+      "results",
+    ]);
+
+    const settings = evalRunSettings({ ...base, compress: 24 }, { caseTimeoutMs: 1800, retries: 1 });
+    expect(settings).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 1, timeoutMs: 1800, compress: 24 });
+    expect(evalRunSettings(base, {})).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 0 });
+
+    const withSettings = JSON.parse(formatEvalReport("s.json", summary([true]), { settings }));
+    expect(Object.keys(withSettings)).toEqual(["set", "passRate", "totalTurns", "totalElapsedMs", "results", "settings"]);
+  });
+
+  it("fills in what a hand-written baseline leaves out and ignores other blocks", () => {
+    const text = JSON.stringify({
+      set: "s.json",
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 1,
+      results: [{ caseName: "c0", passed: true, turns: 1, elapsedMs: 1 }],
+      settings: {},
+      compare: {},
+    });
+    expect(parseEvalReport(text).results[0]).toEqual({ caseName: "c0", passed: true, turns: 1, elapsedMs: 1, attempts: 1, timedOut: false });
+  });
+
+  it("rejects a malformed report with the location of the fault", () => {
+    expect(() => parseEvalReport("{ nope")).toThrow(/not valid JSON/);
+    expect(() => parseEvalReport(JSON.stringify({ passRate: 1, totalTurns: 0, totalElapsedMs: 0 }))).toThrow(
+      /results: expected an array/,
+    );
+    const badFlag = JSON.stringify({ passRate: 1, totalTurns: 1, totalElapsedMs: 1, results: [{ caseName: "c0", passed: "yes", turns: 1, elapsedMs: 1 }] });
+    expect(() => parseEvalReport(badFlag, "baseline.json")).toThrow(/baseline\.json\.results\[0\]\.passed: expected a boolean/);
+    const badTime = JSON.stringify({ passRate: 1, totalTurns: 1, totalElapsedMs: 1, results: [{ caseName: "c0", passed: true, turns: 1, elapsedMs: -5 }] });
+    expect(() => parseEvalReport(badTime)).toThrow(/elapsedMs: expected a non-negative number/);
+  });
+
+  it("saves under a directory that does not exist yet and loads it back", () => {
+    const path = join(tempDir(), "nested", "baseline.json");
+    const report = formatEvalReport("evals/hard.json", saved);
+
+    writeEvalReport(path, report);
+
+    expect(readFileSync(path, "utf8")).toBe(report);
+    expect(loadEvalReport(path)).toEqual({ set: "evals/hard.json", summary: saved });
+  });
+
+  it("names a baseline it cannot read", () => {
+    const missing = join(tempDir(), "missing.json");
+    expect(() => loadEvalReport(missing)).toThrow(`eval baseline ${missing}: not readable`);
+    const broken = join(tempDir(), "broken.json");
+    writeFileSync(broken, "{ nope");
+    expect(() => loadEvalReport(broken)).toThrow(/broken\.json: not valid JSON/);
+  });
+});
+
+describe("comparison with a saved report", () => {
+  const baseline: EvalSummary = {
+    passRate: 1,
+    totalTurns: 10,
+    totalElapsedMs: 1000,
+    totalUsage: { promptTokens: 1200, completionTokens: 300, totalTokens: 1500 },
+    results: [
+      { caseName: "c0", passed: true, turns: 6, elapsedMs: 600, attempts: 1, timedOut: false, usage: usage(1000) },
+      { caseName: "c1", passed: true, turns: 4, elapsedMs: 400, attempts: 1, timedOut: false, usage: usage(500) },
+    ],
+  };
+  const cheaper: EvalSummary = {
+    passRate: 1,
+    totalTurns: 9,
+    totalElapsedMs: 850,
+    totalUsage: { promptTokens: 1080, completionTokens: 270, totalTokens: 1350 },
+    results: [
+      { caseName: "c0", passed: true, turns: 5, elapsedMs: 500, attempts: 1, timedOut: false, usage: usage(900) },
+      { caseName: "c1", passed: true, turns: 4, elapsedMs: 350, attempts: 1, timedOut: false, usage: usage(450) },
+    ],
+  };
+
+  it("judges the totals and shows where the difference is", () => {
+    const comparison = compareEvalRuns("evals/hard.json", baseline, cheaper);
+    expect(comparison.baselineSet).toBe("evals/hard.json");
+    expect(comparison.judgement.verdict).toBe("better");
+    expect(comparison.judgement.tokensDelta).toBe(-150);
+    expect(comparison.cases).toEqual([
+      {
+        caseName: "c0",
+        baseline: { passed: true, turns: 6, elapsedMs: 600, usage: usage(1000) },
+        candidate: { passed: true, turns: 5, elapsedMs: 500, usage: usage(900) },
+        turnsDelta: -1,
+        elapsedMsDelta: -100,
+        tokensDelta: -100,
+      },
+      {
+        caseName: "c1",
+        baseline: { passed: true, turns: 4, elapsedMs: 400, usage: usage(500) },
+        candidate: { passed: true, turns: 4, elapsedMs: 350, usage: usage(450) },
+        turnsDelta: 0,
+        elapsedMsDelta: -50,
+        tokensDelta: -50,
+      },
+    ]);
+    expect(comparison).not.toHaveProperty("warning");
+  });
+
+  it("counts tokens only when both sides measured them", () => {
+    // Same work as `cheaper`, but the provider never reported usage.
+    const blind: EvalSummary = {
+      passRate: 1,
+      totalTurns: 9,
+      totalElapsedMs: 850,
+      results: [
+        { caseName: "c0", passed: true, turns: 5, elapsedMs: 500, attempts: 1, timedOut: false },
+        { caseName: "c1", passed: true, turns: 4, elapsedMs: 350, attempts: 1, timedOut: false },
+      ],
+    };
+    const comparison = compareEvalRuns("s.json", baseline, blind);
+    expect(comparison.judgement).not.toHaveProperty("tokensDelta");
+    expect(comparison.cases[0]).not.toHaveProperty("tokensDelta");
+  });
+
+  it("flags runs that do not cover the same cases", () => {
+    const extra: EvalSummary = { ...cheaper, results: [...cheaper.results, { caseName: "c2", passed: true, turns: 1, elapsedMs: 10, attempts: 1, timedOut: false }] };
+    const comparison = compareEvalRuns("s.json", baseline, extra);
+    expect(comparison.warning).toMatch(/do not cover the same cases/);
+    expect(comparison.cases[2]).toEqual({ caseName: "c2", candidate: { passed: true, turns: 1, elapsedMs: 10 } });
+  });
+
+  it("formats a comparison for the progress channel", () => {
+    const text = formatEvalComparison(compareEvalRuns("evals/hard.json", baseline, cheaper));
+    const lines = text.split("\n");
+    expect(lines[0]).toBe("[eval] compared with evals/hard.json");
+    expect(lines[1]).toBe("Verdict: better");
+    expect(lines[2]).toBe("  - same pass rate at lower cost");
+    expect(lines[3]).toBe("  c0: PASS→PASS  turns 6→5 (-1)  time 600ms→500ms (-100ms)  tokens 1000→900 (-100)");
+    expect(lines[4]).toBe("  c1: PASS→PASS  turns 4→4 (=)  time 400ms→350ms (-50ms)  tokens 500→450 (-50)");
+  });
+
+  it("keeps the exit code about passing, not about cost", () => {
+    const settings = evalRunSettings(base, {});
+    const greenButCostlier: EvalSummary = { ...baseline, totalTurns: 20, results: baseline.results.map((r) => ({ ...r, turns: r.turns * 2 })) };
+
+    const outcome = finishEvalRun("s.json", greenButCostlier, { settings, baseline: { set: "s.json", summary: cheaper } });
+
+    // Every case passed, so exit 0; the regression is in the comparison for a human to read.
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.comparison?.judgement.verdict).toBe("worse");
+    const parsed = JSON.parse(outcome.report) as { compare?: unknown; settings?: unknown };
+    expect(parsed.settings).toEqual(settings);
+    expect(parsed.compare).toEqual(outcome.comparison);
+  });
+
+  it("leaves the report without a comparison when no baseline is given", () => {
+    const outcome = finishEvalRun("s.json", summary([true]), { settings: evalRunSettings(base, {}) });
+    expect(outcome.comparison).toBeUndefined();
+    expect(JSON.parse(outcome.report)).not.toHaveProperty("compare");
+    expect(finishEvalRun("s.json", summary([false]), { settings: evalRunSettings(base, {}) }).exitCode).toBe(1);
   });
 });

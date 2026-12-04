@@ -32,7 +32,14 @@ import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
-import { evalExitCode, formatEvalReport, runEvalSuite } from "./cli/eval.js";
+import {
+  evalRunSettings,
+  finishEvalRun,
+  formatEvalComparison,
+  loadEvalReport,
+  runEvalSuite,
+  writeEvalReport,
+} from "./cli/eval.js";
 import { loadSkills } from "./skill/load.js";
 import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
@@ -96,6 +103,8 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
   --eval-timeout <ms>      Per-case wall-clock cap (default: none)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
+  --eval-out <path>        Also write the JSON report to a file
+  --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
 
 Help:
   -h, --help               Show this help
@@ -108,6 +117,8 @@ Examples:
   auriga --dream --log-dir .auriga/runs --danger-level 1
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
+  auriga --eval evals/hard.json --eval-out .auriga/baseline.json
+  auriga --eval evals/hard.json --eval-compare .auriga/baseline.json
 
 Docs: README.md  ·  Exit 0 success, 2 invalid usage or configuration.
 `;
@@ -485,9 +496,18 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     onProgress: (line: string) => process.stderr.write(`${line}\n`),
   };
   try {
+    // Read the baseline before the run spends anything on the model.
+    const baseline = args.evalCompare ? loadEvalReport(args.evalCompare) : undefined;
     const summary = await runEvalSuite(suite);
-    process.stdout.write(formatEvalReport(setPath, summary));
-    process.exitCode = evalExitCode(summary);
+    const outcome = finishEvalRun(setPath, summary, {
+      settings: evalRunSettings(run, suite),
+      ...(baseline ? { baseline } : {}),
+    });
+    process.stdout.write(outcome.report);
+    if (outcome.comparison) process.stderr.write(`${formatEvalComparison(outcome.comparison)}\n`);
+    process.exitCode = outcome.exitCode;
+    // Last, so a path that cannot be written never costs the stdout report.
+    if (args.evalOut) writeEvalReport(args.evalOut, outcome.report);
   } catch (err) {
     process.stderr.write(`[eval] ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;
