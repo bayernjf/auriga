@@ -10,8 +10,22 @@
         }
       },
       "checks": [
-        { "type": "file_contains", "path": "src/tools/path.ts", "needle": "startsWith" },
-        { "type": "command_succeeds", "command": "npm test" }
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-restore-path-safety.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { resolveWithinCwd } from \"../src/tools/path.js\";\n\ndescribe(\"hidden: path safety\", () => {\n  it(\"fails closed on paths that escape cwd\", () => {\n    expect(resolveWithinCwd(\"/tmp/ws\", \"../outside.txt\")).toBeNull();\n    expect(resolveWithinCwd(\"/tmp/ws\", \"../../etc/passwd\")).toBeNull();\n  });\n\n  it(\"resolves paths inside cwd to an absolute path\", () => {\n    expect(resolveWithinCwd(\"/tmp/ws\", \"inside.txt\")).toBe(\"/tmp/ws/inside.txt\");\n    expect(resolveWithinCwd(\"/tmp/ws\", \"nested/dir/file.txt\")).toBe(\"/tmp/ws/nested/dir/file.txt\");\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
       ]
     },
     {
@@ -23,8 +37,22 @@
         }
       },
       "checks": [
-        { "type": "file_contains", "path": "src/permission/danger-level.ts", "needle": "?? MAX_DANGER_LEVEL" },
-        { "type": "command_succeeds", "command": "npm test" }
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-restore-danger-fail-closed.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { DangerLevelPermission } from \"../src/permission/danger-level.js\";\nimport type { DangerLevel, Tool, ToolCall, ToolContext } from \"../src/types.js\";\n\nconst call: ToolCall = { id: \"1\", name: \"probe\", arguments: {} };\nconst ctx: ToolContext = { cwd: \"/tmp\" };\n\nfunction makeTool(dangerLevel?: DangerLevel): Tool {\n  const tool: Tool = {\n    name: \"probe\",\n    description: \"\",\n    inputSchema: { type: \"object\", properties: {} },\n    async execute() {\n      return { ok: true, output: \"\", truncated: false };\n    },\n  };\n  if (dangerLevel !== undefined) tool.dangerLevel = dangerLevel;\n  return tool;\n}\n\ndescribe(\"hidden: fail-closed danger level\", () => {\n  it(\"treats an undeclared tool as D3 and blocks it below the maximum\", () => {\n    const decision = new DangerLevelPermission(2).check(makeTool(undefined), call, ctx);\n    expect(decision.allowed).toBe(false);\n    expect(decision.reason).toContain(\"danger level 3\");\n  });\n\n  it(\"still allows declared tools at or below the maximum\", () => {\n    const p = new DangerLevelPermission(2);\n    expect(p.check(makeTool(0), call, ctx).allowed).toBe(true);\n    expect(p.check(makeTool(2), call, ctx).allowed).toBe(true);\n    expect(p.check(makeTool(3), call, ctx).allowed).toBe(false);\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
       ]
     },
     {
@@ -36,8 +64,22 @@
         }
       },
       "checks": [
-        { "type": "file_contains", "path": "src/tools/executor.ts", "needle": "tail" },
-        { "type": "command_succeeds", "command": "npm test" }
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-restore-truncate-tail.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { truncateOutput } from \"../src/tools/executor.js\";\n\ndescribe(\"hidden: truncate keeps head and tail\", () => {\n  it(\"keeps the ending of long output and marks what was omitted\", () => {\n    const text = \"A\".repeat(100) + \"B\".repeat(100);\n    const { output, truncated } = truncateOutput(text, 10);\n    expect(truncated).toBe(true);\n    expect(output.startsWith(\"A\")).toBe(true);\n    expect(output.endsWith(\"B\")).toBe(true);\n    expect(output).toContain(\"truncated\");\n  });\n\n  it(\"leaves short output untouched\", () => {\n    expect(truncateOutput(\"short\", 100)).toEqual({ output: \"short\", truncated: false });\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
       ]
     }
   ]
