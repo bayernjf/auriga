@@ -78,6 +78,7 @@ Context and improvement:
   --prompt-file <path>     Versioned prompt JSON (default: .auriga/prompt.json)
   --memory-file <path>     Semantic memory JSONL
   --skills <dirs>          Comma-separated skill directories
+  --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
   --log-file <path>        Event log JSONL
   --improve                Run the self-improvement loop (needs --log-file)
@@ -516,6 +517,7 @@ async function main(): Promise<void> {
     executor: new DefaultToolExecutor(registry, config.maxOutputTokens, new DangerLevelPermission(dangerLevel)),
     config,
   };
+  if (args.verify) deps.verifyCommand = args.verify;
   if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
 
   const progress = (args.progress || args.verbose) && !args.quiet;

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import type { Message, Termination, ToolCall, ToolContext, ToolResult } from "../types.js";
 import type { ContextAssembler, Session, SessionConfig } from "../session.js";
 import type { ToolRegistry } from "../tools/registry.js";
@@ -31,6 +32,8 @@ export interface LoopDeps {
   onToolStart?: (call: ToolCall) => void;
   /** Tool-call echo: emitted after a tool settles (CLI presentation; optional). */
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
+  /** Verify command run after each successful write_file (Aider reflected_message). */
+  verifyCommand?: string;
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -51,8 +54,7 @@ export async function resumeAgentLoop(deps: LoopDeps): Promise<Termination> {
 }
 
 /** Re-run unsettled tool intents so every effect is settled before continuing (M4-3). */
-async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext): Promise<void> {
-  for (const pending of log.pendingEffects()) {
+async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext): Promise<void> {  for (const pending of log.pendingEffects()) {
     if (!deps.registry.isAllowed(pending.call.name)) {
       log.append({ type: "tool_error", call: pending.call, effectId: pending.effectId, error: `tool not allowed: ${pending.call.name}` });
       continue;
@@ -65,6 +67,41 @@ async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext)
       log.append({ type: "tool_error", call: pending.call, effectId: pending.effectId, error: (e as Error).message });
     }
   }
+}
+
+/** Run the verify command in the workspace and capture its outcome (never throws). */
+async function runVerifyCommand(command: string, cwd: string, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, { shell: true, cwd });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (exitCode: number | null) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        resolve({ stdout, stderr, exitCode });
+      }
+    };
+    const abort = () => {
+      child.kill("SIGTERM");
+      finish(null);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(null);
+    }, 30_000);
+    child.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString();
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(code));
+  });
 }
 
 /** Stateless driver over the event log; the turn count restores from the log. */
@@ -159,6 +196,14 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });
     deps.onToolSettle?.(call, result);
+
+    // Verify-on-edit (Aider reflected_message): after a successful write, run the
+    // configured verify command and feed its outcome back so the agent sees the
+    // lint/test result instead of having to remember to run it.
+    if (deps.verifyCommand && call.name === "write_file" && result.ok) {
+      const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
+      log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
+    }
 
     if (deps.signal?.aborted) {
       return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });

@@ -45,6 +45,15 @@ export class InMemoryEventLog implements EventLog {
         case "tool_error":
           out.push({ role: "tool", toolCallId: e.call.id, content: e.error });
           break;
+        case "verify": {
+          const ok = e.exitCode === 0;
+          const detail = e.stdout + (e.stderr ? `\n[stderr]\n${e.stderr}` : "");
+          out.push({
+            role: "system",
+            content: `[verify] \`${e.command}\` ${ok ? "passed" : `failed (exit ${e.exitCode})`}.${detail ? `\n${detail}` : ""}`,
+          });
+          break;
+        }
         case "compaction":
           out.push({ role: "system", content: `[compressed summary of ${e.compactedCount} earlier event(s)]\n${e.summary}` });
           break;

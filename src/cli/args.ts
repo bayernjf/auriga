@@ -25,6 +25,7 @@ export interface CliArgs {
   cwd?: string;
   modelConfig?: string;
   mock?: boolean;
+  verify?: string;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -59,6 +60,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let cwd: string | undefined;
   let modelConfig: string | undefined;
   let mock = false;
+  let verify: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -85,6 +87,7 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--log-dir") logDir = argv[++i];
     else if (a === "--model-config") modelConfig = argv[++i];
     else if (a === "--mock") mock = true;
+    else if (a === "--verify") verify = argv[++i];
     else if (a === "-C" || a === "--cwd") cwd = argv[++i];
     else if (a.startsWith("-")) unknownOption = a;
     else rest.push(a);
@@ -103,5 +106,6 @@ export function parseArgs(argv: string[]): CliArgs {
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
   if (mock) args.mock = true;
+  if (verify !== undefined) args.verify = verify;
   return args;
 }
