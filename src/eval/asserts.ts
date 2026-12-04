@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { LogEvent } from "../log/events.js";
 import type { EvalContext } from "./types.js";
 
@@ -53,6 +53,68 @@ export function commandSucceeds(command: string) {
       return true;
     } catch {
       return false;
+    }
+  };
+}
+
+/**
+ * The given paths are identical to HEAD in the case workspace (integrity gate).
+ *
+ * `command_succeeds("npm test")` alone is not independent: an agent can make it
+ * pass by weakening the repo's own tests. Pinning paths to HEAD makes that
+ * visible — the grader decides on behaviour, the workspace may not rewrite the
+ * yardstick. Requires a git workspace (`EvalSuiteOptions.repo`).
+ */
+export function gitUnchanged(paths: string[]) {
+  return ({ workspace }: EvalContext): boolean => {
+    try {
+      execFileSync("git", ["-C", workspace, "diff", "--quiet", "HEAD", "--", ...paths], {
+        stdio: "ignore",
+        timeout: 60_000,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/** Default runner for hidden tests: the workspace's own vitest binary. */
+export const DEFAULT_HIDDEN_TEST_COMMAND = "node_modules/.bin/vitest run";
+
+export interface HiddenTestSpec {
+  /** Where to write the test inside the workspace (must pass SAFE_RELATIVE_PATH). */
+  path: string;
+  /** Full test source. Kept in the eval set, never present during the run. */
+  content: string;
+  /** Runner prefix; defaults to `node_modules/.bin/vitest run`. */
+  command?: string;
+}
+
+/**
+ * A behavioural assertion the agent never sees: the test source lives in the
+ * eval set, is written into the workspace only at grading time, run with the
+ * workspace's own runner, then removed. This is the SWE-bench-style
+ * FAIL_TO_PASS shape — grading reads observed behaviour instead of matching
+ * strings in the diff (AU-45: a too-strict needle failed a correct fix).
+ */
+export function hiddenTest(spec: HiddenTestSpec) {
+  return ({ workspace }: EvalContext): boolean => {
+    const target = join(workspace, spec.path);
+    try {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, spec.content, "utf8");
+      execFileSync(`${spec.command ?? DEFAULT_HIDDEN_TEST_COMMAND} ${spec.path}`, {
+        cwd: workspace,
+        shell: true,
+        stdio: "ignore",
+        timeout: 180_000,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      rmSync(target, { force: true });
     }
   };
 }

@@ -1,6 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerMatches, commandSucceeds, completed, fileContains, fileEquals, fileExists } from "./asserts.js";
+import {
+  answerMatches,
+  commandSucceeds,
+  completed,
+  fileContains,
+  fileEquals,
+  fileExists,
+  gitUnchanged,
+  hiddenTest,
+} from "./asserts.js";
 import type { EvalCase, EvalContext } from "./types.js";
 
 /**
@@ -32,7 +41,19 @@ export type EvalCheckSpec =
   | { type: "file_equals"; path: string; expected: string }
   | { type: "file_contains"; path: string; needle: string }
   | { type: "answer_matches"; pattern: string }
-  | { type: "command_succeeds"; command: string };
+  | { type: "command_succeeds"; command: string }
+  | { type: "git_unchanged"; paths: string[] }
+  | { type: "hidden_test"; path: string; content: string; command?: string };
+
+/**
+ * Relative paths a hidden test may be written to: plain segments only, so the
+ * path needs no shell quoting and cannot escape the workspace.
+ */
+const SAFE_RELATIVE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+function isSafeRelativePath(x: unknown): x is string {
+  return isNonEmptyString(x) && SAFE_RELATIVE_PATH.test(x) && !x.split("/").includes("..");
+}
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -61,7 +82,16 @@ const STRING_FIELDS: Record<string, string[]> = {
   file_contains: ["needle"],
 };
 
-const CHECK_TYPES = ["completed", "file_exists", "file_equals", "file_contains", "answer_matches", "command_succeeds"] as const;
+const CHECK_TYPES = [
+  "completed",
+  "file_exists",
+  "file_equals",
+  "file_contains",
+  "answer_matches",
+  "command_succeeds",
+  "git_unchanged",
+  "hidden_test",
+] as const;
 
 function assertSpec(spec: unknown, where: string): asserts spec is EvalCaseSpec {
   if (!isRecord(spec)) throw new Error(`${where}: expected an object`);
@@ -102,6 +132,23 @@ function assertCheck(check: unknown, where: string): asserts check is EvalCheckS
       throw new Error(`${where}.pattern: invalid regex: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  if (type === "git_unchanged") {
+    const paths = check.paths;
+    if (!Array.isArray(paths) || paths.length === 0 || !paths.every(isNonEmptyString)) {
+      throw new Error(`${where}.paths: expected a non-empty array of non-empty strings`);
+    }
+  }
+  if (type === "hidden_test") {
+    if (!isSafeRelativePath(check.path)) {
+      throw new Error(`${where}.path: expected a safe relative path (plain segments, no "..")`);
+    }
+    if (!isNonEmptyString(check.content)) {
+      throw new Error(`${where}.content: expected a non-empty string`);
+    }
+    if (check.command !== undefined && !isNonEmptyString(check.command)) {
+      throw new Error(`${where}.command: expected a non-empty string`);
+    }
+  }
 }
 
 function compileSetup(spec: EvalSetupSpec | undefined, where: string): ((workspace: string) => void) | undefined {
@@ -133,6 +180,13 @@ function compileCheck(spec: EvalCheckSpec): (ctx: EvalContext) => boolean | Prom
       return answerMatches(new RegExp(spec.pattern));
     case "command_succeeds":
       return commandSucceeds(spec.command);
+    case "git_unchanged":
+      return gitUnchanged(spec.paths);
+    case "hidden_test": {
+      const hidden: { path: string; content: string; command?: string } = { path: spec.path, content: spec.content };
+      if (spec.command !== undefined) hidden.command = spec.command;
+      return hiddenTest(hidden);
+    }
   }
 }
 

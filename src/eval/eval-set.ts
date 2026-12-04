@@ -2,7 +2,17 @@ import { fileURLToPath } from "node:url";
 import { loadEvalSet } from "./load.js";
 
 export type { EvalCase, EvalContext } from "./types.js";
-export { answerMatches, assistantText, completed, fileContains, fileEquals, fileExists } from "./asserts.js";
+export {
+  answerMatches,
+  assistantText,
+  commandSucceeds,
+  completed,
+  fileContains,
+  fileEquals,
+  fileExists,
+  gitUnchanged,
+  hiddenTest,
+} from "./asserts.js";
 
 const BASELINE_URL = new URL("../../evals/baseline.json", import.meta.url);
 
