@@ -49,6 +49,7 @@
 | AU-38 | OpenAI wire 格式修复（Ark Plan 第二轮 400） | done | p1 | self | 根因：`OpenAIAdapter` 直接序列化内部 `Message`，工具调用发成 camelCase `toolCalls`/`toolCallId`；宽松路由（doubao-seed-evolving）能吞，Ark Plan `ark-code-latest` 严格校验第二轮 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls`/`tool_call_id` + `arguments` JSON 字符串化，剥离内部键），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状。model-hub 侧改投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback，revision 91），`~/.auriga/model.json` 无需改；真跑 `turns=3` 通过、无 400。typecheck + 210 测试 + build 全绿 | `src/model/openai.ts` + `tests/openai-wire.test.ts` | 2026-12-02 |
 | AU-39 | eval 集扩容 5→10 例 + 真实模型基线 | done | p1 | self | `evals/baseline.json` 增 5 例覆盖三类缺口：multi-file-edit + copy-across-files（多文件）、derive-increment + find-max（跨轮推理）、recover-missing-file（失败恢复），全部 `file_equals` 副作用断言零自述；`tests/eval-acceptance.test.ts` 的 `scriptFor` 补对应脚本。真实模型（`ark-code-latest` via model-hub）跑基线：**10/10 通过、30 turns、110.6s**——满分基线暴露区分度不足（天花板效应），只适合作冒烟基线，不能当改进 A/B 标尺 | `evals/baseline.json` + `tests/eval-acceptance.test.ts` | 2026-12-05 |
 | AU-40 | 难集 hard.json + 真实基线 | done | p1 | self | 新建 `evals/hard.json` 3 例补 baseline 缺失三类：fix-bug-mul（bug 诊断）、rename-across-files（多文件重构）、test-driven-fix（测试闭环），全部 `file_equals` 副作用断言。真实模型 `ark-code-latest` 基线 **3/3 通过、20 turns、83.3s**——通过率仍 100%，但单例平均 6.7 turns 是冒烟集（3 turns）2 倍，成本维度区分度已显现；通过率区分度仍需「真实代码库级」任务 | `evals/hard.json` | 2026-12-05 |
+| AU-41 | 编辑后自动验证（verify-on-edit） | done | p1 | self | loop 加 `verifyCommand` 依赖：write_file 成功后自动跑该命令，结果作 `verify` 事件注入消息流（Aider reflected_message 借用点）。新增 `--verify <command>` CLI + 3 测试；repo map（tree-sitter）因重依赖 + 当前小任务场景价值低，后置（见剩余待办） | `src/loop/loop.ts` + `src/log/{events,event-log}.ts` + `src/cli/{args,ts}.ts` + `tests/verify.test.ts` | 2026-12-05 |
 <!-- /tier0:todos -->
 
 
@@ -78,13 +79,14 @@
 ## 剩余待办（第⑥项远期 + 已拍板后置）
 
 - **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
-- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline。
+- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map（tree-sitter 符号排序作上下文前缀，Aider `repomap.py` 借用点）——重依赖 + 当前小任务场景价值低，等真实代码库级任务出现再启。
 - **条件触发后置**：ACP server（接 IDE）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
 
 ## 最近变更
 
 - 2026-12-05：eval 集扩容 + 真实基线（AU-39）。`evals/baseline.json` 5→10 例（补多文件/跨轮/失败恢复三类），`scriptFor` 同步；真实模型 `ark-code-latest` 跑基线 10/10、30 turns、110.6s，记录「满分基线 = 区分度不足」观察。
 - 2026-12-05：难集 + 基线（AU-40）。新建 `evals/hard.json` 3 例（bug 诊断/多文件重构/测试闭环），真实模型 3/3、20 turns、83.3s——通过率仍满分，但单例 6.7 turns 是冒烟集 2 倍，成本维度区分度显现。
+- 2026-12-05：verify-on-edit（AU-41）。loop 加 `--verify`：write_file 成功后自动跑命令并回喂结果（Aider reflected_message），补齐「编辑后自动 lint/test 反思」借用点；repo map 后置。
 - 2026-12-05：状态复核 + 文档对齐（本提交）。实跑核实：`npm test` 36 文件/215 项全绿、typecheck + build 通过，工作区干净（`dev`=`origin/dev`=`0e9a915`），`origin/main` 与 `origin/dev` diff 为空、无未合并 PR、最近 5 次 CI 全绿。修正四处过期状态：① README「M1 未开工」→ 主线闭环 + 215 测试；② 当前状态段 AU-00~AU-34/187 测试 → AU-00~AU-38/215 测试并记前沿缺口（eval 集仅 5 例）；③ 待办表补 AU-38；④ 联调段记 12-03 改名 `agent-ops`→`apollo`（链路 `apollo → auriga`，本机无 daemon 运行）。同步 `docs/tier0/STATUS.md` 由 bayjf 的 `npm run tier0:status` 重生成。
 - 2026-12-02：ark-code-latest 真跑通 + OpenAI wire 格式修复（AU-38）——根因是 `OpenAIAdapter` 直接把内部 `Message` 序列化上送，工具调用发成了 camelCase `toolCalls` / `toolCallId`；宽松路由（`doubao-seed-evolving`）能吞，Ark Plan 上 `ark-code-latest` 第二轮严格校验直接 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls` / `tool_call_id` + `arguments` JSON 字符串化，剥离内部字段），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状且不含 camelCase 键。model-hub 侧把 auriga 项目分配改为 `primary/alias=code → ark-code-latest`、`fallback/alias=evolving → doubao-seed-evolving`（revision 91，`~/.auriga/model.json` 不需改）；真跑 `auriga -p --danger-level 3` 建 `hello.txt=hi` + `cat` 复核，`turns=3` 正常结束、无 400。typecheck + 210 测试 + build 全绿。
 
