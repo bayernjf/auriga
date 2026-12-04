@@ -57,6 +57,7 @@ export class InMemoryEventLog implements EventLog {
         case "compaction":
           out.push({ role: "system", content: `[compressed summary of ${e.compactedCount} earlier event(s)]\n${e.summary}` });
           break;
+        case "usage":
         case "termination":
           break;
       }

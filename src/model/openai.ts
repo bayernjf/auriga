@@ -1,5 +1,6 @@
-import type { Message, Tool, ToolCall } from "../types.js";
+import type { Message, TokenUsage, Tool, ToolCall } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
+import { parseUsage } from "./usage.js";
 
 export interface OpenAIConfig {
   baseUrl: string;
@@ -7,6 +8,11 @@ export interface OpenAIConfig {
   model: string;
   /** Chat endpoint path; default "/chat/completions". */
   chatPath?: string;
+  /**
+   * Ask for usage on streaming responses (`stream_options.include_usage`).
+   * Off by default: some gateways reject the extra field.
+   */
+  includeStreamUsage?: boolean;
 }
 
 interface OpenAIToolCallChunk {
@@ -84,16 +90,23 @@ function parseToolCalls(list: Array<{ id?: string; function?: { name?: string; a
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
   private fetchImpl: typeof fetch;
+  private usage: TokenUsage | undefined;
 
   constructor(config: OpenAIConfig, fetchImpl: typeof fetch = fetch) {
     this.config = config;
     this.fetchImpl = fetchImpl;
   }
 
+  get lastUsage(): TokenUsage | undefined {
+    return this.usage;
+  }
+
   async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
     const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false, signal));
     if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { choices?: OpenAIChoice[] };
+    const data = (await res.json()) as { choices?: OpenAIChoice[]; usage?: unknown };
+    const usage = parseUsage(data.usage);
+    if (usage) this.usage = usage;
     const choice = data.choices?.[0];
     const m = choice?.message;
     if (!m) throw new Error("model returned no message");
@@ -166,7 +179,7 @@ export class OpenAIAdapter implements ModelAdapter {
     stream: boolean,
     signal?: AbortSignal,
   ): RequestInit {
-    const body = {
+    const body: Record<string, unknown> = {
       model: this.config.model,
       messages: toWireMessages(messages),
       tools: tools.map((t) => ({
@@ -175,12 +188,19 @@ export class OpenAIAdapter implements ModelAdapter {
       })),
       stream,
     };
+    if (stream && this.config.includeStreamUsage === true) {
+      body.stream_options = { include_usage: true };
+    }
     return {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.apiKey}` },
       body: JSON.stringify(body),
       ...(signal ? { signal } : {}),
     };
+  }
+
+  private onUsage(usage: TokenUsage): void {
+    this.usage = usage;
   }
 
   private consumeSseFrame(
@@ -195,12 +215,14 @@ export class OpenAIAdapter implements ModelAdapter {
       if (!trimmed.startsWith("data:")) continue;
       const payload = trimmed.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
-      let chunk: { choices?: OpenAIChoice[] };
+      let chunk: { choices?: OpenAIChoice[]; usage?: unknown };
       try {
-        chunk = JSON.parse(payload) as { choices?: OpenAIChoice[] };
+        chunk = JSON.parse(payload) as { choices?: OpenAIChoice[]; usage?: unknown };
       } catch {
         continue;
       }
+      const usage = parseUsage(chunk.usage);
+      if (usage) this.onUsage(usage);
       const choice = chunk.choices?.[0];
       const delta = choice?.delta;
       if (delta?.content) {

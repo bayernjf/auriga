@@ -1,4 +1,4 @@
-import type { Message, Tool } from "../types.js";
+import type { Message, TokenUsage, Tool } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
 import { OpenAIAdapter } from "./openai.js";
 
@@ -37,6 +37,7 @@ export class ModelHubAdapter implements ModelAdapter {
   private config: ModelHubConfig;
   private fetchImpl: typeof fetch;
   private resolved: ResolvedModel | null = null;
+  private inner: OpenAIAdapter | null = null;
 
   constructor(config: ModelHubConfig, fetchImpl: typeof fetch = fetch) {
     this.config = config;
@@ -74,9 +75,17 @@ export class ModelHubAdapter implements ModelAdapter {
     return this.resolved;
   }
 
+  get lastUsage(): TokenUsage | undefined {
+    return this.inner?.lastUsage;
+  }
+
   async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
     const r = await this.resolve(signal);
-    const inner = new OpenAIAdapter({ baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath }, this.fetchImpl);
-    return inner.generate(messages, tools, signal);
+    // One inner adapter for the whole session: usage lives on the instance, so
+    // rebuilding it per call would throw the token accounting away.
+    if (!this.inner) {
+      this.inner = new OpenAIAdapter({ baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath }, this.fetchImpl);
+    }
+    return this.inner.generate(messages, tools, signal);
   }
 }

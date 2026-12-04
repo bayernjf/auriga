@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import type { Message, Termination, ToolCall, ToolContext, ToolResult } from "../types.js";
+import type { Message, Termination, TokenUsage, ToolCall, ToolContext, ToolResult } from "../types.js";
+import { addUsage } from "../model/usage.js";
 import type { ContextAssembler, Session, SessionConfig } from "../session.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutor } from "../tools/executor.js";
@@ -118,10 +119,13 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
 
   await runBeforeRun(hooks, runCtx);
 
+  let usageTotal: TokenUsage | undefined;
+
   const terminate = async (term: Termination): Promise<Termination> => {
-    log.append({ type: "termination", term });
-    await runAfterRun(hooks, runCtx, term);
-    return term;
+    const final: Termination = usageTotal ? { ...term, usage: usageTotal } : term;
+    log.append({ type: "termination", term: final });
+    await runAfterRun(hooks, runCtx, final);
+    return final;
   };
 
   while (true) {
@@ -147,6 +151,13 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
       return await terminate({ reason: "error", turns, lastOutput: (e as Error).message });
     }
     await runAfterTurn(hooks, turnCtx);
+
+    // Token accounting: the adapter reports usage for the call it just made.
+    const used = deps.model.lastUsage;
+    if (used) {
+      log.append({ type: "usage", usage: used });
+      usageTotal = usageTotal ? addUsage(usageTotal, used) : used;
+    }
 
     log.append({ type: "assistant", message: msg });
     turns += 1;

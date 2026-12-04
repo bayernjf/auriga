@@ -1,4 +1,4 @@
-import type { Message, Termination, ToolCall, ToolResult } from "../types.js";
+import type { Message, Termination, TokenUsage, ToolCall, ToolResult } from "../types.js";
 
 /**
  * Append-only events that reconstruct the model-facing conversation (M3-1).
@@ -13,4 +13,5 @@ export type LogEvent =
   | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
   | { type: "verify"; command: string; stdout: string; stderr: string; exitCode: number | null }
   | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
+  | { type: "usage"; usage: TokenUsage }
   | { type: "termination"; term: Termination };
