@@ -208,6 +208,20 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     log.append({ type: "tool_settled", call, effectId, result });
     deps.onToolSettle?.(call, result);
 
+    // One call per turn (ADR-0002) still means one reply per call: the calls
+    // that did not run get an explicit tool_error, right after the result of
+    // the one that did. Otherwise the next request carries tool_calls with no
+    // matching results, which strict gateways reject (`tool_call_id is not
+    // found`), and the model never learns that the calls were dropped.
+    for (const skipped of calls.slice(1)) {
+      log.append({
+        type: "tool_error",
+        call: skipped,
+        effectId: randomUUID(),
+        error: `Tool call "${skipped.name}" was not executed: only one tool call runs per turn. Re-issue it.`,
+      });
+    }
+
     // Verify-on-edit (Aider reflected_message): after a successful write, run the
     // configured verify command and feed its outcome back so the agent sees the
     // lint/test result instead of having to remember to run it.

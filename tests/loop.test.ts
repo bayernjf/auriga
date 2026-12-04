@@ -157,4 +157,51 @@ describe("runAgentLoop", () => {
     }
     expect(log.pendingEffects()).toEqual([]);
   });
+
+  it("replies to every tool call when a turn returns several", async () => {
+    let executed = 0;
+    const countingTool: Tool = { ...noopTool, async execute() {
+      executed += 1;
+      return { ok: true, output: "ok", truncated: false };
+    } };
+    const registry = new MapToolRegistry();
+    registry.register(countingTool);
+    const log = new InMemoryEventLog();
+    const requests: Message[][] = [];
+    const model: ModelAdapter = {
+      async generate(messages) {
+        requests.push(messages);
+        if (requests.length === 1) {
+          return {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              { id: "a", name: "noop", arguments: {} },
+              { id: "b", name: "noop", arguments: {} },
+              { id: "c", name: "noop", arguments: {} },
+            ],
+          };
+        }
+        return { role: "assistant", content: "Done." };
+      },
+    };
+    // Registry and executor must share the counting tool, or the run bypasses the counter.
+    const t = await runAgentLoop("do x", {
+      ...makeDeps(model),
+      registry,
+      executor: new DefaultToolExecutor(registry, 8000),
+      log,
+    });
+
+    expect(t.reason).toBe("completed");
+    // Only the first call ran (ADR-0002), but each call id got a tool message.
+    expect(executed).toBe(1);
+    const replies = (requests[1] ?? []).filter((m) => m.role === "tool").map((m) => m.toolCallId);
+    expect(replies).toEqual(["a", "b", "c"]);
+    const dropped = [...log.events].filter((e) => e.type === "tool_error").map((e) => (e.type === "tool_error" ? e.call.id : ""));
+    expect(dropped).toEqual(["b", "c"]);
+    const notice = log.events.find((e) => e.type === "tool_error" && e.call.id === "b");
+    expect(notice?.type === "tool_error" ? notice.error : "").toContain("Re-issue it");
+    expect(log.pendingEffects()).toEqual([]);
+  });
 });
