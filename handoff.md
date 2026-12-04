@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-01
+> 最近同步：2026-12-05
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -46,6 +46,7 @@
 | AU-35 | 跨产品联调收口：模型配置回退 + 假成功拒绝门 + 真端到端派单 | done | p1 | self | **环境白名单坑**修复：agent-ops `executeCodexPlan` 只透传 `SAFE_ENV_KEYS`（无 MODEL_HUB_*），Profile env 也会被 `validateProfileEnv` 判 unsafeKeys 拒绝，导致被 spawn 的 auriga 落到 mock 脚本、写 `auriga-demo.txt` 后 exit 0 的**假成功**。①新增 `src/model/config.ts`：`resolveModel` 四级解析（env hub → env direct → `--model-config` / `~/.auriga/model.json` → mock），显式文件缺失/坏 JSON 报错；②新增 `--model-config PATH` 与 `--mock`，并在 `-p` 模式下**拒绝**隐式 mock（exit 2，不再产出假成功）；③apollo 侧 `BUILTIN_AGENT_IDS` 补 `auriga`（原先 `@agent:auriga` 直接被判 unknown agent），并透传 `--accept` 到 agent-ops `acceptanceCriteria`。真端到端实测两次：`apollo task run` → agent-ops → auriga（真实模型、worktree 内落盘 `hello.txt=hi` / `notes.md=auriga-e2e`，无 `auriga-demo.txt`，状态 review→in_review，验收标准已透传）。205 测试全绿（auriga）、45 测试全绿（apollo） | `src/model/config.ts` + `src/cli.ts` + `src/cli/args.ts` + `tests/model-config.test.ts` + apollo `src/store/agent-ops.ts` + `src/exec/{agent-ops,delegate}.ts` | 2026-12-01 |
 | AU-36 | 模型凭据改走 model-hub 投影（Ark Plan 订阅） | done | p1 | self | 直连形态把 plan key 复制进消费方本地文件，改为收敛到 hub provider 凭据。hub 侧：`PATCH` `prov_9d1f72be…`（Ark Plan，plan/v3）换 key（hint `****296f`→`****10d1`，同事务同步 provider_keys）；新建模型 `doubao-seed-evolving`（`mdl_2449e36c…`，手工模型默认 disabled，需 PATCH enabled=true）；新建项目 `auriga`（`prj_fda5c90c…`）+ token（hint `****8206`）+ `primary/alias=code` assignment。auriga 侧只改配置：`~/.auriga/model.json` = `{hubUrl,hubToken,model:"code"}`（0600）。验证：`/pub/v1/models` 投影 base=plan/v3、key 尾号 10d1；直跑 `turns=3`/exit 0/`hello.txt`=hi/无 demo 文件；端到端 apollo t-004 → task `ab5a6abe…`/run `584009e9…`，`hub.txt`=via-model-hub，hub token `last_used_at=12:02:15Z`。对照：`ark-code-latest` 在 plan 端点第二轮报 400 `tool_call_id is not found`（网关路由成 `model:"auto"`），故用 `doubao-seed-evolving` | `~/.auriga/model.json`（非 Git）+ model-hub DB（provider/model/project/assignment） + `docs/iteration/2026-12-01.md` | 2026-12-01 |
 | AU-37 | PATH 收口：`~/.local/bin/auriga` 软链 + 干净环境端到端复验 | done | p1 | self | agent-ops 以 `spawn(command[0])` 经 PATH 解析 `auriga`；此前只有 Doubao 沙箱 npm 前缀能解析（`/opt/homebrew/bin`、`/usr/local/bin` 均无），干净登录 shell `command -v auriga` → not found。修复：`ln -sfn /Users/jiangfeng/000mycodes/auriga/dist/cli.js ~/.local/bin/auriga`（`~/.zshrc`/`~/.zprofile` 已把 `~/.local/bin` 前置）；`env -i … PATH=$HOME/.local/bin:/usr/bin:/bin bash -lc 'command -v auriga; auriga --version'` → 路径 + `0.1.0`。复验：用 `env -i … zsh -lic` 重启 daemon（PID 83795，实测 PATH 不含沙箱前缀、含 `~/.local/bin`）；`apollo task run t-005` → task `db3c3f25…`，worktree 产出 `path-check.txt`=via-local-bin，status review → apollo `in_review` | `~/.local/bin/auriga`（非 Git）+ `handoff.md` + `docs/iteration/2026-12-01.md` | 2026-12-01 |
+| AU-38 | OpenAI wire 格式修复（Ark Plan 第二轮 400） | done | p1 | self | 根因：`OpenAIAdapter` 直接序列化内部 `Message`，工具调用发成 camelCase `toolCalls`/`toolCallId`；宽松路由（doubao-seed-evolving）能吞，Ark Plan `ark-code-latest` 严格校验第二轮 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls`/`tool_call_id` + `arguments` JSON 字符串化，剥离内部键），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状。model-hub 侧改投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback，revision 91），`~/.auriga/model.json` 无需改；真跑 `turns=3` 通过、无 400。typecheck + 210 测试 + build 全绿 | `src/model/openai.ts` + `tests/openai-wire.test.ts` | 2026-12-02 |
 <!-- /tier0:todos -->
 
 
@@ -59,12 +60,13 @@
 - 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
 - 归档文件冻结只读，不再追加新决策。
 
-## 当前状态（2026-12-01 主线闭环）
+## 当前状态（2026-12-05 复核：主线闭环完成，稳定待下一阶段）
 
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
-- **主线进度**：handoff 待办 AU-00~AU-34 全部 done；M0–M6 + RSI 五层（L4/L5）+ 插件系统 + 沙箱 D0–D3 + 流式 + Dream 记忆全链路（沉淀/检索/批量）+ 跨产品联调（接入 agent-ops Runtime）均已闭环，187 测试全绿。
-- **联调状态（AU-34，模型来源已由 AU-36 更新）**：auriga 已作为 `verified` Runtime 注册进 agent-ops 并出现在 builtin 目录（detected / version 0.1.0）；当前模型来源是 model-hub 项目 `auriga` 投影的 `doubao-seed-evolving` → Ark Plan `api/plan/v3`（此前用 Ark Platform 按量 `api/v3`，该路凭据已不再使用）；`apollo 派活 → agent-ops 调度 → auriga 执行` 全链路 execute 放行，端到端文件落盘（`hub.txt`=via-model-hub）验证通过。
+- **主线进度**：handoff 待办 AU-00~AU-38 全部 done（2026-12-05 复核）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 36 文件 / **215 项全绿**、typecheck + build 通过，工作区干净（`dev` = `origin/dev` = `0e9a915`）。
+- **前沿缺口**：eval 集仅 5 个基础用例（read-file/write-file/run-shell/read-after-write/list-files，全是文件副作用级），离足量真实任务集很远——这是严格 RSI 的硬前置；真·M6 自举只做过 1 次最小任务（AU-21）。下一主线建议：eval 集扩到 10–20 个真实任务，再做第二次自举。
+- **联调状态（AU-34/36/38；12-03 集成对象改名）**：auriga 仍作为 `verified` Runtime 注册（detected / version 0.1.0）。**原 `agent-ops` 吸收 apollo 后现名 `apollo`**（12-03 Phase 1/2），当前链路为 `apollo → auriga`；本机目前**无 apollo/agent-ops daemon 运行**，派单需手动起服务才可用。模型来源（AU-38 后）：model-hub 项目投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback），均走 Ark Plan `api/plan/v3`；`~/.auriga/model.json` 为 hub 形态（0600），`hubUrl=http://127.0.0.1:8791`、`model=code`。端到端真跑 `turns=3` 通过（AU-38）。
 - **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
 - 技术栈：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计（HR-04）。
@@ -79,6 +81,7 @@
 
 ## 最近变更
 
+- 2026-12-05：状态复核 + 文档对齐（本提交）。实跑核实：`npm test` 36 文件/215 项全绿、typecheck + build 通过，工作区干净（`dev`=`origin/dev`=`0e9a915`），`origin/main` 与 `origin/dev` diff 为空、无未合并 PR、最近 5 次 CI 全绿。修正四处过期状态：① README「M1 未开工」→ 主线闭环 + 215 测试；② 当前状态段 AU-00~AU-34/187 测试 → AU-00~AU-38/215 测试并记前沿缺口（eval 集仅 5 例）；③ 待办表补 AU-38；④ 联调段记 12-03 改名 `agent-ops`→`apollo`（链路 `apollo → auriga`，本机无 daemon 运行）。同步 `docs/tier0/STATUS.md` 由 bayjf 的 `npm run tier0:status` 重生成。
 - 2026-12-02：ark-code-latest 真跑通 + OpenAI wire 格式修复（AU-38）——根因是 `OpenAIAdapter` 直接把内部 `Message` 序列化上送，工具调用发成了 camelCase `toolCalls` / `toolCallId`；宽松路由（`doubao-seed-evolving`）能吞，Ark Plan 上 `ark-code-latest` 第二轮严格校验直接 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls` / `tool_call_id` + `arguments` JSON 字符串化，剥离内部字段），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状且不含 camelCase 键。model-hub 侧把 auriga 项目分配改为 `primary/alias=code → ark-code-latest`、`fallback/alias=evolving → doubao-seed-evolving`（revision 91，`~/.auriga/model.json` 不需改）；真跑 `auriga -p --danger-level 3` 建 `hello.txt=hi` + `cat` 复核，`turns=3` 正常结束、无 400。typecheck + 210 测试 + build 全绿。
 
 - 2026-12-01：PATH 收口（AU-37）——agent-ops spawn 时按 PATH 解析 `auriga`，此前只有 Doubao 沙箱 npm 前缀可解析。新增 `~/.local/bin/auriga` 软链（指向活仓 `dist/cli.js`，`~/.zshrc`/`~/.zprofile` 已前置该目录），干净 bash 登录 shell `auriga --version` → 0.1.0；用干净 zsh 环境重启 daemon（PATH 不含沙箱前缀）后派单 t-005，worktree `path-check.txt`=via-local-bin，链路通过。

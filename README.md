@@ -11,7 +11,10 @@
 
 ## 状态
 
-- 已建仓（git init + 骨架 + 惯例），M1 未开工。
+- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地。
+- 验证：`npm run typecheck`、`npm test`（36 文件 / 215 项）、`npm run build` 全绿。
+- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备，任务集扩充仍在推进）。
+- 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 开发
 
