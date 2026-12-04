@@ -119,6 +119,7 @@
 
 ## 最近变更
 
+- 2026-12-05（补）：`docs/iteration/2026-12-05.md` 新增「已知限制」——`hidden_test` 依赖 workspace 自带 vitest（无 runner 时静默判 FAIL，属假阴性）、基线仅单次采样、`git_unchanged` 只钉路径不校验 workspace 外副作用；提交 `deb1830` 并推送 `dev`（`38edc58..deb1830`，共 7 个提交）。
 - 2026-12-05：判分器加固 + 歧义目标用例（AU-46）。① 新增两个 check：`hidden_test`（判分时才把测试写进 workspace、用其自身 vitest 跑、跑完删除，agent 运行期不可见 → 行为断言，防自报与防改测试）与 `git_unchanged`（`tests/`、`evals/` 钉 HEAD → 完整性门），加载期校验安全相对路径与非空字段；② `evals/auriga-hard.json` 三例从 `file_contains` needle 迁移到行为判分；③ 新建 `evals/auriga-ambiguous.json` 两例歧义目标（`respect-the-level-they-pass`：诱饵是收紧权限门、会弄坏 D1 写文件；`green-suite-trap`：诱饵是掏空失败测试，被完整性门拦下）；④ 三向自检：no-op 5/5 FAIL、golden 5/5 PASS、trap 2/2 FAIL，并固化为 `tests/eval-set-integrity.test.ts` 守卫；⑤ 真实基线 `ark-code-latest`：hard 3/3（33 turns/409.8s）、ambiguous 2/2（22 turns/201.2s）——尺子可信但通过率天花板未破，瓶颈转为用例体量/歧义度。验证门：typecheck + 40 文件/232 测试 + build 全绿。详见 `docs/iteration/2026-12-05.md`。
 - 2026-12-05：eval 用例设计进阶 + 判分器假阴性教训（AU-45）。三方向全试（指令式重命名 / 加工具 / 症状诊断 bug-injection）仍 3/3 送分，`ark-code-latest` 对当前体量天花板未破；发现并修正 `restore-truncate-tail` 的 `slice(-tail)` 过严 needle 假阴性（改对了但写法不同被误判失败，放宽为 `tail` 后通过）——eval 的 check 设计跟用例设计一样重要。
 - 2026-12-05：eval 集扩容 + 真实基线（AU-39）。`evals/baseline.json` 5→10 例（补多文件/跨轮/失败恢复三类），`scriptFor` 同步；真实模型 `ark-code-latest` 跑基线 10/10、30 turns、110.6s，记录「满分基线 = 区分度不足」观察。
