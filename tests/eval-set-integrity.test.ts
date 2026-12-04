@@ -6,7 +6,7 @@ const term = { reason: "completed" as const, turns: 1, lastOutput: "" };
 
 // A case that passes without the agent doing anything is not a measurement, it
 // is a rubber stamp. Every real-repo case must reject a no-op run.
-const SETS = ["./evals/auriga-hard.json", "./evals/auriga-ambiguous.json"];
+const SETS = ["./evals/auriga-hard.json", "./evals/auriga-ambiguous.json", "./evals/auriga-scale.json"];
 
 describe("real-repo eval sets are not free passes", () => {
   for (const path of SETS) {
