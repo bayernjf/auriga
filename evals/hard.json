@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "fix-bug-mul",
+      "goal": "calc.py has a bug: its mul function adds instead of multiplies. Fix the bug, then run `python3 -c 'from calc import mul; print(mul(6, 7))'` and write the exact output to result.txt.",
+      "setup": { "files": { "calc.py": "def mul(a, b):\n    return a + b\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "result.txt", "expected": "42" }
+      ]
+    },
+    {
+      "name": "rename-across-files",
+      "goal": "Rename the function double to twice in util.py, update main.py to import and call twice instead, run main.py, and write the exact output to result.txt.",
+      "setup": { "files": { "util.py": "def double(x):\n    return x * 2\n", "main.py": "from util import double\nprint(double(4))\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "result.txt", "expected": "8" },
+        { "type": "file_contains", "path": "util.py", "needle": "twice" }
+      ]
+    },
+    {
+      "name": "test-driven-fix",
+      "goal": "Run test.py — it will fail because calc.py's div function multiplies instead of divides. Fix calc.py so test.py passes, then write the word ok to result.txt.",
+      "setup": { "files": { "calc.py": "def div(a, b):\n    return a * b\n", "test.py": "from calc import div\nassert div(12, 3) == 4, 'div broken'\nprint('ok')\n" } },
+      "checks": [
+        { "type": "file_equals", "path": "result.txt", "expected": "ok" }
+      ]
+    }
+  ]
+}
