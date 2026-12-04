@@ -2,6 +2,7 @@
 import { createInterface } from "node:readline";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
@@ -31,6 +32,7 @@ import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
+import { evalExitCode, formatEvalReport, runEvalSuite } from "./cli/eval.js";
 import { loadSkills } from "./skill/load.js";
 import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
@@ -53,6 +55,7 @@ Usage:
   auriga [options] "<goal>"
   auriga --improve --log-file <failed-run.jsonl> [options]
   auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
+  auriga --eval <set.json> [--eval-repo <repo>] [options]
 
 Run:
   -p, --print              Non-interactive; stdout is only the result
@@ -87,6 +90,13 @@ Context and improvement:
   --dream                  Review run logs into semantic memory
   --log-dir <dir>          Batch logs for --dream
 
+Eval (runs each case against a real model, reports pass rate + cost):
+  --eval <path>            Eval set JSON to run
+  --eval-repo <path>       Run each case in a git worktree of this repo
+  --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
+  --eval-timeout <ms>      Per-case wall-clock cap (default: none)
+  --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
+
 Help:
   -h, --help               Show this help
   --version                Print version
@@ -96,6 +106,8 @@ Examples:
   auriga -p --json "summarize the failing tests"
   auriga --improve --log-file .auriga/runs/failed.jsonl
   auriga --dream --log-dir .auriga/runs --danger-level 1
+  auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
+    --eval-timeout 1800000 --eval-retries 1
 
 Docs: README.md  ·  Exit 0 success, 2 invalid usage or configuration.
 `;
@@ -431,6 +443,50 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
   }
 }
 
+/**
+ * Run an eval set end to end. Each case runs as a child `auriga -p` process in
+ * its own workspace, so a per-case timeout can actually kill the run.
+ */
+async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+  if (usingMock) {
+    process.stderr.write(
+      "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
+        `${modelSetupHint()}\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+  const setPath = args.eval!;
+  const logDir = args.logDir ?? join(args.cwd ?? process.cwd(), ".auriga", "eval-logs");
+  const run = {
+    // This module *is* the built CLI entry, so the child runs the same file.
+    cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
+    logDir,
+    maxTurns: args.maxTurns,
+    dangerLevel: args.dangerLevel ?? 3,
+    ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+    ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+  };
+  const suite = {
+    setPath,
+    run,
+    ...(args.evalRepo !== undefined ? { repo: args.evalRepo } : {}),
+    ...(args.evalLinkDirs !== undefined ? { linkDirs: args.evalLinkDirs } : {}),
+    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
+    onProgress: (line: string) => process.stderr.write(`${line}\n`),
+  };
+  try {
+    const summary = await runEvalSuite(suite);
+    process.stdout.write(formatEvalReport(setPath, summary));
+    process.exitCode = evalExitCode(summary);
+  } catch (err) {
+    process.stderr.write(`[eval] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.version) {
@@ -446,7 +502,7 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  if (!args.goal && !args.resume && !args.improve && !args.dream) {
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval) {
     printHelp(true);
     process.exitCode = 2;
     return;
@@ -474,6 +530,11 @@ async function main(): Promise<void> {
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
+    return;
+  }
+
+  if (args.eval) {
+    await runEvalCommand(args, usingMock);
     return;
   }
 

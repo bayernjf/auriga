@@ -15,6 +15,11 @@ export interface CliArgs {
   logFile?: string;
   promptFile: string;
   evalSet?: string;
+  eval?: string;
+  evalRepo?: string;
+  evalTimeout?: number;
+  evalRetries?: number;
+  evalLinkDirs?: string[];
   strategy?: string;
   compress?: number;
   resume?: boolean;
@@ -50,6 +55,11 @@ export function parseArgs(argv: string[]): CliArgs {
   let logFile: string | undefined;
   let promptFile = ".auriga/prompt.json";
   let evalSet: string | undefined;
+  let evalPath: string | undefined;
+  let evalRepo: string | undefined;
+  let evalTimeout: number | undefined;
+  let evalRetries: number | undefined;
+  let evalLinkDirs: string[] | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
   let resume = false;
@@ -78,6 +88,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--log-file") logFile = argv[++i];
     else if (a === "--prompt-file") promptFile = argv[++i] ?? promptFile;
     else if (a === "--eval-set") evalSet = argv[++i];
+    else if (a === "--eval") evalPath = argv[++i];
+    else if (a === "--eval-repo") evalRepo = argv[++i];
+    else if (a === "--eval-timeout") { const v = parseIntArg(argv[++i], 0); if (v > 0) evalTimeout = v; }
+    else if (a === "--eval-retries") { const v = Number(argv[++i]); if (Number.isInteger(v) && v >= 0) evalRetries = v; }
+    else if (a === "--eval-link") evalLinkDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--strategy") strategy = argv[++i];
     else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--resume") resume = true;
@@ -96,6 +111,11 @@ export function parseArgs(argv: string[]): CliArgs {
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
   if (logFile !== undefined) args.logFile = logFile;
   if (evalSet !== undefined) args.evalSet = evalSet;
+  if (evalPath !== undefined) args.eval = evalPath;
+  if (evalRepo !== undefined) args.evalRepo = evalRepo;
+  if (evalTimeout !== undefined) args.evalTimeout = evalTimeout;
+  if (evalRetries !== undefined) args.evalRetries = evalRetries;
+  if (evalLinkDirs !== undefined) args.evalLinkDirs = evalLinkDirs;
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
