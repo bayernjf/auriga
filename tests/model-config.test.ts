@@ -59,6 +59,28 @@ describe("parseModelConfig", () => {
   it("rejects invalid JSON", () => {
     expect(() => parseModelConfig("{ nope")).toThrow(/not valid JSON/);
   });
+
+  it("accepts an optional requestTimeoutMs in both shapes", () => {
+    const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", requestTimeoutMs: 120_000 }));
+    expect(hub.kind === "hub" ? hub.requestTimeoutMs : undefined).toBe(120_000);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", requestTimeoutMs: 90_000 }),
+    );
+    expect(direct.kind === "openai" ? direct.requestTimeoutMs : undefined).toBe(90_000);
+  });
+
+  it("leaves requestTimeoutMs absent when it is not configured", () => {
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "requestTimeoutMs",
+    );
+  });
+
+  it("rejects a requestTimeoutMs that is not a positive integer", () => {
+    for (const bad of [0, -1, 1.5, "1000"]) {
+      const text = JSON.stringify({ hubUrl: "http://hub", hubToken: "t", requestTimeoutMs: bad });
+      expect(() => parseModelConfig(text)).toThrow(/requestTimeoutMs: expected a positive integer/);
+    }
+  });
 });
 
 describe("resolveModel", () => {

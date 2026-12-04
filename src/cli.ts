@@ -153,12 +153,19 @@ function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
   if (resolved.kind === "hub") {
     const hubConfig: ModelHubConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     if (resolved.model !== undefined) hubConfig.model = resolved.model;
+    if (resolved.requestTimeoutMs !== undefined) hubConfig.requestTimeoutMs = resolved.requestTimeoutMs;
     return { model: new ModelHubAdapter(hubConfig), usingMock: false };
   }
 
   if (resolved.kind === "openai") {
+    const timeout = resolved.requestTimeoutMs;
     return {
-      model: new OpenAIAdapter({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey, model: resolved.model }),
+      model: new OpenAIAdapter({
+        baseUrl: resolved.baseUrl,
+        apiKey: resolved.apiKey,
+        model: resolved.model,
+        ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+      }),
       usingMock: false,
     };
   }

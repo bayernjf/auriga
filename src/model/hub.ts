@@ -9,6 +9,8 @@ export interface ModelHubConfig {
   hubToken: string;
   /** Target model code or alias; defaults to role=primary, then the first model. */
   model?: string;
+  /** Per-request deadline in ms; absent means the adapter default. */
+  requestTimeoutMs?: number;
 }
 
 interface ProjectedModel {
@@ -84,7 +86,11 @@ export class ModelHubAdapter implements ModelAdapter {
     // One inner adapter for the whole session: usage lives on the instance, so
     // rebuilding it per call would throw the token accounting away.
     if (!this.inner) {
-      this.inner = new OpenAIAdapter({ baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath }, this.fetchImpl);
+      const timeout = this.config.requestTimeoutMs;
+      this.inner = new OpenAIAdapter(
+        { baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath, ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}) },
+        this.fetchImpl,
+      );
     }
     return this.inner.generate(messages, tools, signal);
   }
