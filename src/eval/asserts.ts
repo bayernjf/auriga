@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { LogEvent } from "../log/events.js";
 import type { EvalContext } from "./types.js";
@@ -42,4 +43,16 @@ export function fileContains(name: string, needle: string) {
 /** The assistant's messages match `pattern` (evidence it actually read output). */
 export function answerMatches(pattern: RegExp) {
   return ({ events }: EvalContext): boolean => pattern.test(assistantText(events));
+}
+
+/** A shell command exits 0 in the case workspace (real-codebase verification). */
+export function commandSucceeds(command: string) {
+  return ({ workspace }: EvalContext): boolean => {
+    try {
+      execFileSync(command, { cwd: workspace, shell: true, stdio: "ignore", timeout: 120_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  };
 }

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerMatches, completed, fileContains, fileEquals, fileExists } from "./asserts.js";
+import { answerMatches, commandSucceeds, completed, fileContains, fileEquals, fileExists } from "./asserts.js";
 import type { EvalCase, EvalContext } from "./types.js";
 
 /**
@@ -31,7 +31,8 @@ export type EvalCheckSpec =
   | { type: "file_exists"; path: string }
   | { type: "file_equals"; path: string; expected: string }
   | { type: "file_contains"; path: string; needle: string }
-  | { type: "answer_matches"; pattern: string };
+  | { type: "answer_matches"; pattern: string }
+  | { type: "command_succeeds"; command: string };
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -51,6 +52,7 @@ const NON_EMPTY_FIELDS: Record<string, string[]> = {
   file_equals: ["path"],
   file_contains: ["path"],
   answer_matches: ["pattern"],
+  command_succeeds: ["command"],
 };
 
 /** Fields that must be present (may be empty) for each check type. */
@@ -59,7 +61,7 @@ const STRING_FIELDS: Record<string, string[]> = {
   file_contains: ["needle"],
 };
 
-const CHECK_TYPES = ["completed", "file_exists", "file_equals", "file_contains", "answer_matches"] as const;
+const CHECK_TYPES = ["completed", "file_exists", "file_equals", "file_contains", "answer_matches", "command_succeeds"] as const;
 
 function assertSpec(spec: unknown, where: string): asserts spec is EvalCaseSpec {
   if (!isRecord(spec)) throw new Error(`${where}: expected an object`);
@@ -129,6 +131,8 @@ function compileCheck(spec: EvalCheckSpec): (ctx: EvalContext) => boolean | Prom
       return fileContains(spec.path, spec.needle);
     case "answer_matches":
       return answerMatches(new RegExp(spec.pattern));
+    case "command_succeeds":
+      return commandSucceeds(spec.command);
   }
 }
 
