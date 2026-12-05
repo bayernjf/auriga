@@ -84,13 +84,13 @@
 - 归档文件冻结只读，不再追加新决策。
 - 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）、[`docs/handoff-archive-2026-12-05-d.md`](./docs/handoff-archive-2026-12-05-d.md)（AU-48 真实代码库级 eval 集）、[`docs/handoff-archive-2026-12-05-e.md`](./docs/handoff-archive-2026-12-05-e.md)（AU-49 eval 运行器产品化 + token 成本）。
 
-## 当前状态（2026-12-05 复核：主线闭环完成；宿主接入已排期，待开工）
+## 当前状态（2026-12-05 复核：主线闭环完成；宿主接入已排期，H1 开工）
 
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
 - **主线进度**：handoff 待办 AU-00~AU-53 全部 done，AU-54～59 与 AU-60 为 planned，AU-61 待 owner（open）（2026-12-05）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。12-05 实测 `npm test` 48 文件 / **364 项全绿**、typecheck + build 通过；未推送提交见 `git log origin/dev..dev`。
 - **前沿缺口（AU-51 后）**：eval 已可诊断（失败带 cause 链、事件带时间戳、每次模型调用有 `model_call`）、可对比（`--eval-out` / `--eval-compare`）、可多次采样且判据只认超出噪声带的差异，成本判据含 token。真实基线仍只有 AU-46 的 hard 3/3（33 turns/409.8s）、ambiguous 2/2（22 turns/201.2s）——**尺子可信，但通过率天花板仍未破**。AU-51 实测：同一份代码在 hard 集上两轮各 5 采样，耗时差 -12.6% 被判 `equal`（单次对单次会判 `better`）；耗时是最吵的维度，5 次采样只能分辨 25% 级的耗时差异，auriga-hard / ambiguous / scale 尚未采样。`--improve` 的 A/B 仍是进程内 loop、单次采样，真实仓库集喂不进去。真·M6 自举已做 2 次（AU-21 + AU-42）。
-- **新增主线（已拍板，已排期）：宿主接入（HR-09）**：auriga 目前不能被 Orca / Multica 这类多 agent 宿主发现——这类软件按写死的名单识别 agent，且 auriga 不满足被驱动的契约（无会话协议、`-p` 失败时退出码为 0、未发布）。方案已定稿（`docs/design/11-host-integration.md`，active；ADR-0009 Accepted）：ACP 提前落地 + 命令行对齐主流无头惯例 + ACP Registry 登记，内核不改、外层加宿主接口层。落地排期见 `docs/design/12-host-integration-rollout.md`：H1（12-06）→ H2（12-07～08，RSI 支线 AU-60 并行）→ H3（12-09～11）→ H4 ∥ H5（12-12）→ H6（12-13 起），三个发布航班；2026-12-06 开工。待 owner：许可证（AU-61，截止 2026-12-12）；npm 发布已拍板（AU-62，`@bayjf/auriga`）。
+- **新增主线（已拍板，已排期）：宿主接入（HR-09）**：auriga 目前不能被 Orca / Multica 这类多 agent 宿主发现——这类软件按写死的名单识别 agent，且 auriga 不满足被驱动的契约（无会话协议、`-p` 失败时退出码为 0、未发布）。方案已定稿（`docs/design/11-host-integration.md`，active；ADR-0009 Accepted）：ACP 提前落地 + 命令行对齐主流无头惯例 + ACP Registry 登记，内核不改、外层加宿主接口层。落地排期见 `docs/design/12-host-integration-rollout.md`：H1（12-06）→ H2（12-07～08，RSI 支线 AU-60 并行）→ H3（12-09～11）→ H4 ∥ H5（12-12）→ H6（12-13 起），三个发布航班；owner 于 2026-12-05 授权开工，H1（AU-54）进行中。待 owner：许可证（AU-61，截止 2026-12-12）；npm 发布已拍板（AU-62，`@bayjf/auriga`）。
 - **联调状态（AU-34/36/38；12-03 集成对象改名）**：auriga 仍作为 `verified` Runtime 注册（detected / version 0.1.0）。**原 `agent-ops` 吸收 apollo 后现名 `apollo`**（12-03 Phase 1/2），当前链路为 `apollo → auriga`；本机目前**无 apollo/agent-ops daemon 运行**，派单需手动起服务才可用。模型来源（AU-38 后）：model-hub 项目投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback），均走 Ark Plan `api/plan/v3`；`~/.auriga/model.json` 为 hub 形态（0600），`hubUrl=http://127.0.0.1:8791`、`model=code`。端到端真跑 `turns=3` 通过（AU-38）。
 - **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）已排期（H2，AU-55）；A2A 不做。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
@@ -139,7 +139,7 @@
 
 ### 宿主接入（HR-09，已拍板；排期见 `docs/design/12-host-integration-rollout.md`）
 
-> 方案与规格见 `docs/design/11-host-integration.md`；2026-12-06 开工。目标日期是目标不是承诺，滑动规则见排期文档 §7。
+> 方案与规格见 `docs/design/11-host-integration.md`；owner 于 2026-12-05 授权开工。目标日期是目标不是承诺，滑动规则见排期文档 §7。
 
 - **① H1 命令行基线（AU-54，2026-12-06）**：失败非零退出、认 `--`、`--output-format`、`doctor`、包可发布。修掉「失败被读成成功」的隐患。
 - **② H2 ACP server（AU-55，2026-12-07～08）**：`auriga acp`，ACP v1 基线 + 权限请求 + 认证。一次实现，所有讲 ACP 的客户端可用；与 RSI 支线 AU-60 并行。
