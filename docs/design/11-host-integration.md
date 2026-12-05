@@ -640,6 +640,7 @@ proprietary 也有 18 个——不开源也行，但要写明。
 - 提交方式是 PR；按 2026-12-05 读到的说明，只收支持认证的 agent，所以 H2 的 `authenticate` 是登记的前提。
 
 **npm 名字**（2026-12-05 查询）：`@bayjf/auriga` 未被占用；公开 npm 上查不到任何 `@bayjf` 包；本机 npm 当前未登录。
+owner 已拍板公开发布，包名 `@bayjf/auriga`（§16）。
 无 scope 的备选名里 `auriga`（2.7.0）和 `auriga-cli`（1.42.4）已被别人占用，`auriga-agent`、`bayjf-auriga` 是空的。
 
 **版本号**：每个发布航班递增一次（0.2.0 → 0.3.0 → 0.4.0），见 12 号文档 §6。
@@ -684,7 +685,7 @@ proprietary 也有 18 个——不开源也行，但要写明。
 
 ## 16. 决策登记
 
-### 已定（owner 2026-12-05 确认方案并授权排期；以下由 agent 定下，owner 可否决）
+### 已定（owner 2026-12-05 确认方案并授权排期；除标明 owner 拍板的以外，由 agent 定下，owner 可否决）
 
 | 事项 | 决定 | 理由 |
 |---|---|---|
@@ -696,15 +697,15 @@ proprietary 也有 18 个——不开源也行，但要写明。
 | HR-09 与 ADR-0009 | 接受；设计文档改 active，ADR 改 Accepted | HR-05 的「M1 只 CLI」由此扩展为「ACP 入口提前」 |
 | Node 下限 | 按实测下调，开发环境仍是 22 | §12 |
 | 结果对象的键名 | 新键用驼峰（`sessionId`），与既有的 `lastOutput`、`logFile` 一致 | 草案里写的 `session_id` 改掉 |
+| npm 发布与包名 | **owner 拍板（2026-12-05）**：公开发布，包名 `@bayjf/auriga` | 沿用 HR-06 的命名。发布前做一次 `npm publish --dry-run` 核对包内容，并确认 `@bayjf` 这个 scope 可以公开 |
 
 ### 待 owner 拍板（拿不定的）
 
 | 事项 | 为什么要 owner 定 | 已知事实 | 截止 |
 |---|---|---|---|
-| 许可证 | 法律与商业选择 | Registry 必填；仓库没有 LICENSE | 2026-12-12（H6 开工前） |
-| npm 发布授权与包名 | 对外动作，且取决于 owner 的 npm 账号 | `@bayjf` 在公开 npm 上查不到任何包，scope 是否可用只有 owner 能确认；无 scope 的 `auriga`、`auriga-cli` 已被占用 | 2026-12-12（H6 开工前） |
+| 许可证 | 法律与商业选择 | Registry 必填；仓库没有 LICENSE。owner 在 2026-12-05 被问过，选择暂不定 | 2026-12-12（H6 开工前） |
 
-两项都只挡 H6，不影响 H1–H5。
+这一项只挡 H6，不影响 H1–H5。
 
 ## 17. 未验证项与边界
 
@@ -723,3 +724,4 @@ proprietary 也有 18 个——不开源也行，但要写明。
 |---|---|
 | 2026-12-05 | draft 首版（AU-52）：需求、规范依据、设计要点、六个里程碑与验收 |
 | 2026-12-05 | 详尽版并改为 active（AU-53）：补讨论脉络、代码事实、每会话装配、ACP 方法与事件映射的精确字段、权限流程、会话语义、hooks 配置、调用方影响、决策登记。更正：① 权限裁决不需要「改成可等待」，接口本来就可等待；② 走 model-hub 时没有文本流，H2 要给 hub 适配器补流式；③ 插件 hooks 从未接到 loop；④ ACP 的 `mcpServers[].env` 是数组；⑤ `session/new` 没有 `models`，模型是配置项；⑥ `usage_update` 需要上下文窗口大小；⑦ 新纳入客户端系统提示与 `session/delete`；⑧ 仓库里没有图标文件；⑨ 无 scope 的 `auriga` 已被占用。落地排期移到 [12 号文档](12-host-integration-rollout.md) |
+| 2026-12-05 | owner 拍板：npm 公开发布，包名 `@bayjf/auriga`；许可证暂不定（§16） |
