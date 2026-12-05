@@ -19,6 +19,10 @@ export class MapPluginHost implements PluginHost {
     this.hookList.push(hook);
   }
 
+  hasTool(name: string): boolean {
+    return this.registry.get(name) !== undefined;
+  }
+
   hooks(): Hook[] {
     return [...this.hookList];
   }

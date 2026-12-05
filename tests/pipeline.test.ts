@@ -132,6 +132,14 @@ describe("runImprove with an injected pipeline", () => {
               turnsDelta: 0,
               elapsedMsDelta: 0,
             },
+            judgement: {
+              verdict: "better",
+              reasons: ["pass rate up by 1 with no cost regression"],
+              passRateDelta: 1,
+              turnsDelta: 0,
+              elapsedMsDelta: 0,
+              costRegressed: false,
+            },
             approval,
             appliedVersion: 7,
           };

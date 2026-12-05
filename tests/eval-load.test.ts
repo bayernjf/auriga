@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { BASELINE_EVAL_SET } from "../src/eval/eval-set.js";
+import { getBaselineEvalSet } from "../src/eval/eval-set.js";
 import { loadEvalSet, parseEvalSet } from "../src/eval/load.js";
 import { runEvalSet, type RunCase } from "../src/eval/runner.js";
 import { runAgentLoop } from "../src/loop/loop.js";
@@ -106,6 +106,71 @@ describe("parseEvalSet", () => {
       ),
     ).toThrow(/invalid regex/);
   });
+
+  it("parses git_unchanged and hidden_test checks", () => {
+    const cases = parseEvalSet(
+      JSON.stringify({
+        version: 1,
+        cases: [
+          {
+            name: "n",
+            goal: "g",
+            checks: [
+              { type: "git_unchanged", paths: ["tests", "evals"] },
+              { type: "hidden_test", path: "tests/hidden-x.test.ts", content: "it('x', () => {})" },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(cases).toHaveLength(1);
+    expect(typeof cases[0]!.check).toBe("function");
+  });
+
+  it("rejects a git_unchanged check without a non-empty paths array", () => {
+    for (const paths of [undefined, [], ["tests", 3], ""]) {
+      expect(() =>
+        parseEvalSet(
+          JSON.stringify({ version: 1, cases: [{ name: "n", goal: "g", checks: [{ type: "git_unchanged", paths }] }] }),
+        ),
+      ).toThrow(/\.paths/);
+    }
+  });
+
+  it("rejects a hidden_test check with an unsafe path or missing content", () => {
+    for (const path of ["../escape.test.ts", "/abs/x.test.ts", "tests/../../x.test.ts", "", "a b.test.ts"]) {
+      expect(() =>
+        parseEvalSet(
+          JSON.stringify({
+            version: 1,
+            cases: [{ name: "n", goal: "g", checks: [{ type: "hidden_test", path, content: "x" }] }],
+          }),
+        ),
+      ).toThrow(/\.path/);
+    }
+    expect(() =>
+      parseEvalSet(
+        JSON.stringify({
+          version: 1,
+          cases: [{ name: "n", goal: "g", checks: [{ type: "hidden_test", path: "tests/h.test.ts" }] }],
+        }),
+      ),
+    ).toThrow(/\.content/);
+    expect(() =>
+      parseEvalSet(
+        JSON.stringify({
+          version: 1,
+          cases: [
+            {
+              name: "n",
+              goal: "g",
+              checks: [{ type: "hidden_test", path: "tests/h.test.ts", content: "x", command: "" }],
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/\.command/);
+  });
 });
 
 describe("loadEvalSet", () => {
@@ -118,8 +183,8 @@ describe("loadEvalSet", () => {
 
   it("loads the built-in baseline file, matching the in-code default set", () => {
     const file = loadEvalSet(join(process.cwd(), "evals", "baseline.json"));
-    expect(file.map((c) => c.name)).toEqual(BASELINE_EVAL_SET.map((c) => c.name));
-    expect(file).toHaveLength(BASELINE_EVAL_SET.length);
+    expect(file.map((c) => c.name)).toEqual(getBaselineEvalSet().map((c) => c.name));
+    expect(file).toHaveLength(getBaselineEvalSet().length);
   });
 });
 

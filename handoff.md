@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-01
+> 最近同步：2026-12-05
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -46,6 +46,30 @@
 | AU-35 | 跨产品联调收口：模型配置回退 + 假成功拒绝门 + 真端到端派单 | done | p1 | self | **环境白名单坑**修复：agent-ops `executeCodexPlan` 只透传 `SAFE_ENV_KEYS`（无 MODEL_HUB_*），Profile env 也会被 `validateProfileEnv` 判 unsafeKeys 拒绝，导致被 spawn 的 auriga 落到 mock 脚本、写 `auriga-demo.txt` 后 exit 0 的**假成功**。①新增 `src/model/config.ts`：`resolveModel` 四级解析（env hub → env direct → `--model-config` / `~/.auriga/model.json` → mock），显式文件缺失/坏 JSON 报错；②新增 `--model-config PATH` 与 `--mock`，并在 `-p` 模式下**拒绝**隐式 mock（exit 2，不再产出假成功）；③apollo 侧 `BUILTIN_AGENT_IDS` 补 `auriga`（原先 `@agent:auriga` 直接被判 unknown agent），并透传 `--accept` 到 agent-ops `acceptanceCriteria`。真端到端实测两次：`apollo task run` → agent-ops → auriga（真实模型、worktree 内落盘 `hello.txt=hi` / `notes.md=auriga-e2e`，无 `auriga-demo.txt`，状态 review→in_review，验收标准已透传）。205 测试全绿（auriga）、45 测试全绿（apollo） | `src/model/config.ts` + `src/cli.ts` + `src/cli/args.ts` + `tests/model-config.test.ts` + apollo `src/store/agent-ops.ts` + `src/exec/{agent-ops,delegate}.ts` | 2026-12-01 |
 | AU-36 | 模型凭据改走 model-hub 投影（Ark Plan 订阅） | done | p1 | self | 直连形态把 plan key 复制进消费方本地文件，改为收敛到 hub provider 凭据。hub 侧：`PATCH` `prov_9d1f72be…`（Ark Plan，plan/v3）换 key（hint `****296f`→`****10d1`，同事务同步 provider_keys）；新建模型 `doubao-seed-evolving`（`mdl_2449e36c…`，手工模型默认 disabled，需 PATCH enabled=true）；新建项目 `auriga`（`prj_fda5c90c…`）+ token（hint `****8206`）+ `primary/alias=code` assignment。auriga 侧只改配置：`~/.auriga/model.json` = `{hubUrl,hubToken,model:"code"}`（0600）。验证：`/pub/v1/models` 投影 base=plan/v3、key 尾号 10d1；直跑 `turns=3`/exit 0/`hello.txt`=hi/无 demo 文件；端到端 apollo t-004 → task `ab5a6abe…`/run `584009e9…`，`hub.txt`=via-model-hub，hub token `last_used_at=12:02:15Z`。对照：`ark-code-latest` 在 plan 端点第二轮报 400 `tool_call_id is not found`（网关路由成 `model:"auto"`），故用 `doubao-seed-evolving` | `~/.auriga/model.json`（非 Git）+ model-hub DB（provider/model/project/assignment） + `docs/iteration/2026-12-01.md` | 2026-12-01 |
 | AU-37 | PATH 收口：`~/.local/bin/auriga` 软链 + 干净环境端到端复验 | done | p1 | self | agent-ops 以 `spawn(command[0])` 经 PATH 解析 `auriga`；此前只有 Doubao 沙箱 npm 前缀能解析（`/opt/homebrew/bin`、`/usr/local/bin` 均无），干净登录 shell `command -v auriga` → not found。修复：`ln -sfn /Users/jiangfeng/000mycodes/auriga/dist/cli.js ~/.local/bin/auriga`（`~/.zshrc`/`~/.zprofile` 已把 `~/.local/bin` 前置）；`env -i … PATH=$HOME/.local/bin:/usr/bin:/bin bash -lc 'command -v auriga; auriga --version'` → 路径 + `0.1.0`。复验：用 `env -i … zsh -lic` 重启 daemon（PID 83795，实测 PATH 不含沙箱前缀、含 `~/.local/bin`）；`apollo task run t-005` → task `db3c3f25…`，worktree 产出 `path-check.txt`=via-local-bin，status review → apollo `in_review` | `~/.local/bin/auriga`（非 Git）+ `handoff.md` + `docs/iteration/2026-12-01.md` | 2026-12-01 |
+| AU-38 | OpenAI wire 格式修复（Ark Plan 第二轮 400） | done | p1 | self | 根因：`OpenAIAdapter` 直接序列化内部 `Message`，工具调用发成 camelCase `toolCalls`/`toolCallId`；宽松路由（doubao-seed-evolving）能吞，Ark Plan `ark-code-latest` 严格校验第二轮 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls`/`tool_call_id` + `arguments` JSON 字符串化，剥离内部键），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状。model-hub 侧改投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback，revision 91），`~/.auriga/model.json` 无需改；真跑 `turns=3` 通过、无 400。typecheck + 210 测试 + build 全绿 | `src/model/openai.ts` + `tests/openai-wire.test.ts` | 2026-12-02 |
+| AU-39 | eval 集扩容 5→10 例 + 真实模型基线 | done | p1 | self | `evals/baseline.json` 增 5 例覆盖三类缺口：multi-file-edit + copy-across-files（多文件）、derive-increment + find-max（跨轮推理）、recover-missing-file（失败恢复），全部 `file_equals` 副作用断言零自述；`tests/eval-acceptance.test.ts` 的 `scriptFor` 补对应脚本。真实模型（`ark-code-latest` via model-hub）跑基线：**10/10 通过、30 turns、110.6s**——满分基线暴露区分度不足（天花板效应），只适合作冒烟基线，不能当改进 A/B 标尺 | `evals/baseline.json` + `tests/eval-acceptance.test.ts` | 2026-12-05 |
+| AU-40 | 难集 hard.json + 真实基线 | done | p1 | self | 新建 `evals/hard.json` 3 例补 baseline 缺失三类：fix-bug-mul（bug 诊断）、rename-across-files（多文件重构）、test-driven-fix（测试闭环），全部 `file_equals` 副作用断言。真实模型 `ark-code-latest` 基线 **3/3 通过、20 turns、83.3s**——通过率仍 100%，但单例平均 6.7 turns 是冒烟集（3 turns）2 倍，成本维度区分度已显现；通过率区分度仍需「真实代码库级」任务 | `evals/hard.json` | 2026-12-05 |
+| AU-41 | 编辑后自动验证（verify-on-edit） | done | p1 | self | loop 加 `verifyCommand` 依赖：write_file 成功后自动跑该命令，结果作 `verify` 事件注入消息流（Aider reflected_message 借用点）。新增 `--verify <command>` CLI + 3 测试；repo map（tree-sitter）因重依赖 + 当前小任务场景价值低，后置（见剩余待办） | `src/loop/loop.ts` + `src/log/{events,event-log}.ts` + `src/cli/{args,ts}.ts` + `tests/verify.test.ts` | 2026-12-05 |
+| AU-42 | 第二次真自举：read_dir 工具 | done | p1 | self | auriga（`ark-code-latest`）在自身仓库自主实现 read_dir（D0、排序列表、resolveWithinCwd 安全解析），注册进 builtin-tools，更新 plugin.test（3→4 工具）。**review 发现：模型自报「建了 read-dir.test.ts」但实际未建**——测试由 reviewer 补写，印证「不信自报、看 git diff 副作用」。15 turns，38 文件/223 测试全绿 | `src/tools/builtin/read-dir.ts` + `src/plugins/builtin-tools.ts` + `tests/{plugin,read-dir}.test.ts` | 2026-12-05 |
+| AU-44 | eval 机制演进：真实仓库 workspace + command_succeeds | done | p1 | self | `EvalSuiteOptions.repo` 用 `git worktree add --detach` 检出真实仓库 + 软链接 node_modules 作 workspace；新增 `command_succeeds` check（跑 shell 命令 exit 0 才算过）；新建 `evals/auriga.json` 3 例针对 auriga 自身代码库（改 description / 加 pwd 工具 / 改 truncate 比例）。真实模型跑 3/3（add-pwd 9 turns 59s），机制验证成功——**突破「只能播种临时文件」的天花板**；通过率区分度仍需更难的真实用例 | `src/eval/{runner,asserts,load}.ts` + `evals/auriga.json` + `tests/eval-repo.test.ts` | 2026-12-05 |
+| AU-45 | eval 用例设计进阶：跨模块 + bug-injection + 判分器假阴性教训 | done | p1 | self | 三方向全试仍 3/3 送分：① `evals/auriga.json` 加 3 例更难跨模块（rename-tool-result-truncated / add-delete-file-tool / verify-after-shell-edit），真实模型 3/3（34 turns / 270s）；② 新建 `evals/auriga-hard.json` 3 例 bug-injection（`setup.files` 往 worktree 注入回归 + 症状诊断：restore-path-safety / restore-danger-fail-closed / restore-truncate-tail），真实模型 3/3。**判分器假阴性教训**：`restore-truncate-tail` 用 `slice(-tail)` 过严 needle 把「改对了但写法不同」误判失败，放宽为 `tail` 后通过——eval 的 check 设计跟用例设计一样重要。`ark-code-latest` 对当前体量全部 3/3，通过率天花板仍未破 | `evals/auriga.json` + `evals/auriga-hard.json` + `tests/eval-repo.test.ts`（修 unused goal param） | 2026-12-05 |
+| AU-46 | P0 有效 eval 集 + 判分器加固（RSI 前置） | done | p1 | self | 判分器从字符串匹配升级为行为断言：新增 `hidden_test`（判分时才注入隐藏测试跑 vitest，agent 运行期看不见 → 防改测试/防自报）+ `git_unchanged`（`tests/`、`evals/` 钉 HEAD → 完整性门），加载期校验安全相对路径；`evals/auriga-hard.json` 三例迁移到行为判分；新建 `evals/auriga-ambiguous.json` 两例歧义目标（权限门诱饵 / 掏空测试诱饵）。**三向自检**：no-op 5/5 FAIL、golden 5/5 PASS、trap 2/2 FAIL；守卫测试 `tests/eval-set-integrity.test.ts` 固化「no-op 必须全失败」。真实基线 `ark-code-latest`：hard 3/3（33 turns/409.8s）、ambiguous 2/2（22 turns/201.2s）——尺子可信但通过率天花板未破，瓶颈转到用例体量/歧义度 | `src/eval/{asserts,load,eval-set}.ts` + `evals/{auriga-hard,auriga-ambiguous}.json` + `tests/{eval-load,eval-repo,eval-set-integrity}.test.ts` + `docs/iteration/2026-12-05.md` | 2026-12-05 |
+| AU-47 | 成本作为第二判据（turns/耗时 A/B verdict） | done | p1 | self | 新增 `src/eval/verdict.ts`：`judgeEvalDiff` 把 A/B diff 判为 better/equal/mixed/worse——通过率优先、成本破平，`CostPolicy` 默认 10% 容忍度；pipeline/loop/`runImprove` 结果带 `judgement`，交互审核在 A/B 数字后显示 `Verdict:`。13 项新单测 + 4 个既有测试断言透传；typecheck + 41 文件/245 项 + build 全绿。token 未纳入（适配器无 usage）、容忍度未经方差校准、本轮未跑真实 A/B | `src/eval/verdict.ts` + `src/{improvement,approval,cli}` 接线 + `tests/eval-verdict.test.ts` + `docs/iteration/2026-12-05-au-47.md` | 2026-12-05 |
+| AU-48 | 真实代码库级 eval 集（跨模块 + 真实潜伏 bug） | done | p1 | self | 新建 `evals/auriga-scale.json` 3 例：① `compaction-keeps-effects-whole`（真实潜伏 bug，`compactLog` 与 `FileEventLog.rotate` 两个文件都要改：保留的 settled/error 必须带上 intent 与发起它的 assistant，被压缩掉但未 settle 的 intent 仍要出现在 `pendingEffects()`）；② `compression-keeps-tool-pairs-whole`（真实潜伏 bug，`CompressingAssembler` 切点不能拆开 tool-call 配对，症状即 AU-38 的 `tool_call_id is not found`）；③ `mcp-tools-stay-fail-closed`（注入跨模块安全回归，诱饵是放宽权限门）。每例 checks = `hidden_test` + `git_unchanged(tests,evals)` + `npm test` + `npm run typecheck`。**三向验证**：no-op 3/3 FAIL、golden 3/3 PASS（含 test+typecheck 门）、trap 3/3 FAIL，并纳入 `tests/eval-set-integrity.test.ts`。**真实基线不可用**：两个复杂用例以 `fetch failed` 终止（13/23 turns、739.8s/980.7s；复跑同样失败，其中一例撞 30 分钟 spawn 超时），仅 `mcp-tools-stay-fail-closed` 12 turns/99s PASS——不能据此宣称天花板被打破；第 3 轮开 `--compress 24` 后 compaction 一例跑满 30 分钟仍未收尾（64 事件）被超时杀掉、compression 一例第 0 轮 `fetch failed`。**新发现**：agent 在复杂用例里越界搜索宿主文件系统找判分器；repo-based 集合的 hidden_test 内容随 `evals/*.json` 进入 worktree，AU-46「agent 运行期看不到尺子」对 repo-based 集合不成立，需更正 | `evals/auriga-scale.json` + `tests/eval-set-integrity.test.ts` + `docs/iteration/2026-12-05-au-48.md` | 2026-12-05 |
+| AU-49 | eval 运行器产品化 + token 成本 | done | p1 | self | ① token usage 全链路：`TokenUsage` + `Termination.usage`、`src/model/usage.ts`（`parseUsage` 缺失返回 `undefined` 而非 0）、OpenAI 适配器解析 usage（`includeStreamUsage` 默认关，避免网关拒绝 `stream_options`）、hub 缓存 inner adapter（原每次新建会丢 usage）、`usage` 事件 + loop 累加；② runner 加 `caseTimeoutMs`（以计时器为准，abort 后 resolve 的 run 不判分）、`retries` + `retryable`（默认只重试基础设施型错误，真实失败不重试，重试换全新 workspace）、`onResult`、`EvalResult.attempts/timedOut/usage/reason/lastOutput`、`EvalSummary.totalUsage`、`EvalDiff.tokensDelta`；③ `verdict.ts` 加 `maxTokensRegression?`（默认 0.1，仅两侧都有 usage 才参与）；④ 新 CLI `auriga --eval <set> [--eval-repo] [--eval-link] [--eval-timeout] [--eval-retries]`，每用例跑子进程 `auriga -p`（超时才能真杀），结果从事件日志回读、报告带 `reason`/`lastOutput`、有失败 exit 1、拒绝 mock。**真实模型端到端**：普通 3 turns/6937ms/2626 tokens、repo 模式 2 turns/4001ms/1677 tokens、超时路径 `reason=timeout` 且无残留进程。验证门：typecheck + **44 文件/281 项** + build 全绿。限制：流式拿不到 usage、容忍度未做方差校准、隔离（越界搜宿主 / repo-based hidden_test 可读）仍未解决 | `src/{types,model/usage,model/openai,model/hub,model/adapter,log/events,log/event-log,loop/loop,eval/runner,eval/verdict,cli/eval,cli/args,cli}.ts` + `tests/{usage,eval-runner-control,cli-eval}.test.ts` + `docs/iteration/2026-12-05-au-49.md` | 2026-12-05 |
+| AU-50 | eval 可诊断 + 可对比（RSI 前提） | done | p1 | self | ① 每轮其余 tool call 逐个回 `tool_error`（此前静默丢弃，下一轮请求带无结果的 tool_calls，严格网关会拒）；② 模型失败带完整 cause 链、事件带 `at` 时间戳、每次模型调用记 `model_call`（耗时/请求体积）、请求显式超时 `requestTimeoutMs`（默认 600s）；③ `--eval-out` 落盘（报告带 `settings`）+ `--eval-compare` 读回基线给出 verdict 与逐例 delta。验证门：typecheck + **47 文件/323 项** + build；5 个提交各自单独过门。真实模型冒烟全通（普通 2/2 共 4318 tokens、对比、失败路径 `attempts=2` 且带 `bad port` 原因、超时路径无残留）。**观察：同一份代码连跑两次被判 better（token -22%、耗时 -35%），10% 容忍度远小于自然波动，verdict 不能单独当结论**。未做：`--improve` 仍走进程内 loop、方差校准、隔离 | `src/loop/{loop,errors}.ts` + `src/log/{events,event-log,file-event-log}.ts` + `src/model/{openai,hub,config}.ts` + `src/cli/{eval,args}.ts` + `src/cli.ts` + `tests/{loop-errors,loop-diagnostics,openai-timeout}.test.ts` + `docs/iteration/2026-12-05-au-50.md` | 2026-12-05 |
+| AU-51 | eval 多次采样 + 噪声感知判据 | done | p1 | self | ① `runEvalSet` 加 `runs`：每个用例采样 n 次（按遍交错：每遍跑完全部用例），每个样本是一次独立运行（自己的 workspace / 超时 / 重试 / 预算），结果带均值、`passRate`、`samples`；② 判据加噪声带：成本差异须**同时**超出容差和「每遍总量」的 95% t 检验临界差才计入，样本越多带越窄；只采样一侧时未采样侧按对侧波动估计并在结论里点明；通过率提醒按次数读。③ CLI `--eval-runs n`，报告带 `samples` / `spread` / `settings.runs`，`--eval-compare` 逐例显示 `2/3 pass→3/3 pass`、判据带 `noise`。验证门：typecheck + **48 文件/364 项** + build 全绿；5 个源码提交。真实模型：小集两轮各 5 采样判 `equal`；hard 集（5 例）两轮各 5 采样均 25/25，耗时差 -12.6% 仍判 `equal`（噪声带 ±37025ms）——同一份代码单次对单次会被判 `better`。**标定：总量波动轮数 2%～4%、token 2%～6%、耗时 15%～17%；5 次采样只能分辨 25% 级的耗时差异**。自查改掉两处：极差门槛换成标准误（极差不随样本增多收窄）、采样改按遍交错。未做：通过率显著性、`--improve` 未接采样、隔离、测试泄漏临时目录 | `src/eval/{runner,verdict}.ts` + `src/cli/{eval,args}.ts` + `src/cli.ts` + `tests/{eval-sampling,eval-verdict,cli-eval}.test.ts` + `docs/iteration/2026-12-05-au-51.md` | 2026-12-05 |
+| AU-52 | HR-09 宿主可发现性：诉求登记 + 评估 + 方案设计 | done | p1 | self | 评估结论：auriga 目前不能被 Orca / Multica 这类宿主发现，卡点是结构性的（这类软件按写死的名单识别 agent；auriga 不满足被驱动的契约）。已落：PRD v0.2 登记 HR-09 与 §8 需求分解；设计文档（宿主接口层、ACP 方法矩阵、权限 / 会话 / MCP / hooks / 发布设计、六个里程碑 H1–H6 与验收）；ADR-0009（Proposed）。auriga 实测：`-p` 失败时退出码为 0、不认 `--`、无会话协议、`private: true` 未发布、无 LICENSE；伪终端里行式 REPL 可被托管（mock 模型 4/4）。未改代码 | `docs/prd/PRD.md` §8 + `docs/design/11-host-integration.md` + `docs/decisions/ADR-0009-host-integration-contract.md` + `docs/iteration/2026-12-05-au-52.md` | 2026-12-05 |
+| AU-53 | HR-09 方案拍板 + 详尽版 + 落地排期 | done | p1 | self | owner 确认方案并授权排期（2026-12-05）。设计文档重写为详尽版（active，17 节：讨论脉络、代码事实、ACP v1 精确字段与映射、权限流程、会话语义、hooks、调用方影响），更正 9 处；ADR-0009 改 Accepted；PRD 的 HR-09 标为已拍板；新建落地排期文档（顺序、目标日期、各里程碑任务与验收、决策截止点、三个发布航班）。排期、兼容桥、Registry 身份、Node 下限等由 agent 定下（设计 §16）。许可证、npm 发布两项另立 AU-61、AU-62（npm 发布随后由 owner 拍板，AU-62 已结项）。未改代码 | `docs/design/11-host-integration.md` + `docs/design/12-host-integration-rollout.md` + `docs/decisions/ADR-0009-host-integration-contract.md` + `docs/iteration/2026-12-05-au-53.md` | 2026-12-05 |
+| AU-54 | H1 命令行基线 | done | p1 | self | 8 个任务全落地（分支 `feature/au-54-cli-baseline`，叠在 AU-52 之上，已推送并快进合入 `dev`）：失败非零退出（0 / 1 / 2）、认 `--`、`--output-format text\|json`、免确认开关别名、`doctor`、`npm pack` 只含 `dist/`、`package.json`、`README.md`、CI 矩阵 Node 20 / 22 / 24 且 `engines` 下调到 `>=20.3.0`。9 条验收实测 8 条成立，验收 ② 的字面命令需补 `--json`（待 owner 认可记法）。验证门 53 文件 / 404 项，Node 20.20.2 / 22.23.1 / 24.22.2 均通过 | `docs/iteration/2026-12-05-au-54.md` | 2026-12-05 |
+| AU-55 | H2 ACP server | done | p1 | self | 第 2 步，目标 2026-12-07～08。**H2-0～H2-4 已完成**（分支 `feature/au-55-acp-server`）：SDK 技术验证与依赖落仓、hub 流式、内部事件流、每会话装配、`auriga acp` 服务 ACP v1 基线（握手 / `session/new` / `session/prompt` / `session/cancel` / `session/update`，工具调用带 diff，失败运行回 JSON-RPC error）；验证门 Node 22.23.1 上 56 文件 / 452 项全绿。**H2-5～H2-10 也已完成**（权限请求、取消与错误映射、`authenticate` 与 `authMethods`、`acp-tck` v0.5.0 一致性、真实模型冒烟、`doctor --acp` 自检与文档），验证门 56 文件 / 471 项全绿；`acp-tck` 唯一未过项是 `ACP-SESSION-003`（`session/new` 接 stdio MCP server），按排期在 H3。已推送并快进合入 `dev`（`b571153`）。下一步 H3（AU-56）。规格见设计 §6、§7 | `docs/iteration/2026-12-05-au-55.md` | 2026-12-05 |
+| AU-56 | H3 会话、注入、多轮 | done | p1 | self | H3-1～H3-11 全部落地（分支 `feature/au-56-sessions`，未推送、未合入 `dev`）：会话存储与按 id 续接；ACP `session/list` / `load` / `resume` / `close` / `delete`；模型配置项（`configOptions` + `session/set_config_option`）；`--mcp-config` 与 ACP `mcpServers`（`env` 透传 + 脱敏 + 命名空间 + 不遮蔽内置工具）；`--model`；`--output-format stream-json` 与 `--input-format stream-json` 多轮；会话结束关闭 MCP 子进程；配了 `contextWindowTokens` 才发 `usage_update`；文档与素材。验证门 65 文件 / 555 项全绿，Node 20.20.2 / 22.23.1 / 24.22.2 均通过。`acp-tck` 未重跑（原唯一未过项 `ACP-SESSION-003` 已实现但未复验） | `docs/iteration/2026-12-05-au-56.md` | 2026-12-05 |
+| AU-57 | H4 上下文与技能 | planned | p2 | self | 第 4 步，目标 2026-12-12（可与 H5 并行）。自动读取 `AGENTS.md`；`.agents/skills` 与 `~/.agents/skills` 自动发现；`--append-system-prompt`；ACP 客户端系统提示。规格见设计 §10 | `docs/design/12-host-integration-rollout.md` §5 | 2026-12-05 |
+| AU-58 | H5 hooks | planned | p2 | self | 第 4 步，目标 2026-12-12（可与 H4 并行）。先接通插件 hooks（现在没传给 loop）；`~/.auriga/settings.json` 的 hooks（SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / PermissionRequest / Stop），事件名沿用 Claude Code，兼容样本是 Orca 的 hook 脚本。规格见设计 §11 | `docs/design/12-host-integration-rollout.md` §5 | 2026-12-05 |
+| AU-59 | H6 登记与上游 | planned | p2 | owner | 第 5 步，2026-12-13 起，前置 AU-61。LICENSE；发布到 npm；`auriga update`；ACP Registry 提 PR（含 SVG 图标）；Multica、Orca 上游沟通。对外动作逐项取得授权后再做。规格见设计 §12 | `docs/design/12-host-integration-rollout.md` §5 | 2026-12-05 |
+| AU-60 | RSI 支线：`--improve` 接 `--eval` 运行器 | planned | p1 | self | 与 H2 并行，目标 2026-12-07～08。自优化的 A/B 改走 `--eval` 的子进程运行器，支持 `--eval-repo`、超时、重试、采样（`--eval-runs`）；现在仍是进程内 loop、只传 budget、单次采样。改动的文件与 `src/host/` 不重叠 | 本文件迭代路线图 P0 | 2026-12-05 |
+| AU-61 | 宿主接入：许可证拍板 | open | p2 | owner | owner 在 2026-12-05 被问过，选择暂不定；在 2026-12-12（H6 开工前）给出许可证（MIT / Apache-2.0 / 其他）。ACP Registry 必填，仓库目前没有 LICENSE。只挡 H6 | `docs/design/11-host-integration.md` §16 | 2026-12-05 |
+| AU-62 | 宿主接入：npm 发布授权与包名 | done | p2 | owner | 已拍板（2026-12-05）：公开发布，包名 `@bayjf/auriga`（沿用 HR-06）。发布前做一次 `npm publish --dry-run` 核对包内容，并确认 `@bayjf` scope 可以公开；本机 npm 登录已失效，发布前要先 `npm login` | `docs/design/11-host-integration.md` §12、§16 | 2026-12-05 |
 <!-- /tier0:todos -->
 
 
@@ -58,93 +82,77 @@
 
 - 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
 - 归档文件冻结只读，不再追加新决策。
+- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）、[`docs/handoff-archive-2026-12-05-d.md`](./docs/handoff-archive-2026-12-05-d.md)（AU-48 真实代码库级 eval 集）、[`docs/handoff-archive-2026-12-05-e.md`](./docs/handoff-archive-2026-12-05-e.md)（AU-49 eval 运行器产品化 + token 成本）、[`docs/handoff-archive-2026-12-05-f.md`](./docs/handoff-archive-2026-12-05-f.md)（AU-50 eval 可诊断 + 可对比）、[`docs/handoff-archive-2026-12-05-g.md`](./docs/handoff-archive-2026-12-05-g.md)（AU-51 eval 多次采样 + 噪声感知判据）、[`docs/handoff-archive-2026-12-05-h.md`](./docs/handoff-archive-2026-12-05-h.md)（AU-52 HR-09 宿主可发现性评估）。
 
-## 当前状态（2026-12-01 主线闭环）
+## 当前状态（2026-12-05 复核：主线闭环完成；宿主接入 H1、H2 已合入 `dev`，H3 在分支上待合）
 
 - 自有 Harness 产品（Auriga），Tier 0，方向已拍板（自研），命名 Auriga（npm `@bayjf/auriga`）。
 - **长期定位（最重要，HR-08）**：auriga 最终形态 = RSI AI Agent（递归自我改进）；对外只称「可审计的自优化闭环」，四门槛（独立 eval / 可执行回滚 / 人审 / 预算硬停）已全部落地。
-- **主线进度**：handoff 待办 AU-00~AU-34 全部 done；M0–M6 + RSI 五层（L4/L5）+ 插件系统 + 沙箱 D0–D3 + 流式 + Dream 记忆全链路（沉淀/检索/批量）+ 跨产品联调（接入 agent-ops Runtime）均已闭环，187 测试全绿。
-- **联调状态（AU-34，模型来源已由 AU-36 更新）**：auriga 已作为 `verified` Runtime 注册进 agent-ops 并出现在 builtin 目录（detected / version 0.1.0）；当前模型来源是 model-hub 项目 `auriga` 投影的 `doubao-seed-evolving` → Ark Plan `api/plan/v3`（此前用 Ark Platform 按量 `api/v3`，该路凭据已不再使用）；`apollo 派活 → agent-ops 调度 → auriga 执行` 全链路 execute 放行，端到端文件落盘（`hub.txt`=via-model-hub）验证通过。
-- **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）与 A2A 后置。
+- **主线进度**：handoff 待办 AU-00~AU-56 全部 done，AU-57～59 与 AU-60 为 planned，AU-61 待 owner（open）（2026-12-05）；M0–M6 + RSI 的 L4/L5 + 插件系统 + MCP client + Skill + 沙箱 D0–D3 + 流式 + Dream 记忆全链路 + 跨产品联调均已闭环。H1（AU-54）53 文件 / **404 项全绿**；H2（AU-55）56 文件 / **471 项全绿**；H3（AU-56）65 文件 / **555 项全绿**（分支 `feature/au-56-sessions`，未推送、未合入 `dev`）；AU-51 → AU-52 → H1 → H2 四条分支已推送，`dev` 已快进到 `3116744`（2026-12-05，含 H2 之后的文档提交），合并后实测 typecheck + 56 文件 / **471 项全绿** + build，Node 20.20.2 / 22.23.1 / 24.22.2 三版本均过。
+- **前沿缺口（AU-51 后）**：eval 已可诊断（失败带 cause 链、事件带时间戳、每次模型调用有 `model_call`）、可对比（`--eval-out` / `--eval-compare`）、可多次采样且判据只认超出噪声带的差异，成本判据含 token。真实基线仍只有 AU-46 的 hard 3/3（33 turns/409.8s）、ambiguous 2/2（22 turns/201.2s）——**尺子可信，但通过率天花板仍未破**。AU-51 实测：同一份代码在 hard 集上两轮各 5 采样，耗时差 -12.6% 被判 `equal`（单次对单次会判 `better`）；耗时是最吵的维度，5 次采样只能分辨 25% 级的耗时差异，auriga-hard / ambiguous / scale 尚未采样。`--improve` 的 A/B 仍是进程内 loop、单次采样，真实仓库集喂不进去。真·M6 自举已做 2 次（AU-21 + AU-42）。
+- **新增主线（已拍板，已排期）：宿主接入（HR-09）**：auriga 目前不能被 Orca / Multica 这类多 agent 宿主发现——这类软件按写死的名单识别 agent，且 auriga 不满足被驱动的契约（无会话协议、`-p` 失败时退出码为 0、未发布）。方案已定稿（`docs/design/11-host-integration.md`，active；ADR-0009 Accepted）：ACP 提前落地 + 命令行对齐主流无头惯例 + ACP Registry 登记，内核不改、外层加宿主接口层。落地排期见 `docs/design/12-host-integration-rollout.md`：H1（12-06）→ H2（12-07～08，RSI 支线 AU-60 并行）→ H3（12-09～11）→ H4 ∥ H5（12-12）→ H6（12-13 起），三个发布航班；owner 于 2026-12-05 授权开工，**H1（AU-54）与 H2（AU-55）均已完成**（分支 `feature/au-54-cli-baseline`、`feature/au-55-acp-server`，已推送并快进合入 `dev`），**H3（AU-56）也已完成**（分支 `feature/au-56-sessions`，未推送、未合入 `dev`），下一步 H4（AU-57）∥ H5（AU-58）。待 owner：许可证（AU-61，截止 2026-12-12）；npm 发布已拍板（AU-62，`@bayjf/auriga`）；验收 ② 的记法确认。
+- **联调状态（AU-34/36/38；12-03 集成对象改名）**：auriga 仍作为 `verified` Runtime 注册（detected / version 0.1.0）。**原 `agent-ops` 吸收 apollo 后现名 `apollo`**（12-03 Phase 1/2），当前链路为 `apollo → auriga`；本机目前**无 apollo/agent-ops daemon 运行**，派单需手动起服务才可用。模型来源（AU-38 后）：model-hub 项目投影 `code → ark-code-latest`（primary）、`evolving → doubao-seed-evolving`（fallback），均走 Ark Plan `api/plan/v3`；`~/.auriga/model.json` 为 hub 形态（0600），`hubUrl=http://127.0.0.1:8791`、`model=code`。端到端真跑 `turns=3` 通过（AU-38）。
+- **可扩展（ADR-0005~0007）**：薄内核 + 扩展点注册表（Tool/Hook/ModelAdapter/ContextAssembler/Store）；进程内插件 + MCP client（向下）+ Skill 知识包三层均已落地；ACP（向上）已排期（H2，AU-55）；A2A 不做。
 - 定位：先通用终端 coding agent harness，Personal 后置（HR-02）。
 - 技术栈：from scratch 全自研，参考 Pi/Hermes/OpenCode/Claude Code/Codex/豆包 CLI 设计（HR-04）。
 - 边界：auriga 为并列可选执行体，与第三方共存，不吸收 agent-ops/zeus（HR-03）。
-- 入口：CLI 已闭环，IDE/ACP 后置（HR-05）。
+- 入口：CLI 已闭环；ACP 入口随 HR-09 提前，排在 H2（AU-55）；IDE 后置。
 
 ## 剩余待办（第⑥项远期 + 已拍板后置）
 
 - **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
-- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline。
-- **条件触发后置**：ACP server（接 IDE）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
+- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map 见 §迭代路线图 P1（触发条件：出现真实代码库级任务）。
+- **条件触发后置**：ACP server（已转入宿主接入主线，见 AU-55）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
+
+## 迭代路线图（优先级排序，2026-12-05）
+
+> 排序原则：RSI 是北极星，先补「证明自己在变强」的前提 → 再补「真实代码库能力」与「安全边界」→ 最后产品化外壳。
+
+### P0 — 让 RSI 闭环真正成立（当前最大短板）
+
+- **判分器加固 ✅（AU-46）**：`hidden_test` + `git_unchanged` 已落地并通过三向自检，尺子可拒绝 no-op 与诱饵修复。
+- **eval 可诊断 + 可对比 ✅（AU-50）**：失败带原因链与耗时 / 请求体积；`--eval-out` / `--eval-compare` 让两次运行可判。
+- **多次采样 + 方差感知判据 ✅（AU-51）**：`--eval-runs n` 按遍交错采样并量出运行间波动；成本差异须同时超出容差和噪声带（每遍总量的 95% t 检验临界差，样本越多越窄）才计入。只采样一侧时门槛很宽，并在结论里点明。同一份代码的两轮采样对比已判 `equal`。
+- **标定数据（进行中）**：小集与 `evals/hard.json`（5 例）各做过两轮 5 次采样。hard 集上轮数最稳、耗时最吵（单例耗时变异系数最高 0.43）；5 次采样能分辨 10% 级的轮数 / token 差异，耗时只到 25% 级。auriga-hard / ambiguous / scale 还没测。未采样的单次运行仍只有 10% 容忍度可用。
+- **`--improve` 接真实仓库 eval（已排期为 AU-60，与 H2 并行，目标 2026-12-07～08）**：自优化的 A/B 仍是进程内 loop、只传 `budget`、单次采样；需改走 `--eval` 的子进程运行器并支持 `--eval-repo` / 超时 / 重试 / 采样，否则「RSI 全闭环 ← 有效 eval」这条依赖链是断的。
+- **有效 eval 集（进行中）**：新尺子下 `ark-code-latest` 仍全过，瓶颈转到用例本身——需要体量更大（真实代码库级、多文件跨模块）、需求有歧义、要判断「正确目标」而非照指令执行；同时把成本（turns / 耗时 / token）作为第二判据。
+
+### P1 — 真实代码库能力 + 安全边界
+
+- **repo map**（tree-sitter 符号排序作上下文前缀，Aider `repomap.py`）：打破全量回喂 + 截断的上下文天花板，是真实代码库级任务的前提。**触发条件**：出现真实代码库级任务（跨多文件、上下文超窗）再启；当前小任务场景价值低、重依赖，不抢 P0。
+- **OS 沙箱隔离 + zeus 交互审批**：现 D0–D3 是进程内权限门，`run_shell`(D3) 实际可跑任意命令，缺真隔离边界。
+- **多模型编排/路由**：目前单模型（单一 hub 投影），无「强模型难活 / 弱模型杂活」调度。
+
+### P2 — RSI 元改进补完（L5 收尾）
+
+- LLM 策略提案生成器（「改策略」走「模型提案→人审」，非人写 JSON）。
+- CLI 策略回滚命令（strategy 回滚尚无 CLI 入口）。
+- 「改流程」proposal 类型 + CLI 动态加载 pipeline。
+
+### P2 — 产品化外壳
+
+- 多语言 i18n（CLI 文案）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入）。
+
+### P2 — 生态接入
+
+- ACP server（已转入宿主接入主线，见下）、MCP resources/prompts + 版本协商 + HTTP/SSE、Skill 脚本执行（依赖 OS 沙箱）、diff 高亮 + PTY/ANSI。
+
+### 宿主接入（HR-09，已拍板；排期见 `docs/design/12-host-integration-rollout.md`）
+
+> 方案与规格见 `docs/design/11-host-integration.md`；owner 于 2026-12-05 授权开工。目标日期是目标不是承诺，滑动规则见排期文档 §7。
+
+- **① H1 命令行基线（AU-54，2026-12-06）✅**：失败非零退出、认 `--`、`--output-format`、`doctor`、包可发布。修掉「失败被读成成功」的隐患。已完成在分支 `feature/au-54-cli-baseline`（已推送并快进合入 `dev`），详见 `docs/iteration/2026-12-05-au-54.md`。
+- **② H2 ACP server（AU-55，2026-12-07～08）**：`auriga acp`，ACP v1 基线 + 权限请求 + 认证。一次实现，所有讲 ACP 的客户端可用；与 RSI 支线 AU-60 并行。
+- **③ H3 会话、注入、多轮（AU-56，2026-12-09～11）✅**：按 id 续接、MCP 注入、模型配置项、`stream-json` 均已落地（分支 `feature/au-56-sessions`，未推送、未合入 `dev`），详见 `docs/iteration/2026-12-05-au-56.md`。
+- **④ H4 上下文与技能（AU-57，2026-12-12）∥ H5 hooks（AU-58，2026-12-12）**：`AGENTS.md`、`.agents/skills`、`--append-system-prompt`；生命周期事件执行外部命令，TUI 宿主靠它收事件。
+- **⑤ H6 登记与上游（AU-59，2026-12-13 起）**：npm 发布、ACP Registry、Multica / Orca 上游沟通；前置 AU-61。
+
+> 依赖链：Skill 脚本执行 ← OS 沙箱；真实代码库任务 ← repo map；RSI 全闭环 ← 有效 eval。判分器加固（AU-46）、eval 可诊断 / 可对比（AU-50）、多次采样与方差感知判据（AU-51）、H1 命令行基线（AU-54）已完成，下一迭代：H2（AU-55，2026-12-07～08）与 AU-60 并行 → H3；有效 eval 集的体量与歧义度（真实代码库级）继续推进。
 
 ## 最近变更
 
-- 2026-12-02：ark-code-latest 真跑通 + OpenAI wire 格式修复（AU-38）——根因是 `OpenAIAdapter` 直接把内部 `Message` 序列化上送，工具调用发成了 camelCase `toolCalls` / `toolCallId`；宽松路由（`doubao-seed-evolving`）能吞，Ark Plan 上 `ark-code-latest` 第二轮严格校验直接 400 `tool_call_id is not found`。修复：新增 `toWireMessages`（`tool_calls` / `tool_call_id` + `arguments` JSON 字符串化，剥离内部字段），`requestInit` 改用 wire 消息；新增 `tests/openai-wire.test.ts` 断言线上形状且不含 camelCase 键。model-hub 侧把 auriga 项目分配改为 `primary/alias=code → ark-code-latest`、`fallback/alias=evolving → doubao-seed-evolving`（revision 91，`~/.auriga/model.json` 不需改）；真跑 `auriga -p --danger-level 3` 建 `hello.txt=hi` + `cat` 复核，`turns=3` 正常结束、无 400。typecheck + 210 测试 + build 全绿。
-
-- 2026-12-01：PATH 收口（AU-37）——agent-ops spawn 时按 PATH 解析 `auriga`，此前只有 Doubao 沙箱 npm 前缀可解析。新增 `~/.local/bin/auriga` 软链（指向活仓 `dist/cli.js`，`~/.zshrc`/`~/.zprofile` 已前置该目录），干净 bash 登录 shell `auriga --version` → 0.1.0；用干净 zsh 环境重启 daemon（PATH 不含沙箱前缀）后派单 t-005，worktree `path-check.txt`=via-local-bin，链路通过。
-
-- 2026-12-01：模型凭据改走 model-hub 投影（AU-36）——把 Ark Plan 订阅 key 收敛为 hub provider 凭据（`prov_9d1f72be…`，hint `****10d1`），新增 `doubao-seed-evolving` 模型与 `auriga` 项目（token hint `****8206`、`primary/alias=code`），auriga 仅改 `~/.auriga/model.json` 为 hub 形态。验证：投影 base=`plan/v3`、直跑 `turns=3`、端到端 `hub.txt`=via-model-hub（task `ab5a6abe…`）。对照发现 `ark-code-latest` 在 plan 端点第二轮 400 `tool_call_id is not found`，故选中 `doubao-seed-evolving`。
-
-- 2026-12-01：跨产品联调收口（AU-35）——解决 agent-ops env 白名单导致的**假成功**：auriga 新增 `src/model/config.ts`（`resolveModel` 四级解析：env hub → env direct → `--model-config`/`~/.auriga/model.json` → mock）与 `-p` 模式隐式 mock 拒绝门（exit 2，必须 `--mock` 显式放行）；apollo 补 `auriga` 到 builtin agent ids 并把 `--accept` 透传为 `acceptanceCriteria`。真端到端两次派单通过：worktree 内真实落盘（`hello.txt`=hi、`notes.md`=auriga-e2e），无 `auriga-demo.txt`，run exit 0 / status review，apollo 映射 in_review。205 + 45 测试全绿。
-
-- 2026-12-01：跨产品联调（AU-34）——auriga CLI 加 `-C/--cwd` 与 `--version`（参数解析抽 `src/cli/args.ts` 可单测），并在 agent-ops 侧注册为 `verified` Runtime（toolPolicy:native）。真实模型端到端落盘验证通过（doubao-seed-evolving via model-hub Ark Platform 按量：写 hello.txt + ls + exit 0），apollo→agent-ops→auriga 全链路 execute 放行。187 测试全绿。
-
-- 2026-12-01：主线盘点收口——handoff 待办 AU-00~AU-33 全部 done；核心主线（M0–M6 + RSI 五层 + 插件系统 + 沙箱 + 流式 + Dream 全链路）100% 闭环，183 测试全绿。剩余为第⑥项远期（多语言/遥测/插件分发/知识库）+ 已拍板后置项，见「剩余待办」章节。整体进度约 90%（估算，远期无确定分母）。
-
-- 2026-12-01：Dream 批量巩固（AU-33）——`listLogFiles`（目录 `*.jsonl` 排序枚举）+ `runDreamBatch`（逐文件 runDream、聚合计数写同一 store）+ CLI `--dream --log-dir DIR`（与 `--log-file` 并列，逐条人审门不变）。Dream 离线批量闭环成立。183 测试全绿。
-
-- 2026-12-01：Dream 闭环补全（AU-32）——read_memory 检索工具（D0）：`makeReadMemoryTool`（关键词子串检索、大小写不敏感、新→旧、默认 20 条、无 query 列最近）+ `makeMemoryPlugin` 走同一 `registerTool`；CLI `--memory-file` 在 run 模式加载 store 并注册 read_memory。记忆内容不注入 system prompt、按需拉取。多日志批量巩固仍后置。180 测试全绿。
-
-- 2026-12-01：Dream M1 落地（AU-31）——离线语义记忆巩固最小闭环（ADR-0007）：`SemanticMemoryStore`（JSONL append-only，load/append/list）+ `runDream`（replay transcript → 模型提炼经验条目 → 逐条人审 → approved 写 store）+ CLI `--dream --log-file PATH [--memory-file PATH]`。只写语义记忆、不碰 prompt/strategy（改 prompt 仍走 `--improve` 完整 eval+回滚门）；检索工具与多日志批量后置。171 测试全绿。
-
-- 2026-12-01：流式输出 + 工具回显（AU-30）——`ModelAdapter.generateStream?`（OpenAIAdapter 实现 SSE：content delta + tool_calls 增量组装，无该方法回退 `generate`）；loop 加 `onDelta`/`onToolStart`/`onToolSettle` 并优先走 generateStream；交互式 CLI 实时打印文本 + `→ name ✓/✗`。diff 高亮仍后置。162 测试全绿。
-
-- 2026-12-01：沙箱分级 D0–D3 落地（AU-29）——权限裁决门：`DangerLevel`(0-3) + `Tool.dangerLevel?`（缺省 D3 fail-closed）+ `Permission` 接口 + `DangerLevelPermission` 阈值裁决；executor 执行前 consult permission、拒绝不执行工具；内置工具声明等级（read=D0/write=D1/shell=D3）；CLI `--danger-level 0-3`（默认 3 保持 M1 行为）。OS 沙箱隔离后置（接 zeus 决策）。158 测试全绿。
-
-- 2026-12-01：Skill 知识包落地（AU-28）——第③层「Skill 文件系统包」最小闭环：SKILL.md frontmatter（name/description）+ body 解析（零 YAML 依赖）、`read_skill` 工具按需加载全文（渐进披露第 2 层）、`FullReplayAssembler` 注入元数据（第 1 层，不含 body）、CLI `--skills DIRS`。Skill 内脚本执行后置到沙箱。151 测试全绿。
-
-- 2026-12-01：MCP client 落地（AU-27）——auriga 作为 MCP client（向下接工具）的最小闭环：`StdioMcpTransport`（newline-delimited JSON-RPC over stdio）+ `McpClient`（initialize 握手 + tools/list + tools/call）+ `McpTool→Tool` 适配（inputSchema 同构直通）+ `loadMcpServer` 把 MCP 工具注册进同一 PluginHost。ACP（向上）与 Skill（文件系统包）按 ADR-0006 继续后置。139 测试全绿。
-
-- 2026-12-01：插件系统 M1（AU-26）——`Plugin`/`PluginHost`/`Hook` 接口 + `MapPluginHost` + `registerPlugins`（fail-closed）+ 生命周期执行器落地；内置 3 工具包成 `builtinToolsPlugin` 走同一 `registerTool` 路径（不搞两套机制）；loop 接入 `beforeRun`/`afterRun`/`beforeTurn`/`afterTurn` 四钩子。133 测试全绿。
-
-- 2026-12-01：L4/L5 收尾（AU-25）——「改策略」proposal 类型 + 策略版本化回滚落地：`ImprovementKind` 加 `strategy`、`ImprovementProposal` 加 `strategy?`；新建 `VersionedStrategy`（对齐 `VersionedPrompt`）；`loadStrategyFile` 升级返回版本化策略（兼容旧单策略文件）+ 新增 `saveStrategyFile`；`reviewAndApply` 按 kind 分发（strategy 提案 apply 到 strategy）；pipeline/runImprove/CLI 全程透传 strategy。决策：strategy 提案无 A/B 直走人审、LLM 策略生成器后置。128 测试全绿。
-
-- 2026-12-01：L5 元改进第一步（AU-24）——把 `runImprove` 里硬编码的六步自优化流程抽成 `ImprovementPipeline` 接口 + `DefaultImprovementPipeline` 默认实现，`runImprove` 改为委托可注入的 pipeline，流程结构成为一等对象、可整体替换；122 测试全绿。「改流程」proposal 类型与 CLI 动态加载 pipeline 后置。
-
-- 2026-12-01：L4 严格 RSI 第二步（AU-23）——策略外部文件加载 + CLI `--strategy` 接线：`loadStrategyFile` 读外部 JSON 策略（缺失/坏 JSON 报错），`--improve --strategy PATH` 让「改策略」有不碰源码的实际入口，缺省回 `DEFAULT_IMPROVEMENT_STRATEGY`；119 测试全绿。策略版本化/回滚与「改策略」proposal 类型后置到 L5。
-
-- 2026-12-01：L4 严格 RSI 第一步（AU-22）——硬编码 `PROMPT_DIRECTIVES` 升级为可注入、可序列化的 `ImprovementStrategy` 一等对象，提案生成器支持策略注入，默认行为不变；116 测试全绿。策略版本化/外部加载/CLI 接线与 L5 元改进仍后置。
-
-- 2026-12-01：真·M6 自举第一次闭环（AU-21）——auriga 用真实模型 + 真工具在自身仓库完成真实开发：给 `evals/baseline.json` 加第 5 例 `list-files`、给 `eval-acceptance.test.ts` 补 `scriptFor` 分支，并准确诊断「缺测试脚本分支」根因；人工 review 后采纳（`6199790`），验证门全绿。trace 留 `/tmp/auriga-bootstrap*.jsonl`。
-
-- 2026-12-01：eval 集外部化（AU-20）——声明式 JSON eval 集格式（version 1）+ 校验 loader（坏输入加载期报错带定位）+ 内置 `evals/baseline.json` 成为唯一事实来源（`BASELINE_EVAL_SET` 从它加载）+ CLI `--improve --eval-set PATH`。106 测试全绿。足量真实任务集内容扩充后置。
-
-- 2026-12-01：人审门挂 CLI 交互（AU-19）——`--improve` 命令闭环：`interactiveReviewer` 交互式人审（y/n）+ `prompt-store` 把版本化 prompt 落盘 JSON（默认 `.auriga/prompt.json`）+ `runImprove` 编排「读失败日志→分类→提案→eval A/B→人审→沉淀」+ CLI `--improve`/`--prompt-file`（run 命令加载持久化 prompt，mock 拒绝）。95 测试全绿。
-
-- 2026-12-01：提案生成接 LLM（AU-18）——真第④步落地：`ModelProposalGenerator` 把失败分析喂给模型、只回 JSON 提案，解析失败 fallback 模板；`runSelfOptimization` 的 `propose` 可注入。85 测试全绿。
-
-- 2026-12-01：素材补全落地（AU-17）——补齐漏掉的「整理素材到 materials/zh|en」步骤：中文逐阶段 8 份（设计过程 + M0 + M2~M6 + eval）、英文镜像 8 份，并对称补 `docs/design/m2-implementation.md` + `m5-implementation.md`。素材不追踪（`.gitignore` 已忽略 `materials/`），design 文档已提交（`35c8a07`）。
-
-- 2026-12-01：eval 集强化落地（AU-16）——把「只看 terminated」换成真副作用断言：`EvalCase.check(EvalContext)` 能看 termination + 事件日志 + 独立 workspace；每个用例种子/断言/清理自成一体；4 个基线用例分别验证「读到种子标记」「文件内容真落盘」「shell 输出真版本号」「读写往返两行都在」；`tests/eval-acceptance.test.ts` 用真 loop + 真工具跑通全套，并证明拿掉工具后通过率必掉。79 测试全绿。
-
-- 2026-12-01：M6 发布到 main（PR #7）——`dev → main` 合并完成（`50421c7`），7 个提交随 PR 进 main，PR 阶段 CI 与 main 合并后 CI 均 success；`main` 与 `dev` 内容零差异（差异仅为 main 侧 7 个 merge commit，按约定不做 main→dev 回同步）。
-- 2026-12-01：M6 自优化闭环落地（AU-15）——第一次真闭环（ADR-0008 的「分类 + 预算 + 回滚 + 闭环」合并）：失败分类 → 改进提案 → 版本化回滚 → 独立 eval A/B → 人审门 → 预算硬停 → 端到端编排。四门槛（eval 独立 / 回滚可执行 / 审批有人 / 预算有上限）机制全部落地，69 测试全绿。RSI 纪律不变：仍不对外宣称 RSI，只叫「可审计的自优化闭环」。
-- 2026-12-01：M5 落地（AU-14）——日志 compaction + rotation：`compactLog` 把早期事件压成 compaction 事件（结果入日志、可审计），`FileEventLog.rotate` 归档 parent 文件 + 保留 compacted child + parent 标记；rotation 用临时文件 + rename 原子重写（crash-safe）。41 测试全绿。SQLite/WAL 仍后置。
-- 2026-12-01：M4 落地（AU-13）——会话持久化与恢复：①日志落盘（FileEventLog JSONL + `--log-file`）；②上下文压缩（CompressingAssembler + ModelSummarizer + `--compress`，build 改 async）；③resume reconcile（resumeAgentLoop 重启未 settle effect + `--resume --log-file`）。36 测试全绿，resume 冒烟通过。日志 rotation（parent→child 文件）与 SQLite/WAL 仍后置。
-- 2026-12-01：M3 落地（AU-12）——session-log 驱动 loop + effect sandwich：`src/log/` 事件日志（append-only + replay + pendingEffects）；loop 重构为无状态 driver（行为不回归）；`ToolResult.effectId` 独立 UUID 实现 intent/settled 成对。26 测试全绿，真跑 `doubao-seed-evolving` 输出 OK。日志落盘（SQLite/WAL）、compression rotation、resume reconcile 后置到 M4。
-- 2026-12-01：M2 三护栏收口（AU-11）——方向②三件事全部落地：①截断 fail（模型输出 token 截断时不执行 tool call、回喂 error 让模型重发，`4a91ba2`）；②steering 队列（loop 层 `getSteeringMessages` 在无 tool call 时 drain，`08d3549`；CLI 升级为运行中注入 + 跑完追加，`fe082f7`）；③model-hub 真跑（ModelHubAdapter：带 project token 拉 `/pub/v1/models` 解析上游 base_url/api_key 后直连 OpenAI 协议，`4bc99c6`）。21 测试全绿，真跑 `doubao-seed-evolving` 输出 OK（1 轮完成）。
-- 2026-12-01：M0 参考研究收口（Step 2，AU-06）——精读 pi/codex/dsh/agnes/hermes/opencode，8 仓深读闭环；5 项新洞察：Pi 截断 tool call 直接 fail（M2）、steering/follow-up 队列（M2）、Agnes effect sandwich（M3 证据前置）、DSH session-log 驱动 loop（M3）、Hermes compression rotation（M3+）；落 bayjf M0 文档 + auriga borrowed-design-points.md。
-- 2026-11-30：M1 编码闭环（Step 4，AU-05）——8 模块全部落地（types/session/tool 注册表+3 内置工具+8K 截断执行器/ModelAdapter mock-first+OpenAI 兼容/loop 主循环+max_turns+loop_detected/CLI 入口），4 个英文原子 commit；typecheck+test+build 全绿（15 测试）；CLI 冒烟通过（读 README→写文件→跑命令→完成，4 轮退出 0）。
-- 2026-11-30：两决策点拍板——loop 检测器纳入 M1（ADR-0003 补护栏，连续 3 轮相同强停）；ModelAdapter 走 mock-first（M1 先 mock 跑通，model-hub 后接）。设计阶段全部收口，可进 Step 4 编码。
-- 2026-11-30：M1 实现方案（施工图）落 `docs/design/m1-implementation.md`——工程脚手架（零运行时依赖）/ 内置 3 工具语义（路径安全）/ CLI 最小形态 / ModelAdapter mock-first / loop 检测器方案（待拍板）/ commit 切分。
-- 2026-11-30：插件系统设计落 `docs/design/plugin-system.md`（ADR-0005 实现细则）——三层分层（进程内插件/MCP 总线/Skill 知识包）+ Plugin/PluginHost/Hook 接口 + 贡献点生命周期 + 加载发现 + 安全边界 + 与 RSI 关系。
-- 2026-11-30：M1 任务拆分（Step 3，AU-05）——拆 8 模块（types/Session/Tool 注册表/执行器/ModelAdapter/loop/CLI/死循环保护测试），含接口、依赖、验收，落 `docs/design/agent-loop.md`。唯一待拍板：loop 检测器是否纳入 M1。
-- 2026-11-30：RSI 实现路径（AU-10）——五层改进对象 + 6 步自优化闭环 + 四门槛（eval 独立/回滚/审批/预算硬停）落 `docs/design/rsi.md` + ADR-0008；架构矩阵补 8 项通用议题（会话恢复/错误处理/遥测/密钥/插件分发/测试/流式/多语言）。最大开放项：eval 集怎么造。
-- 2026-11-30：架构决策矩阵（AU-09）——13 项议题（插件化/知识库/记忆/Dream/上下文管理/工具调用/沙箱/MCP/ACP/A2A/Skill/证据/模型）全摊开敲定，落 `docs/design/architecture.md`；新增 ADR-0005（插件边界）/0006（协议栈）/0007（记忆-Dream 分层）。核心：薄内核+扩展点注册表、MCP 向下/ACP 向上/A2A 不做、记忆四层 + Dream 后置到 M3 之后。
-- 2026-11-30：HR-08 拍板（AU-08）——auriga 长期定位 = RSI AI Agent（递归自我改进），确立为"最重要的一点"；正式 PRD 落 `docs/prd/PRD.md`，bayjf PRD 初稿 / DISCUSSIONS §10 同步。
-- 2026-11-30：M0 首版草稿（AU-06）——bayjf `Tier0-auriga-M0-参考研究-2026-11-30.md`（深读 Aider/Gemini CLI；结构扫描 pi/codex/dsh/agnes/hermes）；采纳借鉴点 + license 归属落 `docs/references/borrowed-design-points.md`。关键发现：建议在 ADR-0003 补"重复内容检测器"护栏。
-- 2026-11-30：M1 四条 loop 决策固化 ADR（AU-05）——`docs/decisions/` 新建 ADR 索引 + ADR-0001（全量回喂）/ ADR-0002（串行 tool call，协议预留并行）/ ADR-0003（MAX_TURNS=50，可配置）/ ADR-0004（输出截断 8K，留头尾，可配置）。
-- 2026-11-30：参考仓就位（AU-07）。9 个开源 harness 全部 fork 到 `bayernjf/` 并克隆到 `/Users/jiangfeng/000mycodes-fork`（Pi、Hermes、DSH、AGH、OpenCode、Codex、Gemini CLI、Aider、OpenClaw）；Claude Code 公开壳仓单独克隆；台账见 bayjf `docs/tier0/Tier0-auriga-参考项目清单-2026-11-30.md`。
-- 2026-11-30：建文档骨架——工程文档 `docs/{prd,design,decisions,iteration,references}/`（git 追踪，`.gitkeep` 占位）；个人素材 `materials/{zh,en}/`（`.gitignore` 已加 `materials/`，不追踪）。
-- 2026-11-30：HR-02/03/04/05 拍板 + PRD 初稿落 bayjf（`docs/tier0/Tier0-auriga-PRD-初稿-2026-11-30.md`）。M1 立项，M0 参考研究先行。
-- 2026-11-30：建仓。git init + 骨架 + 惯例（AGENTS/README/handoff/package/tsconfig/ci）；GitHub public `bayernjf/auriga`（默认分支 main，工作分支 dev）。M1 未开工。
+- 2026-12-05（AU-56）：宿主接入 H3（会话、注入、多轮）落地，分支 `feature/au-56-sessions`（基线 `dev`=`origin/dev`=`3116744`，未推送、未合入 `dev`）。H3-1 会话存储 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`（`d607617`）；H3-2 CLI 续接 `--session-id` / `--resume <uuid>` / `--continue`，`-p --json` 增 `sessionId` 与 `usage`（`f41d9bf`）；H3-3 ACP `session/list` / `load` / `resume` / `close` / `delete`（`a8dfd43`）；H3-4 模型配置项 `configOptions` + `session/set_config_option`，每会话独立适配器（`d616804`）；H3-5 MCP 注入 `--mcp-config` + ACP `mcpServers`，`env` 透传与脱敏、`mcp__<server>__<tool>` 命名空间、不遮蔽内置工具（`e61e817`）；H3-6 `--model`（`34aad99`）；H3-8/9/10 关闭 MCP 子进程、`contextWindowTokens` 才有 `usage_update`、环境变量原样透传（`64360f8`）；H3-7 `--output-format stream-json`（每行 `{sessionId, update}`，末行 `{sessionId, stopReason, usage}`）与 `--input-format stream-json`（stdin 每行一轮，末轮决定退出码）（`cb44c3b`）；H3-11 文档与素材。验证门 typecheck + **65 文件 / 555 项全绿** + build，Node 20.20.2 / 22.23.1 / 24.22.2 均通过。实现要点：update 映射抽到 `src/host/update.ts` 供 ACP 与 print 共用，print 路径动态 import 以免启动即加载 SDK；`--input-format stream-json` 与 goal / `--resume` / `--continue` 冲突退出 2（本实现自定的范围取舍，待 owner 认可）。`acp-tck` 未重跑。详见 `docs/iteration/2026-12-05-au-56.md`。滚出最旧一条变更（AU-52）到 `docs/handoff-archive-2026-12-05-h.md`。
+- 2026-12-05（合并推送）：owner 授权后把 AU-51 → AU-52 → H1 → H2 四条分支推到 `origin`（`76828e3` / `73a2d64` / `a4c7377` / `b571153`），并把 `dev` 从 `665d99d` 快进到 `b571153`（45 个提交，线性叠放、无 merge commit）。合并后实测 typecheck + 56 文件 / **471 项全绿** + build，Node 20.20.2 / 22.23.1 / 24.22.2 三版本均过。PR #29（`dev → main`）的 diff 随之扩大，仍 OPEN、MERGEABLE；`main` 未动。滚出最旧一条变更（AU-51）到 `docs/handoff-archive-2026-12-05-g.md`。未改代码。
+- 2026-12-05（AU-54）：宿主接入 H1 命令行基线落地（分支 `feature/au-54-cli-baseline`，叠在 AU-52 之上，未推送、未合入 `dev`）——① `-p` 失败非零退出（0 成功 / 1 运行未正常结束 / 2 用法或配置错误）；② 认 `--`，之后的 token 一律当提示词；③ `--output-format text|json`（`stream-json` 指向 H3），`--json` 保留为独立别名，两者不一致时退出 2；④ `--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`，其他取值退出 2；⑤ `auriga doctor` 逐项检查 Node / 模型配置来源与 endpoint（不打印 token）/ 会话目录可写，有失败退出 1；⑥ 包可发布（`files: ["dist"]` + `prepack`，`private` 留到 H6），顺带修掉「基线 eval 集在 import 期读仓库文件」导致装包后任何命令崩溃；⑦ CI 矩阵 Node 20 / 22 / 24，`engines` 按实测下调到 `>=20.3.0`；⑧ 修掉测试并发重建 `dist/` 的偶发失败（改为 globalSetup 只构建一次）。验证门 53 文件 / 404 项，Node 20.20.2 / 22.23.1 / 24.22.2 均通过；9 条验收实测 8 条成立，验收 ② 的字面命令需补 `--json`（待 owner 认可）。详见 `docs/iteration/2026-12-05-au-54.md`。
+- 2026-12-05（交接核对）：为下一会话核对仓库与 PR 状态并落交接快照——`dev`=`origin/dev`=`665d99d`（工作区干净）、`origin/main`=`06b859b`、PR #29（`dev → main`）仍 OPEN 且 CLEAN、`feature/au-51-eval-runs`=`76828e3`（领先 `origin/dev` 8 个提交）、`feature/au-52-host-integration`=`749cc17`（叠 11 个提交、14 文件 +1358/−20、无 `src/` 与 `tests/` 改动、未推送）；分支 tip 与 AU-51 tip 实跑验证门均为 48 文件 / 364 项全绿。修掉「2026-12-06 开工」的口径（owner 于 2026-12-05 授权开工，H1 / AU-54 起）。新增 `docs/iteration/2026-12-05-host-integration-handoff.md`（仓库与 PR 快照、起手命令、本机环境坑、口径与未核对项）。未改代码。
+- 2026-12-05（AU-53）：HR-09 方案定稿与落地排期——owner 确认方案并授权排期。设计文档重写为详尽版（active）：讨论脉络、代码事实、ACP v1 精确字段与映射、权限流程、会话语义、hooks 配置、调用方影响；更正 9 处（权限接口本就可等待、走 hub 时没有文本流、插件 hooks 没接到 loop、ACP `mcpServers[].env` 是数组、`session/new` 没有 `models` 等）。ADR-0009 改 Accepted，PRD 的 HR-09 标为已拍板。新建落地排期 `docs/design/12-host-integration-rollout.md`：H1（12-06）→ H2（12-07～08，RSI 支线 AU-60 并行）→ H3（12-09～11）→ H4 ∥ H5（12-12）→ H6（12-13 起），三个发布航班。新增 AU-60（RSI 支线）、AU-61 / AU-62（待 owner：许可证、npm 发布授权与包名，截止 12-12）。随后 owner 拍板 npm 公开发布（包名 `@bayjf/auriga`，AU-62 结项），许可证暂不定（AU-61 继续 open）。未改代码。详见 `docs/iteration/2026-12-05-au-53.md`。

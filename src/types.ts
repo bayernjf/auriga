@@ -31,11 +31,20 @@ export interface ToolResult {
 
 export type TerminationReason = "completed" | "max_turns" | "loop_detected" | "error" | "aborted";
 
+/** Token accounting reported by the provider; absent when unsupported. */
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface Termination {
   reason: TerminationReason;
   turns: number;
   lastOutput: string;
   artifactPath?: string;
+  /** Token totals across the run, when the provider reported usage. */
+  usage?: TokenUsage;
 }
 
 export interface ToolContext {

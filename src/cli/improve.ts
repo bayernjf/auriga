@@ -2,7 +2,9 @@ import { classifyFailure, type FailureAnalysis } from "../analysis/failure.js";
 import type { ImprovementProposal, ProposalGenerator } from "../analysis/improvement.js";
 import type { Reviewer } from "../approval/gate.js";
 import type { EvalDiff, RunCase } from "../eval/runner.js";
+import type { EvalJudgement } from "../eval/verdict.js";
 import type { EvalCase } from "../eval/eval-set.js";
+import type { CostPolicy } from "../eval/verdict.js";
 import type { ImprovementBudget } from "../improvement/budget.js";
 import { DefaultImprovementPipeline, type ImprovementPipeline } from "../improvement/pipeline.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
@@ -31,6 +33,8 @@ export interface ImproveOptions {
   budget: ImprovementBudget;
   /** Flow to run; defaults to the built-in propose → eval → review pipeline. */
   pipeline?: ImprovementPipeline;
+  /** Cost tolerance for the A/B verdict; defaults to DEFAULT_COST_POLICY. */
+  costPolicy?: CostPolicy;
 }
 
 export interface ImproveResult {
@@ -38,6 +42,8 @@ export interface ImproveResult {
   /** Present only when the loop ran (a failure was classified). */
   proposal?: ImprovementProposal;
   diff?: EvalDiff;
+  /** Present with `diff`; absent when the loop was skipped. */
+  judgement?: EvalJudgement;
   approved: boolean;
   /** Version applied when approved; absent when rejected or skipped. */
   appliedVersion?: number;
@@ -69,12 +75,14 @@ export async function runImprove(options: ImproveOptions): Promise<ImproveResult
     budget: options.budget,
     prompt: options.prompt,
     ...(options.strategy !== undefined ? { strategy: options.strategy } : {}),
+    ...(options.costPolicy !== undefined ? { costPolicy: options.costPolicy } : {}),
   });
 
   const result: ImproveResult = {
     failure,
     proposal: outcome.proposal,
     diff: outcome.diff,
+    judgement: outcome.judgement,
     approved: outcome.approval.decision === "approved",
     promptAfter: options.prompt.current(),
   };

@@ -1,5 +1,6 @@
 import type { ImprovementProposal } from "../analysis/improvement.js";
 import type { EvalDiff } from "../eval/runner.js";
+import { DEFAULT_COST_POLICY, formatJudgement, judgeEvalDiff, type CostPolicy } from "../eval/verdict.js";
 import type { Approval, Reviewer } from "./gate.js";
 
 /**
@@ -38,8 +39,12 @@ export function interactiveReviewer(ask: Ask, reviewerName = "owner"): Reviewer 
   };
 }
 
-/** Human-readable proposal + A/B diff, also asserted directly in tests. */
-export function formatReview(proposal: ImprovementProposal, diff: EvalDiff): string {
+/** Human-readable proposal + A/B diff + verdict, also asserted directly in tests. */
+export function formatReview(
+  proposal: ImprovementProposal,
+  diff: EvalDiff,
+  costPolicy: CostPolicy = DEFAULT_COST_POLICY,
+): string {
   const evidence = proposal.from.evidence.map((e) => `  - ${e}`).join("\n");
   return [
     "Improvement proposal:",
@@ -58,6 +63,8 @@ export function formatReview(proposal: ImprovementProposal, diff: EvalDiff): str
     `  passRateDelta: ${diff.passRateDelta}`,
     `  turnsDelta: ${diff.turnsDelta}`,
     `  elapsedMsDelta: ${diff.elapsedMsDelta}`,
+    "",
+    formatJudgement(judgeEvalDiff(diff, costPolicy)),
     "",
     "Approve and apply this proposal? (y/n): ",
   ].join("\n");

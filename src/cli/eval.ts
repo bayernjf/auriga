@@ -1,0 +1,525 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { FileEventLog } from "../log/file-event-log.js";
+import { loadEvalSet } from "../eval/load.js";
+import {
+  compareEval,
+  estimateSpread,
+  runEvalSet,
+  type EvalResult,
+  type EvalRun,
+  type EvalSample,
+  type EvalSummary,
+  type RunCase,
+} from "../eval/runner.js";
+import { addUsage } from "../model/usage.js";
+import { formatJudgement, judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
+import type { LogEvent } from "../log/events.js";
+import type { Termination, TokenUsage } from "../types.js";
+
+/**
+ * `auriga --eval` — run an eval set against a real model and report pass rate
+ * plus turn/time/token cost.
+ *
+ * Each case runs as a child `auriga -p` process in its own workspace. That is
+ * what makes a per-case timeout real: the runner aborts the case and this
+ * process kills the child, instead of leaving an in-process loop running in the
+ * background after the verdict was already recorded.
+ */
+
+export interface EvalRunOptions {
+  /** Path to the built CLI entry (`dist/cli.js`). */
+  cliEntry: string;
+  /** Directory for per-case event logs. */
+  logDir: string;
+  maxTurns: number;
+  dangerLevel: number;
+  maxOutputTokens?: number;
+  compress?: number;
+  modelConfig?: string;
+  nodeBin?: string;
+}
+
+/** Child argv for one case; exported so the wiring is unit-testable. */
+export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: string, logFile: string): string[] {
+  const argv = [
+    opts.cliEntry,
+    "-p",
+    "-C",
+    workspace,
+    "--danger-level",
+    String(opts.dangerLevel),
+    "--max-turns",
+    String(opts.maxTurns),
+    "--log-file",
+    logFile,
+  ];
+  if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
+  if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
+  if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  // A goal may start with a dash; the separator keeps it out of option parsing.
+  argv.push("--", goal);
+  return argv;
+}
+
+function lastTermination(events: LogEvent[]): Termination | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type === "termination") return e.term;
+  }
+  return undefined;
+}
+
+function usageFromEvents(events: LogEvent[]): EvalRun["usage"] {
+  const all = events.flatMap((e) => (e.type === "usage" ? [e.usage] : []));
+  return all.length > 0 ? all.reduce(addUsage) : undefined;
+}
+
+/** Read one child's event log back into an EvalRun; never throws. */
+export function readChildRun(logFile: string, elapsedMs: number, exitCode: number | null, stderr: string): EvalRun {
+  const stderrTail = stderr ? ` | stderr: ${stderr.slice(-300)}` : "";
+  try {
+    if (!existsSync(logFile)) {
+      throw new Error(`no log written at ${logFile}`);
+    }
+    const events = [...FileEventLog.load(logFile).events];
+    const term = lastTermination(events) ?? {
+      reason: "error",
+      turns: 0,
+      lastOutput: `no termination event in ${basename(logFile)} (exit ${exitCode})${stderrTail}`,
+    };
+    const usage = usageFromEvents(events) ?? term.usage;
+    return { term, events, elapsedMs, ...(usage !== undefined ? { usage } : {}) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      term: {
+        reason: "error",
+        turns: 0,
+        lastOutput: `log unreadable (exit ${exitCode}): ${message}${stderrTail}`,
+      },
+      events: [],
+      elapsedMs,
+    };
+  }
+}
+
+/** Spawn one child run per case; an abort signal kills the child. */
+export function buildEvalRun(opts: EvalRunOptions): RunCase {
+  return async (goal, workspace, signal) => {
+    mkdirSync(opts.logDir, { recursive: true });
+    const logFile = join(opts.logDir, `${basename(workspace)}.jsonl`);
+    const started = Date.now();
+    const child = spawn(opts.nodeBin ?? process.execPath, evalChildArgv(opts, goal, workspace, logFile), {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    child.stdout.on("data", () => undefined); // drain so the child never blocks on a full pipe
+
+    const kill = (): void => {
+      child.kill("SIGKILL");
+    };
+    if (signal) {
+      if (signal.aborted) kill();
+      else signal.addEventListener("abort", kill, { once: true });
+    }
+    const exitCode = await new Promise<number | null>((resolve) => {
+      child.on("error", () => resolve(null));
+      child.on("close", (code) => resolve(code));
+    });
+    if (signal) signal.removeEventListener("abort", kill);
+
+    return readChildRun(logFile, Date.now() - started, exitCode, stderr);
+  };
+}
+
+/** How a run was configured; a baseline is only reproducible next to its settings. */
+export interface EvalRunSettings {
+  maxTurns: number;
+  dangerLevel: number;
+  retries: number;
+  /** Samples per case. */
+  runs: number;
+  timeoutMs?: number;
+  compress?: number;
+}
+
+/** One case on one side of a comparison. */
+export interface CaseSide {
+  passed: boolean;
+  /** Mean over the side's samples. */
+  turns: number;
+  elapsedMs: number;
+  usage?: TokenUsage;
+  /** Share of samples that passed; present when the case was sampled more than once. */
+  passRate?: number;
+  /** Samples behind these numbers. */
+  runs: number;
+}
+
+/** One case on both sides of a comparison. */
+export interface CaseComparison {
+  caseName: string;
+  /** Present when the baseline run has this case. */
+  baseline?: CaseSide;
+  /** Present when the candidate run has this case. */
+  candidate?: CaseSide;
+  turnsDelta?: number;
+  elapsedMsDelta?: number;
+  /** Present only when both sides reported usage. */
+  tokensDelta?: number;
+}
+
+/** A run judged against a report saved by `--eval-out`. */
+export interface EvalComparison {
+  /** Set path recorded in the baseline report. */
+  baselineSet: string;
+  judgement: EvalJudgement;
+  /** Baseline order first, then the cases that only exist in the candidate. */
+  cases: CaseComparison[];
+  /** Set when the two runs do not cover the same cases, so their totals compare different sets. */
+  warning?: string;
+}
+
+/** The recorded fields of one result or sample. */
+function sampleFields(s: EvalSample): Record<string, unknown> {
+  return {
+    passed: s.passed,
+    reason: s.reason ?? null,
+    turns: s.turns,
+    elapsedMs: s.elapsedMs,
+    attempts: s.attempts,
+    timedOut: s.timedOut,
+    ...(s.usage !== undefined ? { usage: s.usage } : {}),
+    ...(s.lastOutput !== undefined ? { lastOutput: s.lastOutput } : {}),
+  };
+}
+
+function resultFields(r: EvalResult): Record<string, unknown> {
+  return {
+    caseName: r.caseName,
+    ...sampleFields(r),
+    ...(r.passRate !== undefined ? { passRate: r.passRate } : {}),
+    ...(r.samples !== undefined ? { samples: r.samples.map(sampleFields) } : {}),
+  };
+}
+
+/**
+ * Machine-readable report; stable field order so diffs between runs are
+ * readable. `spread`, `settings` and `compare` are written only when there is
+ * something to say, so a plain run keeps the shape it had before they existed.
+ * A sampled case also carries its pass rate and its samples.
+ */
+export function formatEvalReport(
+  setPath: string,
+  summary: EvalSummary,
+  extra: { settings?: EvalRunSettings; compare?: EvalComparison } = {},
+): string {
+  const spread = estimateSpread(summary);
+  return `${JSON.stringify(
+    {
+      set: setPath,
+      passRate: summary.passRate,
+      totalTurns: summary.totalTurns,
+      totalElapsedMs: summary.totalElapsedMs,
+      ...(summary.totalUsage !== undefined ? { totalUsage: summary.totalUsage } : {}),
+      results: summary.results.map(resultFields),
+      ...(spread !== undefined ? { spread } : {}),
+      ...(extra.settings !== undefined ? { settings: extra.settings } : {}),
+      ...(extra.compare !== undefined ? { compare: extra.compare } : {}),
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+/** Settings block for the report, taken from the same options the run used. */
+export function evalRunSettings(
+  run: EvalRunOptions,
+  suite: { caseTimeoutMs?: number; retries?: number; runs?: number },
+): EvalRunSettings {
+  return {
+    maxTurns: run.maxTurns,
+    dangerLevel: run.dangerLevel,
+    retries: suite.retries ?? 0,
+    runs: suite.runs ?? 1,
+    ...(suite.caseTimeoutMs !== undefined ? { timeoutMs: suite.caseTimeoutMs } : {}),
+    ...(run.compress !== undefined ? { compress: run.compress } : {}),
+  };
+}
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+function nonNegativeNumber(x: unknown, where: string): number {
+  if (typeof x !== "number" || !Number.isFinite(x) || x < 0) {
+    throw new Error(`${where}: expected a non-negative number`);
+  }
+  return x;
+}
+
+function readUsage(x: unknown, where: string): TokenUsage | undefined {
+  if (x === undefined || x === null) return undefined;
+  if (!isRecord(x)) throw new Error(`${where}: expected a token usage object`);
+  return {
+    promptTokens: nonNegativeNumber(x.promptTokens, `${where}.promptTokens`),
+    completionTokens: nonNegativeNumber(x.completionTokens, `${where}.completionTokens`),
+    totalTokens: nonNegativeNumber(x.totalTokens, `${where}.totalTokens`),
+  };
+}
+
+/** Validate the recorded fields of one result or sample; `at` names its location. */
+function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
+  if (typeof r.passed !== "boolean") throw new Error(`${at}.passed: expected a boolean`);
+  const usage = readUsage(r.usage, `${at}.usage`);
+  return {
+    passed: r.passed,
+    turns: nonNegativeNumber(r.turns, `${at}.turns`),
+    elapsedMs: nonNegativeNumber(r.elapsedMs, `${at}.elapsedMs`),
+    // Absent in a hand-written baseline: a case that was never retried.
+    attempts: typeof r.attempts === "number" && r.attempts >= 1 ? Math.floor(r.attempts) : 1,
+    timedOut: r.timedOut === true,
+    ...(typeof r.reason === "string" ? { reason: r.reason } : {}),
+    ...(typeof r.lastOutput === "string" ? { lastOutput: r.lastOutput } : {}),
+    ...(usage !== undefined ? { usage } : {}),
+  };
+}
+
+/** Read the document behind a report: its summary plus the set path it names. */
+function parseReportDocument(text: string, where: string): { set: string; summary: EvalSummary } {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${where}: not valid JSON (${err instanceof Error ? err.message : String(err)})`);
+  }
+  if (!isRecord(data)) throw new Error(`${where}: expected an object`);
+  if (!Array.isArray(data.results)) throw new Error(`${where}.results: expected an array`);
+
+  const results: EvalResult[] = data.results.map((r, i): EvalResult => {
+    const at = `${where}.results[${i}]`;
+    if (!isRecord(r)) throw new Error(`${at}: expected an object`);
+    if (typeof r.caseName !== "string" || r.caseName.length === 0) {
+      throw new Error(`${at}.caseName: expected a non-empty string`);
+    }
+    const result: EvalResult = { caseName: r.caseName, ...parseSampleFields(r, at) };
+    if (r.samples !== undefined && r.samples !== null) {
+      if (!Array.isArray(r.samples) || r.samples.length < 2) {
+        throw new Error(`${at}.samples: expected at least two samples`);
+      }
+      const samples = r.samples.map((s, j) => {
+        const sampleAt = `${at}.samples[${j}]`;
+        if (!isRecord(s)) throw new Error(`${sampleAt}: expected an object`);
+        return parseSampleFields(s, sampleAt);
+      });
+      result.samples = samples;
+      // A report without the per-case rate still has the count behind it.
+      if (r.passRate === undefined || r.passRate === null) {
+        result.passRate = samples.filter((s) => s.passed).length / samples.length;
+      }
+    }
+    if (r.passRate !== undefined && r.passRate !== null) {
+      const rate = nonNegativeNumber(r.passRate, `${at}.passRate`);
+      if (rate > 1) throw new Error(`${at}.passRate: expected a number between 0 and 1`);
+      result.passRate = rate;
+    }
+    return result;
+  });
+
+  const summary: EvalSummary = {
+    passRate: nonNegativeNumber(data.passRate, `${where}.passRate`),
+    totalTurns: nonNegativeNumber(data.totalTurns, `${where}.totalTurns`),
+    totalElapsedMs: nonNegativeNumber(data.totalElapsedMs, `${where}.totalElapsedMs`),
+    results,
+  };
+  const totalUsage = readUsage(data.totalUsage, `${where}.totalUsage`);
+  if (totalUsage !== undefined) summary.totalUsage = totalUsage;
+  return { set: typeof data.set === "string" ? data.set : "(unknown)", summary };
+}
+
+/**
+ * Read a report written by `--eval-out` back into a summary. Every malformed
+ * part fails with its location: a baseline that is quietly misread would judge
+ * a candidate against numbers that never happened.
+ */
+export function parseEvalReport(text: string, where = "eval report"): EvalSummary {
+  return parseReportDocument(text, where).summary;
+}
+
+/** Load a saved report to judge a run against. */
+export function loadEvalReport(path: string): { set: string; summary: EvalSummary } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    throw new Error(`eval baseline ${path}: not readable (${err instanceof Error ? err.message : String(err)})`);
+  }
+  return parseReportDocument(text, `eval baseline ${path}`);
+}
+
+function sideOf(r: EvalResult): CaseSide {
+  return {
+    passed: r.passed,
+    turns: r.turns,
+    elapsedMs: r.elapsedMs,
+    ...(r.usage !== undefined ? { usage: r.usage } : {}),
+    ...(r.passRate !== undefined ? { passRate: r.passRate } : {}),
+    runs: r.samples?.length ?? 1,
+  };
+}
+
+/** One decimal, like the means the case numbers are made of. */
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** Judge a run against a saved baseline: totals decide, cases show where the difference is. */
+export function compareEvalRuns(
+  baselineSet: string,
+  baseline: EvalSummary,
+  candidate: EvalSummary,
+  policy?: CostPolicy,
+): EvalComparison {
+  const judgement = judgeEvalDiff(compareEval(baseline, candidate), policy);
+  const baseByName = new Map(baseline.results.map((r) => [r.caseName, r]));
+  const candByName = new Map(candidate.results.map((r) => [r.caseName, r]));
+  const names = [
+    ...baseline.results.map((r) => r.caseName),
+    ...candidate.results.map((r) => r.caseName).filter((n) => !baseByName.has(n)),
+  ];
+  const cases: CaseComparison[] = names.map((caseName): CaseComparison => {
+    const b = baseByName.get(caseName);
+    const c = candByName.get(caseName);
+    const tokensDelta = b?.usage && c?.usage ? c.usage.totalTokens - b.usage.totalTokens : undefined;
+    return {
+      caseName,
+      ...(b ? { baseline: sideOf(b) } : {}),
+      ...(c ? { candidate: sideOf(c) } : {}),
+      ...(b && c ? { turnsDelta: round1(c.turns - b.turns), elapsedMsDelta: c.elapsedMs - b.elapsedMs } : {}),
+      ...(tokensDelta !== undefined ? { tokensDelta } : {}),
+    };
+  });
+  const sameCases = cases.every((c) => c.baseline !== undefined && c.candidate !== undefined);
+  return {
+    baselineSet,
+    judgement,
+    cases,
+    ...(sameCases ? {} : { warning: "the two runs do not cover the same cases, so their totals compare different sets" }),
+  };
+}
+
+function delta(n: number, unit = ""): string {
+  if (n === 0) return "(=)";
+  return `(${n > 0 ? "+" : ""}${n}${unit})`;
+}
+
+/** PASS/FAIL for a single sample; "4/5 pass" when the case was sampled. */
+function status(side: CaseSide): string {
+  if (side.passRate === undefined) return side.passed ? "PASS" : "FAIL";
+  return `${Math.round(side.passRate * side.runs)}/${side.runs} pass`;
+}
+
+function caseLine(c: CaseComparison): string {
+  if (!c.baseline || !c.candidate) return `  ${c.caseName}: only in ${c.baseline ? "baseline" : "candidate"}`;
+  const b = c.baseline;
+  const r = c.candidate;
+  const parts = [`${status(b)}→${status(r)}`];
+  parts.push(`turns ${b.turns}→${r.turns} ${delta(c.turnsDelta ?? 0)}`);
+  parts.push(`time ${b.elapsedMs}ms→${r.elapsedMs}ms ${delta(c.elapsedMsDelta ?? 0, "ms")}`);
+  if (c.tokensDelta !== undefined && b.usage && r.usage) {
+    parts.push(`tokens ${b.usage.totalTokens}→${r.usage.totalTokens} ${delta(c.tokensDelta)}`);
+  }
+  return `  ${c.caseName}: ${parts.join("  ")}`;
+}
+
+/** Human-readable comparison for the progress channel; the verdict block is the judgement's. */
+export function formatEvalComparison(comparison: EvalComparison): string {
+  const lines = [`[eval] compared with ${comparison.baselineSet}`, formatJudgement(comparison.judgement)];
+  for (const c of comparison.cases) lines.push(caseLine(c));
+  if (comparison.warning) lines.push(`  ! ${comparison.warning}`);
+  return lines.join("\n");
+}
+
+/** Write the report where `--eval-out` points, creating the directory: the same bytes as stdout. */
+export function writeEvalReport(path: string, report: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, report, "utf8");
+}
+
+export interface EvalOutcome {
+  report: string;
+  /** Present when the run was judged against a baseline. */
+  comparison?: EvalComparison;
+  exitCode: number;
+}
+
+/**
+ * Turn a finished run into its report and exit code. The exit code still only
+ * says whether cases passed; a cost regression with every case green is exit 0
+ * and shows up in the comparison.
+ */
+export function finishEvalRun(
+  setPath: string,
+  summary: EvalSummary,
+  options: { settings: EvalRunSettings; baseline?: { set: string; summary: EvalSummary } },
+): EvalOutcome {
+  const comparison = options.baseline
+    ? compareEvalRuns(options.baseline.set, options.baseline.summary, summary)
+    : undefined;
+  return {
+    report: formatEvalReport(setPath, summary, { settings: options.settings, ...(comparison ? { compare: comparison } : {}) }),
+    ...(comparison ? { comparison } : {}),
+    exitCode: evalExitCode(summary),
+  };
+}
+
+/** Any case that did not pass — including a timeout — makes the command fail. */
+export function evalExitCode(summary: EvalSummary): number {
+  return summary.results.every((r) => r.passed) ? 0 : 1;
+}
+
+export interface EvalCommandOptions {
+  setPath: string;
+  repo?: string;
+  linkDirs?: string[];
+  caseTimeoutMs?: number;
+  retries?: number;
+  /** Samples per case (default 1). */
+  runs?: number;
+  run: EvalRunOptions;
+  /** Progress line sink (stderr in the CLI): one line per sample and one per case. */
+  onProgress?: (line: string) => void;
+}
+
+/** Load a set, run it, and return the summary. */
+export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSummary> {
+  const cases = loadEvalSet(options.setPath);
+  const suiteOptions: Parameters<typeof runEvalSet>[2] = {
+    ...(options.repo !== undefined
+      ? { repo: { path: options.repo, ...(options.linkDirs ? { linkDirs: options.linkDirs } : {}) } }
+      : {}),
+    ...(options.caseTimeoutMs !== undefined ? { caseTimeoutMs: options.caseTimeoutMs } : {}),
+    ...(options.retries !== undefined ? { retries: options.retries } : {}),
+    ...(options.runs !== undefined ? { runs: options.runs } : {}),
+    ...(options.onProgress !== undefined
+      ? {
+          onResult: (r) =>
+            options.onProgress?.(
+              `[eval] ${r.passed ? "PASS" : "FAIL"} ${r.caseName} reason=${r.reason ?? "?"} turns=${r.turns} elapsed=${r.elapsedMs}ms attempts=${r.attempts}` +
+                `${r.timedOut ? " (timed out)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}` +
+                `${r.passRate !== undefined ? ` passRate=${r.passRate}` : ""}`,
+            ),
+          onSample: (x) =>
+            options.onProgress?.(
+              `[eval]   ${x.caseName} sample ${x.run}/${x.runs} ${x.passed ? "PASS" : "FAIL"} turns=${x.turns} elapsed=${x.elapsedMs}ms attempts=${x.attempts}` +
+                `${x.timedOut ? " (timed out)" : ""}${x.usage ? ` tokens=${x.usage.totalTokens}` : ""}`,
+            ),
+        }
+      : {}),
+  };
+  const run = buildEvalRun(options.run);
+  return runEvalSet(cases, run, suiteOptions);
+}

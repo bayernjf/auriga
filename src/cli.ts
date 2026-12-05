@@ -1,27 +1,29 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
+import { Readable, Writable } from "node:stream";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
-import { MapPluginHost } from "./plugin/host.js";
-import { registerPlugins } from "./plugin/load.js";
-import { builtinToolsPlugin } from "./plugins/builtin-tools.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
-import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
-import { resolveModel } from "./model/config.js";
+import { ModelHubAdapter, fetchHubCatalog, type ModelHubConfig } from "./model/hub.js";
+import { resolveModel, type ModelResolution } from "./model/config.js";
+import type { ModelCatalog, ModelOption } from "./model/catalog.js";
+import { loadMcpConfig } from "./mcp/config.js";
+import type { McpServerEntry } from "./mcp/config.js";
+import { closeMcpServers, connectMcpServers } from "./mcp/load.js";
+import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import { InMemoryEventLog } from "./log/event-log.js";
-import { CompressingAssembler } from "./context/compression.js";
-import { ModelSummarizer } from "./model/summarizer.js";
 import type { ModelAdapter } from "./model/adapter.js";
-import type { Message } from "./types.js";
+import type { Message, Termination } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
-import { BASELINE_EVAL_SET } from "./eval/eval-set.js";
+import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
 import type { ImprovementBudget } from "./improvement/budget.js";
@@ -31,20 +33,31 @@ import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
+import {
+  evalRunSettings,
+  finishEvalRun,
+  formatEvalComparison,
+  loadEvalReport,
+  runEvalSuite,
+  writeEvalReport,
+} from "./cli/eval.js";
 import { loadSkills } from "./skill/load.js";
-import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
-import { DangerLevelPermission } from "./permission/danger-level.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
-import { makeMemoryPlugin } from "./memory/plugin.js";
+import { buildRegistry, buildRuntime } from "./host/runtime.js";
+import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
+import { exitCodeForReason } from "./cli/exit.js";
+import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import type { DangerLevel } from "./types.js";
 
-const AURIGA_VERSION: string = (JSON.parse(
+const PKG = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as { version: string }).version;
+) as { version: string; engines?: { node?: string } };
+const AURIGA_VERSION: string = PKG.version;
+const NODE_ENGINES: string = PKG.engines?.node ?? "";
 
 function helpText(): string {
   return `auriga ${AURIGA_VERSION} — model + tool loop in your terminal
@@ -53,6 +66,8 @@ Usage:
   auriga [options] "<goal>"
   auriga --improve --log-file <failed-run.jsonl> [options]
   auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
+  auriga --eval <set.json> [--eval-repo <repo>] [options]
+  auriga doctor [--model-config <path>]
 
 Run:
   -p, --print              Non-interactive; stdout is only the result
@@ -60,7 +75,12 @@ Run:
   --max-turns <n>          Turn cap (default: 50)
   --max-output-tokens <n>  Tool output cap (default: 8000)
   --danger-level <0-3>     Maximum allowed tool danger (default: 3)
-  --resume                 Resume from --log-file
+  --dangerously-skip-permissions  Same as --danger-level 3
+  --permission-mode <mode> default (keep the current level) | bypassPermissions (same as --danger-level 3)
+  --resume                 Resume from --log-file (re-runs unfinished tool calls)
+  --resume <uuid>          Continue a stored session with a new goal
+  --continue               Continue the most recent session of this directory
+  --session-id <uuid>      Create the session under this id (default: a random UUID)
   --mock                   Explicitly run the scripted demo without a model
 
 Model:
@@ -69,6 +89,7 @@ Model:
                            MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME
 
 Output:
+  --output-format <fmt>    text (default) | json; --json is an alias for json
   --json                   Machine-readable result on stdout
   --progress               Tool progress on stderr
   --verbose                Progress plus tool settle details on stderr
@@ -78,25 +99,44 @@ Context and improvement:
   --prompt-file <path>     Versioned prompt JSON (default: .auriga/prompt.json)
   --memory-file <path>     Semantic memory JSONL
   --skills <dirs>          Comma-separated skill directories
+  --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
-  --log-file <path>        Event log JSONL
+  --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
   --dream                  Review run logs into semantic memory
   --log-dir <dir>          Batch logs for --dream
 
+Eval (runs each case against a real model, reports pass rate + cost):
+  --eval <path>            Eval set JSON to run
+  --eval-repo <path>       Run each case in a git worktree of this repo
+  --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
+  --eval-timeout <ms>      Per-case wall-clock cap (default: none)
+  --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
+  --eval-runs <n>          Sample each case n times and report the spread (default: 1)
+  --eval-out <path>        Also write the JSON report to a file
+  --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
+
 Help:
   -h, --help               Show this help
   --version                Print version
+
+Doctor:
+  doctor                   Check Node, model config and session dir; exits 1 if a check fails
 
 Examples:
   auriga "inspect this repo and write a marker file"
   auriga -p --json "summarize the failing tests"
   auriga --improve --log-file .auriga/runs/failed.jsonl
   auriga --dream --log-dir .auriga/runs --danger-level 1
+  auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
+    --eval-timeout 1800000 --eval-retries 1
+  auriga --eval evals/hard.json --eval-out .auriga/baseline.json
+  auriga --eval evals/hard.json --eval-compare .auriga/baseline.json
+  auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json
 
-Docs: README.md  ·  Exit 0 success, 2 invalid usage or configuration.
+Docs: README.md  ·  Exit 0 success, 1 run did not finish normally, 2 invalid usage or configuration.
 `;
 }
 
@@ -134,33 +174,80 @@ function demoScript(): Message[] {
   ];
 }
 
-function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
+function modelSource(args: CliArgs): ModelResolution {
   const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
+  if (args.model === undefined) return resolved;
+  // Rewriting the model of a scripted demo would only lie about which model
+  // answered, so a run without real credentials is refused (design §9.4).
+  if (resolved.kind === "mock") {
+    throw new Error("--model needs a real model configuration");
+  }
+  return { ...resolved, model: args.model };
+}
 
+/** One adapter for one session; `value` overrides the configured model. */
+function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   if (resolved.kind === "hub") {
     const hubConfig: ModelHubConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
-    if (resolved.model !== undefined) hubConfig.model = resolved.model;
-    return { model: new ModelHubAdapter(hubConfig), usingMock: false };
+    const model = value ?? resolved.model;
+    if (model !== undefined) hubConfig.model = model;
+    if (resolved.requestTimeoutMs !== undefined) hubConfig.requestTimeoutMs = resolved.requestTimeoutMs;
+    return new ModelHubAdapter(hubConfig);
   }
 
   if (resolved.kind === "openai") {
+    const timeout = resolved.requestTimeoutMs;
+    return new OpenAIAdapter({
+      baseUrl: resolved.baseUrl,
+      apiKey: resolved.apiKey,
+      model: value ?? resolved.model,
+      ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+    });
+  }
+
+  return new MockAdapter(demoScript());
+}
+
+/**
+ * The `model` config option an ACP session offers (design §7.9): the hub
+ * catalog when it answers, the configured model alone when it does not.
+ */
+function modelCatalog(resolved: ModelResolution): ModelCatalog {
+  const only = (value: string): { current: string; options: ModelOption[] } => ({
+    current: value,
+    options: [{ value, name: value }],
+  });
+
+  if (resolved.kind === "hub") {
+    const base = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     return {
-      model: new OpenAIAdapter({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey, model: resolved.model }),
-      usingMock: false,
+      load: async () => {
+        try {
+          const models = await fetchHubCatalog(base);
+          const primary = models.find((entry) => entry.role === "primary") ?? models[0];
+          if (!primary) return only(resolved.model ?? "default");
+          const options = models.map((entry) => {
+            const value = entry.alias ?? entry.model;
+            return { value, name: value };
+          });
+          const current = resolved.model ?? primary.alias ?? primary.model;
+          // A configured model the catalog does not list stays selectable, or
+          // the client would be stuck with a value it cannot see.
+          const known = options.some((option) => option.value === current);
+          return { current, options: known ? options : [{ value: current, name: current }, ...options] };
+        } catch {
+          return only(resolved.model ?? "default");
+        }
+      },
+      make: (value) => adapterFor(resolved, value),
     };
   }
 
-  return { model: new MockAdapter(demoScript()), usingMock: true };
-}
+  if (resolved.kind === "openai") {
+    return { load: async () => only(resolved.model), make: (value) => adapterFor(resolved, value) };
+  }
 
-function makeRegistry(skills: Skill[] = [], memory?: SemanticMemoryStore): MapToolRegistry {
-  const registry = new MapToolRegistry();
-  const host = new MapPluginHost(registry);
-  const plugins = [builtinToolsPlugin];
-  if (skills.length > 0) plugins.push(makeSkillPlugin(skills));
-  if (memory) plugins.push(makeMemoryPlugin(memory));
-  registerPlugins(plugins, host);
-  return registry;
+  return { load: async () => only("mock"), make: () => adapterFor(resolved) };
 }
 
 /**
@@ -350,7 +437,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
   }
 
   const prompt = loadPromptFile(args.promptFile);
-  const cases = args.evalSet ? loadEvalSet(args.evalSet) : BASELINE_EVAL_SET;
+  const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
   const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
   const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const makeRun = makeEvalRun(model, registry, config);
@@ -430,6 +517,164 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
   }
 }
 
+/**
+ * Run an eval set end to end. Each case runs as a child `auriga -p` process in
+ * its own workspace, so a per-case timeout can actually kill the run.
+ */
+async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+  if (usingMock) {
+    process.stderr.write(
+      "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
+        `${modelSetupHint()}\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+  const setPath = args.eval!;
+  const logDir = args.logDir ?? join(args.cwd ?? process.cwd(), ".auriga", "eval-logs");
+  const run = {
+    // This module *is* the built CLI entry, so the child runs the same file.
+    cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
+    logDir,
+    maxTurns: args.maxTurns,
+    dangerLevel: args.dangerLevel ?? 3,
+    ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+    ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+  };
+  const suite = {
+    setPath,
+    run,
+    ...(args.evalRepo !== undefined ? { repo: args.evalRepo } : {}),
+    ...(args.evalLinkDirs !== undefined ? { linkDirs: args.evalLinkDirs } : {}),
+    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
+    ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
+    onProgress: (line: string) => process.stderr.write(`${line}\n`),
+  };
+  try {
+    // Read the baseline before the run spends anything on the model.
+    const baseline = args.evalCompare ? loadEvalReport(args.evalCompare) : undefined;
+    const summary = await runEvalSuite(suite);
+    const outcome = finishEvalRun(setPath, summary, {
+      settings: evalRunSettings(run, suite),
+      ...(baseline ? { baseline } : {}),
+    });
+    process.stdout.write(outcome.report);
+    if (outcome.comparison) process.stderr.write(`${formatEvalComparison(outcome.comparison)}\n`);
+    process.exitCode = outcome.exitCode;
+    // Last, so a path that cannot be written never costs the stdout report.
+    if (args.evalOut) writeEvalReport(args.evalOut, outcome.report);
+  } catch (err) {
+    process.stderr.write(`[eval] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+  }
+}
+
+async function loadConfiguredSkills(args: CliArgs): Promise<Skill[]> {
+  if (!args.skillDirs || args.skillDirs.length === 0) return [];
+  const result = await loadSkills(args.skillDirs);
+  for (const f of result.failures) {
+    process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
+  }
+  return result.skills;
+}
+
+/** One goal per stdin line: `{"type":"user","message":{"role":"user","content":"…"}}`. */
+async function* streamJsonGoals(): AsyncGenerator<string> {
+  const lines = createInterface({ input: process.stdin });
+  for await (const line of lines) {
+    const text = line.trim();
+    if (!text) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error(`--input-format stream-json: not valid JSON: ${text}`);
+    }
+    const record = parsed as { type?: unknown; message?: { content?: unknown } };
+    if (record?.type !== "user" || typeof record.message?.content !== "string") {
+      throw new Error(
+        '--input-format stream-json: expected {"type":"user","message":{"role":"user","content":"…"}}',
+      );
+    }
+    yield record.message.content;
+  }
+}
+
+/** Read `--mcp-config`; a config problem is a usage error, not a warning. */
+function mcpEntriesFor(args: CliArgs): McpServerEntry[] | null {
+  if (!args.mcpConfig) return [];
+  try {
+    return loadMcpConfig(args.mcpConfig);
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+    return null;
+  }
+}
+
+/**
+ * Serve ACP over stdio. Nothing but ACP messages may reach stdout, so every
+ * diagnostic here goes to stderr.
+ */
+async function runAcpCommand(args: CliArgs): Promise<void> {
+  const skills = await loadConfiguredSkills(args);
+  const memory = args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+  const mcpEntries = mcpEntriesFor(args);
+  if (!mcpEntries) return;
+
+  let resolved: ModelResolution;
+  try {
+    resolved = modelSource(args);
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const usingMock = resolved.kind === "mock";
+  // Same rule as --print: an editor must not receive a scripted demo it did
+  // not ask for, because a demo writes files and reports a finished turn.
+  if (usingMock && !args.mock) {
+    process.stderr.write(
+      "no real model configured; refusing to serve the scripted demo over ACP.\n" +
+        `${modelSetupHint()}\n` +
+        "Or pass --mock to run the demo deliberately.\n",
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  // Loaded here rather than at startup: the SDK is only needed to serve ACP,
+  // and every other command should start without paying for it.
+  const { serveAcp } = await import("./host/acp/server.js");
+  const connection = serveAcp(
+    {
+      version: AURIGA_VERSION,
+      // A scripted demo is not a credential, so it does not count as configured.
+      modelConfigured: !usingMock,
+      modelSetupHint: modelSetupHint(),
+      modelCatalog: modelCatalog(resolved),
+      // The editor is the approval surface (H2-5 asks the client above this
+      // level), so the baseline here is read-only.
+      dangerLevel: (args.dangerLevel ?? 0) as DangerLevel,
+      maxTurns: args.maxTurns,
+      maxOutputTokens: args.maxOutputTokens,
+      systemPrompt: loadPromptFile(args.promptFile).current(),
+      ...(skills.length > 0 ? { skills } : {}),
+      ...(memory ? { memory } : {}),
+      ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
+      // Only a configured context window lets the host report usage_update.
+      ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
+        ? { contextWindowTokens: resolved.contextWindowTokens }
+        : {}),
+    },
+    Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
+    Writable.toWeb(process.stdout),
+  );
+  await connection.closed;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.version) {
@@ -445,34 +690,130 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  if (!args.goal && !args.resume && !args.improve && !args.dream) {
+  if (args.usageError) {
+    process.stderr.write(`${args.usageError}\nRun "auriga --help" for supported flags.\n`);
+    process.exitCode = 2;
+    return;
+  }
+  if (args.json && args.outputFormat !== undefined && args.outputFormat !== "json") {
+    process.stderr.write(`--json conflicts with --output-format ${args.outputFormat}.\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const streamJson = args.outputFormat === "stream-json";
+  const inputStreamJson = args.inputFormat === "stream-json";
+  if (inputStreamJson) {
+    // Every turn comes from stdin, on one session, so a goal on the command
+    // line or a resume flag would only contradict it.
+    if (args.goal) {
+      process.stderr.write("--input-format stream-json takes its goals from stdin; drop the goal argument.\n");
+      process.exitCode = 2;
+      return;
+    }
+    if (args.resume || args.resumeId !== undefined || args.continueLast) {
+      process.stderr.write("--input-format stream-json cannot be combined with --resume or --continue.\n");
+      process.exitCode = 2;
+      return;
+    }
+  }
+  if (args.sessionId !== undefined) {
+    if (args.logFile !== undefined) {
+      process.stderr.write("--session-id cannot be combined with --log-file: a session is its own log file.\n");
+      process.exitCode = 2;
+      return;
+    }
+    if (args.resume || args.resumeId !== undefined || args.continueLast) {
+      process.stderr.write("--session-id cannot be combined with --resume or --continue: it names a new session.\n");
+      process.exitCode = 2;
+      return;
+    }
+    if (!isSessionId(args.sessionId)) {
+      process.stderr.write(`--session-id must be a UUID: ${args.sessionId}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+  if (args.resumeId !== undefined && args.logFile !== undefined) {
+    process.stderr.write("--resume <uuid> cannot be combined with --log-file: the session file is the log.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.continueLast && args.logFile !== undefined) {
+    process.stderr.write("--continue cannot be combined with --log-file: it continues a stored session.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.continueLast && (args.resume || args.resumeId !== undefined)) {
+    process.stderr.write("--continue cannot be combined with --resume: pick one session to continue.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.resume && args.logFile === undefined) {
+    process.stderr.write("--resume requires --log-file PATH; to continue a stored session use --resume <uuid> or --continue.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if ((args.resumeId !== undefined || args.continueLast) && !args.goal) {
+    process.stderr.write("--resume <uuid> and --continue need a goal to run on the session.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.command === "doctor") {
+    const report = runDoctor({
+      engines: NODE_ENGINES,
+      ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    });
+    if (args.acpCheck) {
+      const check = await acpSelfCheck({ entry: process.argv[1] ?? "" });
+      report.checks.push(check);
+      if (check.status === "fail") report.exitCode = 1;
+    }
+    process.stdout.write(formatDoctorReport(report));
+    process.exitCode = report.exitCode;
+    return;
+  }
+  if (args.command === "acp") {
+    await runAcpCommand(args);
+    return;
+  }
+  if (args.command === "update") {
+    process.stderr.write("auriga update is not available yet (it arrives with H6).\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson) {
     printHelp(true);
     process.exitCode = 2;
     return;
   }
-  const isPrint = args.nonInteractive || args.json;
+  const jsonOutput = args.json || args.outputFormat === "json";
+  // A machine-readable stream is never an interactive prompt.
+  const isPrint = args.nonInteractive || jsonOutput || streamJson || inputStreamJson;
+  const mcpEntries = mcpEntriesFor(args);
+  if (!mcpEntries) return;
 
-  const skills: Skill[] = [];
-  const skillFailures: { dir: string; error: string }[] = [];
-  if (args.skillDirs && args.skillDirs.length > 0) {
-    const result = await loadSkills(args.skillDirs);
-    skills.push(...result.skills);
-    skillFailures.push(...result.failures);
-  }
-  for (const f of skillFailures) {
-    process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
-  }
+  const skills = await loadConfiguredSkills(args);
 
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
-  const registry = makeRegistry(skills, memory);
-  const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
+  const registry = buildRegistry({
+    ...(skills.length > 0 ? { skills } : {}),
+    ...(memory ? { memory } : {}),
+  });
   let model: ModelAdapter;
   let usingMock: boolean;
+  let resolvedSource: ModelResolution;
   try {
-    ({ model, usingMock } = makeModel(args));
+    resolvedSource = modelSource(args);
+    model = adapterFor(resolvedSource);
+    usingMock = resolvedSource.kind === "mock";
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
+    return;
+  }
+
+  if (args.eval) {
+    await runEvalCommand(args, usingMock);
     return;
   }
 
@@ -500,61 +841,172 @@ async function main(): Promise<void> {
     return;
   }
 
-  const baseAssembler = new FullReplayAssembler(loadPromptFile(args.promptFile).current(), skills);
-  const assembler = args.compress && !usingMock
-    ? new CompressingAssembler(baseAssembler, {
-        maxMessages: args.compress,
-        keepMessages: Math.max(1, Math.floor(args.compress / 2)),
-        summarizer: new ModelSummarizer(model),
-      })
-    : baseAssembler;
   const dangerLevel: DangerLevel = (args.dangerLevel ?? 3) as DangerLevel;
-  const deps: LoopDeps = {
-    assembler,
+  const runtime = buildRuntime({
+    cwd: args.cwd ?? process.cwd(),
+    maxTurns: args.maxTurns,
+    maxOutputTokens: args.maxOutputTokens,
+    dangerLevel,
     model,
-    registry,
-    executor: new DefaultToolExecutor(registry, config.maxOutputTokens, new DangerLevelPermission(dangerLevel)),
-    config,
-  };
-  if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
-
-  const progress = (args.progress || args.verbose) && !args.quiet;
-  if (progress) {
-    const started = Date.now();
-    const shownHints = new Set<string>();
-    process.stderr.write(`[progress] start cwd=${config.cwd} maxTurns=${config.maxTurns}\n`);
-    deps.onToolStart = (call) => {
-      process.stderr.write(`[progress] ${Date.now() - started}ms tool → ${call.name}\n`);
+    systemPrompt: loadPromptFile(args.promptFile).current(),
+    ...(skills.length > 0 ? { skills } : {}),
+    ...(memory ? { memory } : {}),
+    ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+  });
+  const { config } = runtime;
+  // MCP tools join the session's own registry, so a tool call reaches them the
+  // same way it reaches a built-in.
+  const mcpClients = await connectMcpServers(new MapPluginHost(runtime.registry), mcpEntries);
+  try {
+    const deps: LoopDeps = {
+      assembler: runtime.assembler,
+      model: runtime.model,
+      registry: runtime.registry,
+      executor: runtime.executor,
+      config,
     };
-    deps.onToolSettle = (call, result) => {
-      process.stderr.write(`[progress] ${Date.now() - started}ms ${result.ok ? "✓" : "✗"} ${call.name}\n`);
-      if (!result.ok) {
-        const hint = permissionHint(result.error ?? "", dangerLevel);
-        if (hint && !shownHints.has(hint)) {
-          shownHints.add(hint);
-          process.stderr.write(`${hint}\n`);
-        }
+    if (args.verify) deps.verifyCommand = args.verify;
+    // One source for the event log: --log-file, a stored session, or a new one.
+    let sessionId: string | undefined;
+    if (args.logFile) {
+      deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
+    } else if (args.resumeId !== undefined || args.continueLast) {
+      const store = new SessionStore({ cwd: config.cwd });
+      const id = args.resumeId ?? store.latest()?.sessionId;
+      if (id === undefined) {
+        process.stderr.write(`--continue: no session to continue in ${store.cwd}\n`);
+        process.exitCode = 2;
+        return;
       }
-    };
-  }
-
-  if (isPrint) {
-    const term = args.resume ? await resumeAgentLoop(deps) : await runAgentLoop(args.goal, deps);
-    if (args.json) {
-      process.stdout.write(`${JSON.stringify({
-        reason: term.reason,
-        turns: term.turns,
-        lastOutput: term.lastOutput,
-        logFile: args.logFile ?? null,
-      })}\n`);
+      try {
+        deps.log = store.load(id);
+      } catch (err) {
+        // A session of another workspace is not resumed here: its tools would
+        // run in the wrong directory. Say where it lives instead.
+        const elsewhere = store.listAll().find((entry) => entry.sessionId === id);
+        const hint = elsewhere?.cwd ? ` (it belongs to ${elsewhere.cwd}; rerun with -C ${elsewhere.cwd})` : "";
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}${hint}\n`);
+        process.exitCode = 2;
+        return;
+      }
+      sessionId = id;
     } else {
-      process.stdout.write(`${term.lastOutput}\n`);
+      // Every run is a session: without --log-file it lands in the session
+      // directory, so `--resume <id>` and an ACP session/load can pick it up.
+      const store = new SessionStore({ cwd: config.cwd });
+      try {
+        const created = store.create(args.sessionId);
+        deps.log = created.log;
+        sessionId = created.id;
+      } catch (err) {
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+        process.exitCode = 2;
+        return;
+      }
     }
-    if (!args.quiet && !args.json) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
-    return;
-  }
 
-  await runInteractive(args.goal, deps, usingMock, dangerLevel);
+    // `--output-format stream-json` writes the very payloads an editor receives,
+    // one JSON object per line (design §8.3). The mapper is imported here so an
+    // ordinary run still starts without loading the ACP SDK.
+    const baseLog = deps.log;
+    let stopReasonForTerm: ((term: Termination) => string) | undefined;
+    if (streamJson && baseLog) {
+      const [{ updateFor }, { stopReasonFor }, { tapLog }] = await Promise.all([
+        import("./host/update.js"),
+        import("./host/acp/map.js"),
+        import("./host/stream.js"),
+      ]);
+      stopReasonForTerm = stopReasonFor;
+      const previousText = new Map<string, string>();
+      const contextWindow = resolvedSource.kind === "mock" ? undefined : resolvedSource.contextWindowTokens;
+      const tapped = tapLog(baseLog, (event) => {
+        const update = updateFor(event, config.cwd, previousText, contextWindow);
+        if (update) process.stdout.write(`${JSON.stringify({ sessionId: sessionId ?? null, update })}\n`);
+      });
+      deps.log = tapped.log;
+      deps.onDelta = tapped.onDelta;
+    }
+
+    const progress = (args.progress || args.verbose) && !args.quiet;
+    if (progress) {
+      const started = Date.now();
+      const shownHints = new Set<string>();
+      process.stderr.write(`[progress] start cwd=${config.cwd} maxTurns=${config.maxTurns}\n`);
+      deps.onToolStart = (call) => {
+        process.stderr.write(`[progress] ${Date.now() - started}ms tool → ${call.name}\n`);
+      };
+      deps.onToolSettle = (call, result) => {
+        process.stderr.write(`[progress] ${Date.now() - started}ms ${result.ok ? "✓" : "✗"} ${call.name}\n`);
+        if (!result.ok) {
+          const hint = permissionHint(result.error ?? "", dangerLevel);
+          if (hint && !shownHints.has(hint)) {
+            shownHints.add(hint);
+            process.stderr.write(`${hint}\n`);
+          }
+        }
+      };
+    }
+
+    if (isPrint) {
+      const report = (term: Termination): void => {
+        if (streamJson) {
+          // The stream ends with the turn's outcome, the way a prompt response does.
+          process.stdout.write(`${JSON.stringify({
+            sessionId: sessionId ?? null,
+            stopReason: stopReasonForTerm ? stopReasonForTerm(term) : term.reason,
+            usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          })}\n`);
+        } else if (jsonOutput) {
+          process.stdout.write(`${JSON.stringify({
+            reason: term.reason,
+            turns: term.turns,
+            lastOutput: term.lastOutput,
+            logFile: args.logFile ?? null,
+            sessionId: sessionId ?? null,
+            usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          })}\n`);
+        } else {
+          process.stdout.write(`${term.lastOutput}\n`);
+        }
+      };
+
+      if (inputStreamJson) {
+        // One turn per stdin line on the same session; the last turn decides
+        // the exit code, and closing stdin ends the run.
+        let last: Termination | undefined;
+        try {
+          for await (const goal of streamJsonGoals()) {
+            last = await runAgentLoop(goal, deps);
+            report(last);
+          }
+        } catch (err) {
+          process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+          process.exitCode = 2;
+          return;
+        }
+        process.exitCode = last ? exitCodeForReason(last.reason) : 0;
+        return;
+      }
+
+      const term = args.resume
+        ? await resumeAgentLoop(deps)
+        : args.resumeId !== undefined || args.continueLast
+          ? await resumeAgentLoop(deps, args.goal)
+          : await runAgentLoop(args.goal, deps);
+      report(term);
+      if (!args.quiet && !jsonOutput && !streamJson) {
+        process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
+      }
+      // A supervising process decides success from the exit code, not from stdout.
+      process.exitCode = exitCodeForReason(term.reason);
+      return;
+    }
+
+    await runInteractive(args.goal, deps, usingMock, dangerLevel);
+  } finally {
+    // The run is over: its MCP children must not outlive the session.
+    await closeMcpServers(mcpClients);
+  }
 }
 
 void main();

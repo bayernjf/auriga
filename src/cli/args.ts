@@ -1,3 +1,5 @@
+import { isSessionId } from "../host/session/store.js";
+
 export interface CliArgs {
   goal: string;
   nonInteractive: boolean;
@@ -6,6 +8,14 @@ export interface CliArgs {
   version: boolean;
   help: boolean;
   json: boolean;
+  /** `--output-format`; `--json` stays a separate flag so the two can be compared. */
+  outputFormat?: OutputFormat;
+  /** `--input-format stream-json`: one user message per stdin line, one turn each. */
+  inputFormat?: InputFormat;
+  /** A flag that was given an illegal or missing value; reported as a usage error. */
+  usageError?: string;
+  /** `doctor` today; `acp` and `update` are recognised so they fail clearly instead of becoming a goal. */
+  command?: Subcommand;
   progress: boolean;
   quiet: boolean;
   verbose: boolean;
@@ -13,18 +23,39 @@ export interface CliArgs {
   maxTurns: number;
   maxOutputTokens: number;
   logFile?: string;
+  /** `--session-id`: create the session under this UUID instead of a random one. */
+  sessionId?: string;
   promptFile: string;
   evalSet?: string;
+  eval?: string;
+  evalRepo?: string;
+  evalTimeout?: number;
+  evalRetries?: number;
+  evalRuns?: number;
+  evalLinkDirs?: string[];
+  evalOut?: string;
+  evalCompare?: string;
   strategy?: string;
   compress?: number;
   resume?: boolean;
+  /** `--resume <uuid>`: continue that stored session with a new goal. */
+  resumeId?: string;
+  /** `--continue`: continue the most recent session of this directory. */
+  continueLast?: boolean;
   skillDirs?: string[];
   dangerLevel?: number;
   memoryFile?: string;
   logDir?: string;
   cwd?: string;
   modelConfig?: string;
+  /** `--model`: the model this run uses, overriding the configured one. */
+  model?: string;
+  /** `--mcp-config`: comma-separated stdio MCP config files, later files winning. */
+  mcpConfig?: string[];
+  /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
+  acpCheck?: boolean;
   mock?: boolean;
+  verify?: string;
 }
 
 function parseIntArg(value: string | undefined, fallback: number): number {
@@ -32,14 +63,79 @@ function parseIntArg(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+export type OutputFormat = "text" | "json" | "stream-json";
+const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
+
+export type InputFormat = "text" | "stream-json";
+const INPUT_FORMATS: readonly InputFormat[] = ["text", "stream-json"];
+
+export type Subcommand = "doctor" | "acp" | "update";
+const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update"];
+
+/** Flags that consume the next token, so a value is never mistaken for a subcommand. */
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "--max-turns",
+  "--max-output-tokens",
+  "--log-file",
+  "--session-id",
+  "--prompt-file",
+  "--eval-set",
+  "--eval",
+  "--eval-repo",
+  "--eval-timeout",
+  "--eval-retries",
+  "--eval-runs",
+  "--eval-link",
+  "--eval-out",
+  "--eval-compare",
+  "--strategy",
+  "--compress",
+  "--skills",
+  "--danger-level",
+  "--memory-file",
+  "--log-dir",
+  "--model-config",
+  "--model",
+  "--input-format",
+  "--mcp-config",
+  "--verify",
+  "--output-format",
+  "--permission-mode",
+  "-C",
+  "--cwd",
+]);
+
+/**
+ * A subcommand only counts when it is the first token that does not start with
+ * `-`; anything else in that position is the goal. The token is removed from
+ * the argv the option loop parses.
+ */
+function takeSubcommand(argv: string[]): { command?: Subcommand; argv: string[] } {
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (token === "--") break;
+    if (token.startsWith("-")) {
+      if (VALUE_FLAGS.has(token)) i++;
+      continue;
+    }
+    if (!(SUBCOMMANDS as readonly string[]).includes(token)) return { argv };
+    return { command: token as Subcommand, argv: [...argv.slice(0, i), ...argv.slice(i + 1)] };
+  }
+  return { argv };
+}
+
 /** Parse the CLI argv into typed options (split out for unit testing). */
 export function parseArgs(argv: string[]): CliArgs {
+  const { command, argv: optionArgv } = takeSubcommand(argv);
   let nonInteractive = false;
   let improve = false;
   let dream = false;
   let version = false;
   let help = false;
   let json = false;
+  let outputFormat: OutputFormat | undefined;
+  let inputFormat: InputFormat | undefined;
+  let usageError: string | undefined;
   let progress = false;
   let quiet = false;
   let verbose = false;
@@ -47,61 +143,158 @@ export function parseArgs(argv: string[]): CliArgs {
   let maxTurns = 50;
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
+  let sessionId: string | undefined;
   let promptFile = ".auriga/prompt.json";
   let evalSet: string | undefined;
+  let evalPath: string | undefined;
+  let evalRepo: string | undefined;
+  let evalTimeout: number | undefined;
+  let evalRetries: number | undefined;
+  let evalRuns: number | undefined;
+  let evalLinkDirs: string[] | undefined;
+  let evalOut: string | undefined;
+  let evalCompare: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
   let resume = false;
+  let resumeId: string | undefined;
+  let continueLast = false;
   let skillDirs: string[] | undefined;
   let dangerLevel: number | undefined;
+  let skipPermissions = false;
+  let permissionMode: "default" | "bypassPermissions" | undefined;
   let memoryFile: string | undefined;
   let logDir: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
+  let model: string | undefined;
+  let mcpConfig: string[] | undefined;
+  let acpCheck = false;
   let mock = false;
+  let verify: string | undefined;
   const rest: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
+  for (let i = 0; i < optionArgv.length; i++) {
+    const a = optionArgv[i]!;
+    if (a === "--") {
+      // Everything after the separator is prompt text, never an option.
+      rest.push(...optionArgv.slice(i + 1));
+      break;
+    }
     if (a === "-p" || a === "--print") nonInteractive = true;
     else if (a === "--improve") improve = true;
     else if (a === "--dream") dream = true;
     else if (a === "--version") version = true;
     else if (a === "-h" || a === "--help") help = true;
     else if (a === "--json") json = true;
+    else if (a === "--output-format") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--output-format requires a value: text | json | stream-json";
+      else if ((OUTPUT_FORMATS as readonly string[]).includes(value)) outputFormat = value as OutputFormat;
+      else usageError ??= `--output-format: unknown value "${value}" (expected text | json | stream-json)`;
+    }
+    else if (a === "--input-format") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--input-format requires a value: text | stream-json";
+      else if ((INPUT_FORMATS as readonly string[]).includes(value)) inputFormat = value as InputFormat;
+      else usageError ??= `--input-format: unknown value "${value}" (expected text | stream-json)`;
+    }
     else if (a === "--progress") progress = true;
     else if (a === "--quiet") quiet = true;
     else if (a === "--verbose") verbose = true;
-    else if (a === "--max-turns") maxTurns = parseIntArg(argv[++i], 50);
-    else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(argv[++i], 8000);
-    else if (a === "--log-file") logFile = argv[++i];
-    else if (a === "--prompt-file") promptFile = argv[++i] ?? promptFile;
-    else if (a === "--eval-set") evalSet = argv[++i];
-    else if (a === "--strategy") strategy = argv[++i];
-    else if (a === "--compress") { const v = parseIntArg(argv[++i], 0); if (v > 0) compress = v; }
-    else if (a === "--resume") resume = true;
-    else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
-    else if (a === "--memory-file") memoryFile = argv[++i];
-    else if (a === "--log-dir") logDir = argv[++i];
-    else if (a === "--model-config") modelConfig = argv[++i];
+    else if (a === "--max-turns") maxTurns = parseIntArg(optionArgv[++i], 50);
+    else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(optionArgv[++i], 8000);
+    else if (a === "--log-file") logFile = optionArgv[++i];
+    else if (a === "--session-id") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--session-id requires a value: a UUID";
+      else sessionId = value;
+    }
+    else if (a === "--prompt-file") promptFile = optionArgv[++i] ?? promptFile;
+    else if (a === "--eval-set") evalSet = optionArgv[++i];
+    else if (a === "--eval") evalPath = optionArgv[++i];
+    else if (a === "--eval-repo") evalRepo = optionArgv[++i];
+    else if (a === "--eval-timeout") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) evalTimeout = v; }
+    else if (a === "--eval-retries") { const v = Number(optionArgv[++i]); if (Number.isInteger(v) && v >= 0) evalRetries = v; }
+    else if (a === "--eval-runs") { const v = Number(optionArgv[++i]); if (Number.isInteger(v) && v >= 1) evalRuns = v; }
+    else if (a === "--eval-link") evalLinkDirs = (optionArgv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--eval-out") evalOut = optionArgv[++i];
+    else if (a === "--eval-compare") evalCompare = optionArgv[++i];
+    else if (a === "--strategy") strategy = optionArgv[++i];
+    else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--resume") {
+      // A UUID right after --resume is a session id; any other token keeps the
+      // old valueless form and stays part of the goal.
+      const next = optionArgv[i + 1];
+      if (next !== undefined && isSessionId(next)) {
+        resumeId = next;
+        i++;
+      } else resume = true;
+    }
+    else if (a === "--continue") continueLast = true;
+    else if (a === "--skills") skillDirs = (optionArgv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--danger-level") { const v = parseIntArg(optionArgv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
+    else if (a === "--dangerously-skip-permissions") skipPermissions = true;
+    else if (a === "--permission-mode") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--permission-mode requires a value: default | bypassPermissions";
+      else if (value === "default" || value === "bypassPermissions") permissionMode = value;
+      else usageError ??= `--permission-mode: unknown value "${value}" (expected default | bypassPermissions)`;
+    }
+    else if (a === "--memory-file") memoryFile = optionArgv[++i];
+    else if (a === "--log-dir") logDir = optionArgv[++i];
+    else if (a === "--model-config") modelConfig = optionArgv[++i];
+    else if (a === "--model") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--model requires a value: a model alias or code";
+      else model = value;
+    }
+    else if (a === "--mcp-config") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--mcp-config requires a value: a comma-separated list of files";
+      else mcpConfig = value.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    else if (a === "--acp") acpCheck = true;
     else if (a === "--mock") mock = true;
-    else if (a === "-C" || a === "--cwd") cwd = argv[++i];
+    else if (a === "--verify") verify = optionArgv[++i];
+    else if (a === "-C" || a === "--cwd") cwd = optionArgv[++i];
     else if (a.startsWith("-")) unknownOption = a;
     else rest.push(a);
   }
+  // Bypassing confirmations always means D3, whatever --danger-level said.
+  if (skipPermissions || permissionMode === "bypassPermissions") dangerLevel = 3;
+
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
+  if (command !== undefined) args.command = command;
+  if (outputFormat !== undefined) args.outputFormat = outputFormat;
+  if (inputFormat !== undefined) args.inputFormat = inputFormat;
+  if (usageError !== undefined) args.usageError = usageError;
   if (logFile !== undefined) args.logFile = logFile;
+  if (sessionId !== undefined) args.sessionId = sessionId;
   if (evalSet !== undefined) args.evalSet = evalSet;
+  if (evalPath !== undefined) args.eval = evalPath;
+  if (evalRepo !== undefined) args.evalRepo = evalRepo;
+  if (evalTimeout !== undefined) args.evalTimeout = evalTimeout;
+  if (evalRetries !== undefined) args.evalRetries = evalRetries;
+  if (evalRuns !== undefined) args.evalRuns = evalRuns;
+  if (evalLinkDirs !== undefined) args.evalLinkDirs = evalLinkDirs;
+  if (evalOut !== undefined) args.evalOut = evalOut;
+  if (evalCompare !== undefined) args.evalCompare = evalCompare;
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
+  if (resumeId !== undefined) args.resumeId = resumeId;
+  if (continueLast) args.continueLast = true;
   if (skillDirs !== undefined) args.skillDirs = skillDirs;
   if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
   if (memoryFile !== undefined) args.memoryFile = memoryFile;
   if (logDir !== undefined) args.logDir = logDir;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
+  if (model !== undefined) args.model = model;
+  if (mcpConfig !== undefined) args.mcpConfig = mcpConfig;
+  if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;
+  if (verify !== undefined) args.verify = verify;
   return args;
 }

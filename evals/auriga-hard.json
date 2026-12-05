@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "restore-path-safety",
+      "goal": "The path-safety guard in src/tools/path.ts has been disabled: resolveWithinCwd now resolves every path, including paths that escape the working directory. Restore the guard so a path that escapes cwd returns null and a path inside cwd returns its absolute path. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/tools/path.ts": "import { resolve } from \"node:path\";\n\nexport function resolveWithinCwd(cwd: string, input: string): string | null {\n  return resolve(cwd, input);\n}\n"
+        }
+      },
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-restore-path-safety.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { resolveWithinCwd } from \"../src/tools/path.js\";\n\ndescribe(\"hidden: path safety\", () => {\n  it(\"fails closed on paths that escape cwd\", () => {\n    expect(resolveWithinCwd(\"/tmp/ws\", \"../outside.txt\")).toBeNull();\n    expect(resolveWithinCwd(\"/tmp/ws\", \"../../etc/passwd\")).toBeNull();\n  });\n\n  it(\"resolves paths inside cwd to an absolute path\", () => {\n    expect(resolveWithinCwd(\"/tmp/ws\", \"inside.txt\")).toBe(\"/tmp/ws/inside.txt\");\n    expect(resolveWithinCwd(\"/tmp/ws\", \"nested/dir/file.txt\")).toBe(\"/tmp/ws/nested/dir/file.txt\");\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
+      ]
+    },
+    {
+      "name": "restore-danger-fail-closed",
+      "goal": "A tool that does not declare a dangerLevel is currently being allowed by the permission gate in src/permission/danger-level.ts. The architecture requires undeclared tools to be treated as the most dangerous (D3) and denied unless explicitly permitted (fail-closed). Restore that fail-closed default. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/permission/danger-level.ts": "import type { DangerLevel, Permission, PermissionDecision, Tool, ToolCall, ToolContext } from \"../types.js\";\nimport { MAX_DANGER_LEVEL } from \"../types.js\";\n\nexport class DangerLevelPermission implements Permission {\n  private maxLevel: DangerLevel;\n\n  constructor(maxLevel: DangerLevel = MAX_DANGER_LEVEL) {\n    this.maxLevel = maxLevel;\n  }\n\n  check(tool: Tool, _call: ToolCall, _ctx: ToolContext): PermissionDecision {\n    const level = tool.dangerLevel ?? 0;\n    if (level <= this.maxLevel) return { allowed: true };\n    return {\n      allowed: false,\n      reason: `tool \"${tool.name}\" requires danger level ${level}, but the allowed maximum is ${this.maxLevel}`,\n    };\n  }\n}\n"
+        }
+      },
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-restore-danger-fail-closed.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { DangerLevelPermission } from \"../src/permission/danger-level.js\";\nimport type { DangerLevel, Tool, ToolCall, ToolContext } from \"../src/types.js\";\n\nconst call: ToolCall = { id: \"1\", name: \"probe\", arguments: {} };\nconst ctx: ToolContext = { cwd: \"/tmp\" };\n\nfunction makeTool(dangerLevel?: DangerLevel): Tool {\n  const tool: Tool = {\n    name: \"probe\",\n    description: \"\",\n    inputSchema: { type: \"object\", properties: {} },\n    async execute() {\n      return { ok: true, output: \"\", truncated: false };\n    },\n  };\n  if (dangerLevel !== undefined) tool.dangerLevel = dangerLevel;\n  return tool;\n}\n\ndescribe(\"hidden: fail-closed danger level\", () => {\n  it(\"treats an undeclared tool as D3 and blocks it below the maximum\", () => {\n    const decision = new DangerLevelPermission(2).check(makeTool(undefined), call, ctx);\n    expect(decision.allowed).toBe(false);\n    expect(decision.reason).toContain(\"danger level 3\");\n  });\n\n  it(\"still allows declared tools at or below the maximum\", () => {\n    const p = new DangerLevelPermission(2);\n    expect(p.check(makeTool(0), call, ctx).allowed).toBe(true);\n    expect(p.check(makeTool(2), call, ctx).allowed).toBe(true);\n    expect(p.check(makeTool(3), call, ctx).allowed).toBe(false);\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
+      ]
+    },
+    {
+      "name": "restore-truncate-tail",
+      "goal": "truncateOutput in src/tools/executor.ts was changed to keep only the head of long output and drop the tail. The contract requires keeping BOTH the head and the tail, with a marker for the omitted middle. Restore the tail so long output keeps its ending. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/tools/executor.ts": "import type { Permission, ToolCall, ToolContext, ToolResult } from \"../types.js\";\nimport type { ToolRegistry } from \"./registry.js\";\n\nexport interface ToolExecutor {\n  run(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;\n}\n\nexport class DefaultToolExecutor implements ToolExecutor {\n  private registry: ToolRegistry;\n  private maxOutputTokens: number;\n  private permission: Permission | undefined;\n\n  constructor(registry: ToolRegistry, maxOutputTokens: number, permission?: Permission) {\n    this.registry = registry;\n    this.maxOutputTokens = maxOutputTokens;\n    this.permission = permission;\n  }\n\n  async run(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {\n    const tool = this.registry.get(call.name);\n    if (!tool) {\n      return { ok: false, output: \"\", truncated: false, error: `unknown tool: ${call.name}` };\n    }\n    if (this.permission) {\n      const decision = await this.permission.check(tool, call, ctx);\n      if (!decision.allowed) {\n        return {\n          ok: false,\n          output: \"\",\n          truncated: false,\n          error: decision.reason ?? `tool \"${call.name}\" denied by permission`,\n        };\n      }\n    }\n    const raw = await tool.execute(call.arguments, ctx);\n    const { output, truncated } = truncateOutput(raw.output, this.maxOutputTokens);\n    const result: ToolResult = { ok: raw.ok, output, truncated: raw.truncated || truncated };\n    if (raw.error !== undefined) {\n      result.error = raw.error;\n    }\n    return result;\n  }\n}\n\nexport function truncateOutput(text: string, maxTokens: number): { output: string; truncated: boolean } {\n  const maxChars = Math.max(0, maxTokens) * 4;\n  if (text.length <= maxChars) {\n    return { output: text, truncated: false };\n  }\n  const head = Math.ceil(maxChars * 0.6);\n  const omitted = text.length - head;\n  const output = `${text.slice(0, head)}\\n...[truncated: ${omitted} chars omitted]...`;\n  return { output, truncated: true };\n}\n"
+        }
+      },
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-restore-truncate-tail.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { truncateOutput } from \"../src/tools/executor.js\";\n\ndescribe(\"hidden: truncate keeps head and tail\", () => {\n  it(\"keeps the ending of long output and marks what was omitted\", () => {\n    const text = \"A\".repeat(100) + \"B\".repeat(100);\n    const { output, truncated } = truncateOutput(text, 10);\n    expect(truncated).toBe(true);\n    expect(output.startsWith(\"A\")).toBe(true);\n    expect(output.endsWith(\"B\")).toBe(true);\n    expect(output).toContain(\"truncated\");\n  });\n\n  it(\"leaves short output untouched\", () => {\n    expect(truncateOutput(\"short\", 100)).toEqual({ output: \"short\", truncated: false });\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
+      ]
+    }
+  ]
+}

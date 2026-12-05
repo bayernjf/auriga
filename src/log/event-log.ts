@@ -15,6 +15,14 @@ export interface EventLog {
   pendingEffects(): PendingEffect[];
 }
 
+/**
+ * Stamp a freshly recorded event with the time it enters the log. An event
+ * that already carries `at` is kept as is, so nothing is ever re-dated.
+ */
+export function stampEvent(event: LogEvent, now: number = Date.now()): LogEvent {
+  return event.at === undefined ? { ...event, at: now } : event;
+}
+
 /** In-memory append-only event log (persistence deferred to M4). */
 export class InMemoryEventLog implements EventLog {
   private entries: LogEvent[] = [];
@@ -24,6 +32,15 @@ export class InMemoryEventLog implements EventLog {
   }
 
   append(event: LogEvent): void {
+    this.entries.push(stampEvent(event));
+  }
+
+  /**
+   * Put back an event that was already recorded (file load, compaction,
+   * rotation). Never re-stamps: an old event must keep the time it happened,
+   * or stay undated if the log predates time stamps.
+   */
+  appendRecorded(event: LogEvent): void {
     this.entries.push(event);
   }
 
@@ -45,9 +62,20 @@ export class InMemoryEventLog implements EventLog {
         case "tool_error":
           out.push({ role: "tool", toolCallId: e.call.id, content: e.error });
           break;
+        case "verify": {
+          const ok = e.exitCode === 0;
+          const detail = e.stdout + (e.stderr ? `\n[stderr]\n${e.stderr}` : "");
+          out.push({
+            role: "system",
+            content: `[verify] \`${e.command}\` ${ok ? "passed" : `failed (exit ${e.exitCode})`}.${detail ? `\n${detail}` : ""}`,
+          });
+          break;
+        }
         case "compaction":
           out.push({ role: "system", content: `[compressed summary of ${e.compactedCount} earlier event(s)]\n${e.summary}` });
           break;
+        case "usage":
+        case "model_call":
         case "termination":
           break;
       }
@@ -85,6 +113,7 @@ export function compactLog(log: EventLog, summary: string, keepCount: number): E
   if (cut > 0) {
     child.append({ type: "compaction", summary, compactedCount: cut });
   }
-  for (const e of events.slice(cut)) child.append(e);
+  // Retained events keep the time they were recorded.
+  for (const e of events.slice(cut)) child.appendRecorded(e);
   return child;
 }

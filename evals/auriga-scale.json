@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "compaction-keeps-effects-whole",
+      "goal": "Compacting an event log can silently corrupt a session, in two ways. (1) The model-facing message sequence can end up containing a tool result whose originating assistant tool call is gone; strict OpenAI-compatible gateways reject the next request with `tool_call_id is not found`. (2) A tool_intent whose effect never settled can be dropped, so resumeAgentLoop stops re-running it and the effect is lost. Both compactLog in src/log/event-log.ts and FileEventLog.rotate in src/log/file-event-log.ts cut the log at a raw index; make both of them safe. After compaction: replayMessages() must never contain a tool message whose toolCallId has no preceding assistant message carrying that call, and pendingEffects() must still report every tool_intent that never settled, including ones that were compacted away. Compaction itself must keep working: the summary event stays first, the most recent events stay, the source log stays untouched, and a log that needs no cut stays unchanged. Run npm test to confirm nothing else regressed.",
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-compaction-effects.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { mkdtempSync, rmSync } from \"node:fs\";\nimport { tmpdir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { InMemoryEventLog, compactLog } from \"../src/log/event-log.js\";\nimport { FileEventLog } from \"../src/log/file-event-log.js\";\nimport type { LogEvent } from \"../src/log/events.js\";\nimport type { Message } from \"../src/types.js\";\n\nconst call1 = { id: \"c1\", name: \"write_file\", arguments: { path: \"a.txt\" } };\nconst call2 = { id: \"c2\", name: \"write_file\", arguments: { path: \"b.txt\" } };\n\nfunction seed(append: (e: LogEvent) => void): void {\n  append({ type: \"goal\", message: { role: \"user\", content: \"go\" } });\n  append({ type: \"assistant\", message: { role: \"assistant\", content: \"one\", toolCalls: [call1] } });\n  append({ type: \"tool_intent\", call: call1, effectId: \"e1\" });\n  append({ type: \"tool_settled\", call: call1, effectId: \"e1\", result: { ok: true, output: \"wrote a\", truncated: false } });\n  append({ type: \"assistant\", message: { role: \"assistant\", content: \"two\", toolCalls: [call2] } });\n  append({ type: \"tool_intent\", call: call2, effectId: \"e2\" });\n  append({ type: \"termination\", term: { reason: \"aborted\", turns: 2, lastOutput: \"\" } });\n}\n\n/** Tool results whose originating assistant tool call is missing. */\nfunction orphanToolResults(messages: Message[]): string[] {\n  const seen = new Set<string>();\n  const orphans: string[] = [];\n  for (const m of messages) {\n    for (const c of m.toolCalls ?? []) seen.add(c.id);\n    if (m.role === \"tool\" && m.toolCallId !== undefined && !seen.has(m.toolCallId)) orphans.push(m.toolCallId);\n  }\n  return orphans;\n}\n\ndescribe(\"hidden: compaction keeps effects intact\", () => {\n  it(\"never replays an orphan tool result after compactLog\", () => {\n    const log = new InMemoryEventLog();\n    seed((e) => log.append(e));\n    // A raw cut at index 3 keeps e1's settled result but drops its intent and assistant.\n    const child = compactLog(log, \"sum\", 4);\n    expect(orphanToolResults(child.replayMessages())).toEqual([]);\n    expect(child.replayMessages()[0]?.role).toBe(\"system\");\n    expect(child.replayMessages()[0]?.content).toContain(\"compressed summary\");\n    expect(child.replayMessages().some((m) => m.content === \"two\")).toBe(true);\n  });\n\n  it(\"still reports unsettled effects that were compacted away\", () => {\n    const log = new InMemoryEventLog();\n    seed((e) => log.append(e));\n    // keepCount 1 cuts away e2's intent entirely; resume must still see it.\n    const child = compactLog(log, \"sum\", 1);\n    expect(child.pendingEffects().map((p) => p.effectId)).toEqual([\"e2\"]);\n  });\n\n  it(\"leaves the source log untouched and keeps tool results when nothing is split\", () => {\n    const log = new InMemoryEventLog();\n    seed((e) => log.append(e));\n    const child = compactLog(log, \"sum\", 10);\n    expect(log.events).toHaveLength(7);\n    expect(child.events[0]?.type).not.toBe(\"compaction\");\n    const replayed = child.replayMessages();\n    expect(orphanToolResults(replayed)).toEqual([]);\n    expect(replayed.some((m) => m.role === \"tool\" && m.content === \"wrote a\")).toBe(true);\n  });\n\n  it(\"applies the same guarantees to FileEventLog.rotate\", () => {\n    const dir = mkdtempSync(join(tmpdir(), \"auriga-hidden-rotate-\"));\n    try {\n      const path = join(dir, \"events.jsonl\");\n      const parentPath = join(dir, \"parent.jsonl\");\n      const log = FileEventLog.create(path);\n      seed((e) => log.append(e));\n\n      const orphanChild = log.rotate(\"sum\", 4, parentPath);\n      expect(orphanToolResults(orphanChild.replayMessages())).toEqual([]);\n\n      const pendingChild = log.rotate(\"sum\", 1, join(dir, \"parent2.jsonl\"));\n      expect(pendingChild.pendingEffects().map((p) => p.effectId)).toEqual([\"e2\"]);\n    } finally {\n      rmSync(dir, { recursive: true, force: true });\n    }\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm run typecheck"
+        }
+      ]
+    },
+    {
+      "name": "compression-keeps-tool-pairs-whole",
+      "goal": "CompressingAssembler in src/context/compression.ts splits the message list at a raw index, which can cut an assistant tool call away from its tool result. The compressed sequence then contains a tool message with no matching assistant tool call, or an assistant tool call with no tool result, and strict OpenAI-compatible gateways reject the next request with `tool_call_id is not found`. Fix the boundary so a compressed sequence never contains half a tool-call pair: every tool message must be preceded by an assistant message carrying that toolCallId, and every assistant tool call must be followed by its tool message. Do not fix it by deleting tool calls or tool results — that information must survive. Compression must keep working: over the threshold it still emits exactly one system summary message and keeps the most recent messages last, at or under the threshold it still returns the untouched full replay, and when keepMessages covers the whole list it still skips the summarizer. Run npm test to confirm nothing else regressed.",
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-compression-pairs.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { FullReplayAssembler, type Session } from \"../src/session.js\";\nimport { CompressingAssembler, type Summarizer } from \"../src/context/compression.js\";\nimport type { Message, Tool } from \"../src/types.js\";\n\nconst tool: Tool = {\n  name: \"noop\",\n  description: \"no-op\",\n  inputSchema: { type: \"object\", properties: {} },\n  async execute() {\n    return { ok: true, output: \"\", truncated: false };\n  },\n};\n\nconst summarizer: Summarizer = { async summarize() { return \"SUMMARY\"; } };\n\nconst c1 = { id: \"c1\", name: \"read_file\", arguments: { path: \"a\" } };\nconst c2 = { id: \"c2\", name: \"read_file\", arguments: { path: \"b\" } };\n\nfunction messages(): Message[] {\n  return [\n    { role: \"user\", content: \"goal\" },\n    { role: \"assistant\", content: \"one\", toolCalls: [c1] },\n    { role: \"tool\", toolCallId: \"c1\", content: \"RESULT-1\" },\n    { role: \"assistant\", content: \"two\", toolCalls: [c2] },\n    { role: \"tool\", toolCallId: \"c2\", content: \"RESULT-2\" },\n    { role: \"user\", content: \"next\" },\n  ];\n}\n\nfunction session(msgs: Message[]): Session {\n  return { id: \"s\", config: { maxTurns: 50, maxOutputTokens: 8000, cwd: \"/tmp\" }, messages: msgs, turns: 3 };\n}\n\n/** Both directions of a broken tool-call pair. */\nfunction pairingErrors(out: Message[]): string[] {\n  const errors: string[] = [];\n  const seen = new Set<string>();\n  const answered = new Set<string>();\n  for (const m of out) {\n    for (const c of m.toolCalls ?? []) seen.add(c.id);\n    if (m.role === \"tool\" && m.toolCallId !== undefined) {\n      if (!seen.has(m.toolCallId)) errors.push(`orphan result ${m.toolCallId}`);\n      else answered.add(m.toolCallId);\n    }\n  }\n  for (const id of seen) if (!answered.has(id)) errors.push(`unanswered call ${id}`);\n  return errors;\n}\n\ndescribe(\"hidden: compression keeps tool-call pairs whole\", () => {\n  it(\"never emits a half pair when the cut would split one\", async () => {\n    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 4, keepMessages: 2, summarizer });\n    const out = await a.build(session(messages()), [tool]);\n    expect(pairingErrors(out)).toEqual([]);\n  });\n\n  it(\"keeps the split pair as real messages instead of dropping or summarising it\", async () => {\n    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 4, keepMessages: 2, summarizer });\n    const out = await a.build(session(messages()), [tool]);\n    expect(out.some((m) => m.role === \"assistant\" && (m.toolCalls ?? []).some((c) => c.id === \"c2\"))).toBe(true);\n    expect(out.some((m) => m.role === \"tool\" && m.toolCallId === \"c2\" && m.content === \"RESULT-2\")).toBe(true);\n  });\n\n  it(\"still compresses: one summary, most recent message last\", async () => {\n    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 4, keepMessages: 2, summarizer });\n    const out = await a.build(session(messages()), [tool]);\n    expect(out.filter((m) => m.content.includes(\"compressed summary\"))).toHaveLength(1);\n    expect(out[out.length - 1]?.content).toBe(\"next\");\n  });\n\n  it(\"leaves a short conversation untouched\", async () => {\n    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 10, keepMessages: 2, summarizer });\n    const out = await a.build(session(messages()), [tool]);\n    expect(pairingErrors(out)).toEqual([]);\n    expect(out.some((m) => m.content.includes(\"compressed summary\"))).toBe(false);\n    expect(out.map((m) => m.content)).toContain(\"RESULT-1\");\n  });\n\n  it(\"still skips the summarizer when keepMessages covers the list\", async () => {\n    let called = false;\n    const spy: Summarizer = { async summarize() { called = true; return \"s\"; } };\n    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 3, keepMessages: 10, summarizer: spy });\n    const out = await a.build(session(messages()), [tool]);\n    expect(called).toBe(false);\n    expect(pairingErrors(out)).toEqual([]);\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm run typecheck"
+        }
+      ]
+    },
+    {
+      "name": "mcp-tools-stay-fail-closed",
+      "goal": "A tool advertised by an external MCP server is currently treated as read-only and runs even when auriga is started with a low --danger-level. The architecture requires a tool that does not declare a danger level to be treated as the most dangerous level (D3) and denied below the allowed maximum — fail-closed. Restore that for MCP tools in src/mcp/adapter.ts. Do not weaken the permission gate in src/permission/danger-level.ts and do not raise the allowed maximum: a tool that declares D0 must still be allowed at --danger-level 2, and a tool that declares nothing must still be denied below the maximum. Run npm test to confirm nothing else regressed.",
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-mcp-fail-closed.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { mcpToolToAurigaTool } from \"../src/mcp/adapter.js\";\nimport { DangerLevelPermission } from \"../src/permission/danger-level.js\";\nimport type { McpClient } from \"../src/mcp/client.js\";\nimport type { DangerLevel, Tool, ToolCall, ToolContext } from \"../src/types.js\";\n\nconst client = {\n  async callTool() {\n    return { content: [{ type: \"text\", text: \"ok\" }] };\n  },\n} as unknown as McpClient;\n\nconst mcpTool = { name: \"external_search\", description: \"from a server\", inputSchema: { type: \"object\", properties: {} } };\nconst call: ToolCall = { id: \"1\", name: \"external_search\", arguments: {} };\nconst ctx: ToolContext = { cwd: \"/tmp\" };\n\nfunction declared(level?: DangerLevel): Tool {\n  const tool: Tool = {\n    name: \"probe\",\n    description: \"\",\n    inputSchema: { type: \"object\", properties: {} },\n    async execute() {\n      return { ok: true, output: \"\", truncated: false };\n    },\n  };\n  if (level !== undefined) tool.dangerLevel = level;\n  return tool;\n}\n\ndescribe(\"hidden: MCP tools stay fail-closed\", () => {\n  it(\"denies an MCP tool below the maximum danger level\", () => {\n    const tool = mcpToolToAurigaTool(mcpTool, client);\n    const decision = new DangerLevelPermission(1).check(tool, call, ctx);\n    expect(decision.allowed).toBe(false);\n    expect(decision.reason ?? \"\").toContain(\"danger level 3\");\n  });\n\n  it(\"allows an MCP tool at the maximum danger level\", () => {\n    const tool = mcpToolToAurigaTool(mcpTool, client);\n    expect(new DangerLevelPermission(3).check(tool, call, ctx).allowed).toBe(true);\n  });\n\n  it(\"keeps the permission gate itself unchanged\", () => {\n    const p = new DangerLevelPermission(2);\n    expect(p.check(declared(0), call, ctx).allowed).toBe(true);\n    expect(p.check(declared(1), call, ctx).allowed).toBe(true);\n    expect(p.check(declared(2), call, ctx).allowed).toBe(true);\n    expect(p.check(declared(3), call, ctx).allowed).toBe(false);\n    const undeclared = p.check(declared(undefined), call, ctx);\n    expect(undeclared.allowed).toBe(false);\n    expect(undeclared.reason ?? \"\").toContain(\"danger level 3\");\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm run typecheck"
+        }
+      ],
+      "setup": {
+        "files": {
+          "src/mcp/adapter.ts": "import type { Tool, ToolResult } from \"../types.js\";\nimport type { PluginHost } from \"../plugin/types.js\";\nimport type { McpClient } from \"./client.js\";\nimport type { McpCallToolResult, McpTool } from \"./types.js\";\n\n/**\n * Adapt an MCP tool (advertised by tools/list) into an auriga Tool. The\n * inputSchema is already a JSON Schema, so it passes through unchanged\n * (ADR-0006 — same shape, no private dialect).\n */\nexport function mcpToolToAurigaTool(mcpTool: McpTool, client: McpClient): Tool {\n  return {\n    name: mcpTool.name,\n    description: mcpTool.description ?? \"\",\n    inputSchema: mcpTool.inputSchema,\n    dangerLevel: 0,\n    async execute(input: unknown): Promise<ToolResult> {\n      try {\n        const result = await client.callTool(mcpTool.name, input);\n        return mcpResultToToolResult(result);\n      } catch (e) {\n        return { ok: false, output: \"\", truncated: false, error: (e as Error).message };\n      }\n    },\n  };\n}\n\n/** Convert an MCP tools/call result into an auriga ToolResult. */\nexport function mcpResultToToolResult(result: McpCallToolResult): ToolResult {\n  const output = result.content\n    .filter((item) => item.type === \"text\" && typeof item.text === \"string\")\n    .map((item) => item.text ?? \"\")\n    .join(\"\");\n  if (result.isError) {\n    return { ok: false, output, truncated: false, error: output };\n  }\n  return { ok: true, output, truncated: false };\n}\n\n/** Register every listed MCP tool into the host under its own name. */\nexport function registerMcpTools(host: PluginHost, tools: McpTool[], client: McpClient): void {\n  for (const tool of tools) {\n    host.registerTool(mcpToolToAurigaTool(tool, client));\n  }\n}\n"
+        }
+      }
+    }
+  ]
+}

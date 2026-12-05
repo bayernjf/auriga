@@ -1,6 +1,6 @@
 # Auriga PRD
 
-> 状态：**v0.1（正式 PRD，随代码走）**。决策基线 HR-01～HR-08。
+> 状态：**v0.2（正式 PRD，随代码走）**。决策基线 HR-01～HR-09（HR-09 于 2026-12-05 新增并拍板）。
 > 讨论底稿：bayjf [`Tier0-auriga-PRD-初稿-2026-11-30.md`](../../../bayjf/docs/tier0/Tier0-auriga-PRD-初稿-2026-11-30.md)；决策寄存器：bayjf [`DISCUSSIONS.md`](../../../bayjf/docs/tier0/DISCUSSIONS.md) §10。
 
 ## 1. 一句话定位
@@ -36,7 +36,7 @@ auriga 的长期目标是成为一个 **RSI AI Agent**——递归自我改进�
 | 预算/轮次/重试硬停 | ADR-0003/0004（可配置） | 避免自我改进循环失控 |
 | 协议扩展点（并行/压缩/沙箱） | ADR-0001/0002 | RSI 需要的 eval/回滚/权限都在这些缝里 |
 
-## 3. 决策基线（HR-01～08）
+## 3. 决策基线（HR-01～09）
 
 | ID | 结论 |
 |---|---|
@@ -48,6 +48,7 @@ auriga 的长期目标是成为一个 **RSI AI Agent**——递归自我改进�
 | HR-06 | 命名 Auriga（npm `@bayjf/auriga`） |
 | HR-07 | 已建仓 `bayernjf/auriga` |
 | HR-08 | **长期定位 = RSI AI Agent（递归自我改进），最重要** |
+| HR-09 | **可被多 agent 宿主发现与驱动**（owner 于 2026-12-05 提出诉求并拍板；方案见 ADR-0009），见 §8 |
 
 ## 4. 架构分层与扩展点
 
@@ -93,12 +94,40 @@ CLI 层     auriga "<目标>"（交互）/ auriga -p "<目标>"（非交互）
 ## 7. 非目标（后置）
 
 - Personal 记忆层 / 偏好（避免与 zeus DataDomain 重复）
-- IDE 插件、ACP/MCP 协议入口
+- IDE 插件、MCP server（ACP 入口随 HR-09 提前落地，见 §8；ADR-0006 其余结论不变）
 - Web 证据监控台（优先复用 agent-ops 看板）
 - 多模型并行 / 多 agent 协作（zeus/agent-ops 职责）
+
+## 8. 宿主接入需求（HR-09）
+
+**诉求**（owner，2026-12-05）：auriga 要能被 Orca、Multica 这类多 agent 宿主发现并驱动。要的是「可被发现的
+能力」，不强求这两家；实现遵循行业通用规范与协议（ACP、MCP、`AGENTS.md` 等），不为某一家做私有适配。
+
+**现状**：不能被发现，也不满足被驱动的契约，原因是结构性的。评估证据见
+[`docs/iteration/2026-12-05-au-52.md`](../iteration/2026-12-05-au-52.md)。
+
+**需求分解**：
+
+| ID | 需求 | 对应里程碑 |
+|---|---|---|
+| H-1 | 命令行基线对齐主流惯例：失败非零退出、`--output-format`、会话 id、免确认开关、`doctor` / `update` | H1 |
+| H-2 | 提供符合 ACP v1 基线的会话协议（`auriga acp`） | H2 |
+| H-3 | 可被宿主注入：按 id 续接会话、接收 MCP servers、系统提示与环境变量 | H3、H4 |
+| H-4 | 自动读取工作区约定（`AGENTS.md`、`SKILL.md`），提供生命周期 hooks | H4、H5 |
+| H-5 | 可安装、可登记：npm 包、ACP Registry 条目 | H1、H6 |
+
+**验收**：见 [`docs/design/11-host-integration.md`](../design/11-host-integration.md) §2 的三条产品级验收。
+
+**落地排期**：见 [`docs/design/12-host-integration-rollout.md`](../design/12-host-integration-rollout.md)。
+顺序是 H1 命令行基线 → H2 ACP server → H3 会话与注入 →（H4 上下文 ∥ H5 hooks）→ H6 登记与上游；
+RSI 主线的 `--improve` 接运行器与 H2 并行。许可证一项待 owner 拍板，只影响 H6；npm 发布已拍板（公开发布，包名 `@bayjf/auriga`）。
+
+**边界**：不因此吸收编排能力（HR-03 不变）；RSI 仍是长期定位（HR-08 不变）；MCP 仍然只做 client。
 
 ## 变更记录
 
 | 日期 | 变更 |
 |---|---|
 | 2026-11-30 | v0.1 初版：定位 + HR-01～08 决策基线；**HR-08 确立 RSI AI Agent 为最重要长期定位**；架构分层与扩展点；M1 范围与 ADR；里程碑含 RSI 视角 |
+| 2026-12-05 | v0.2：**新增 HR-09 可被多 agent 宿主发现与驱动**（诉求登记 + §8 需求分解）；ACP 入口移出非目标；方案 draft，决策见 ADR-0009（Proposed） |
+| 2026-12-05 | HR-09 拍板：owner 确认方案并授权排期。设计文档改为详尽版（active），ADR-0009 改 Accepted，新增落地排期文档。owner 同日拍板 npm 公开发布（`@bayjf/auriga`）；许可证仍待拍板 |

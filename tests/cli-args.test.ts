@@ -50,8 +50,84 @@ describe("parseArgs", () => {
     expect(parseArgs(["--verbose", "goal"]).verbose).toBe(true);
   });
 
+  it("parses --output-format and keeps --json separate", () => {
+    expect(parseArgs(["--output-format", "json", "goal"]).outputFormat).toBe("json");
+    expect(parseArgs(["--output-format", "text", "goal"]).outputFormat).toBe("text");
+    expect(parseArgs(["--output-format", "stream-json", "goal"]).outputFormat).toBe("stream-json");
+    expect(parseArgs(["goal"]).outputFormat).toBeUndefined();
+    expect(parseArgs(["--json", "goal"]).json).toBe(true);
+    expect(parseArgs(["--json", "goal"]).outputFormat).toBeUndefined();
+  });
+
+  it("records a usage error for a bad or missing --output-format value", () => {
+    expect(parseArgs(["--output-format", "xml", "goal"]).usageError).toContain('unknown value "xml"');
+    expect(parseArgs(["--output-format"]).usageError).toContain("requires a value");
+    expect(parseArgs(["goal"]).usageError).toBeUndefined();
+  });
+
+  it("maps the permission aliases onto --danger-level 3", () => {
+    expect(parseArgs(["--dangerously-skip-permissions", "goal"]).dangerLevel).toBe(3);
+    expect(parseArgs(["--permission-mode", "bypassPermissions", "goal"]).dangerLevel).toBe(3);
+    expect(parseArgs(["--permission-mode", "bypassPermissions", "--danger-level", "0", "goal"]).dangerLevel).toBe(3);
+  });
+
+  it("keeps the current level for --permission-mode default", () => {
+    expect(parseArgs(["--permission-mode", "default", "goal"]).dangerLevel).toBeUndefined();
+    expect(parseArgs(["--permission-mode", "default", "--danger-level", "1", "goal"]).dangerLevel).toBe(1);
+    expect(parseArgs(["--danger-level", "1", "--permission-mode", "default", "goal"]).dangerLevel).toBe(1);
+  });
+
+  it("records a usage error for a bad or missing --permission-mode value", () => {
+    expect(parseArgs(["--permission-mode", "yolo", "goal"]).usageError).toContain('unknown value "yolo"');
+    expect(parseArgs(["--permission-mode"]).usageError).toContain("requires a value");
+  });
+
   it("records unknown dash options", () => {
     expect(parseArgs(["--unknown", "goal"]).unknownOption).toBe("--unknown");
     expect(parseArgs(["goal"]).unknownOption).toBeUndefined();
+  });
+
+  it("treats every token after -- as prompt text", () => {
+    const args = parseArgs(["-p", "--", "say --hi"]);
+    expect(args.goal).toBe("say --hi");
+    expect(args.unknownOption).toBeUndefined();
+    expect(args.nonInteractive).toBe(true);
+  });
+
+  it("keeps positionals before -- and appends the ones after it", () => {
+    const args = parseArgs(["-p", "first", "--", "--second", "-x"]);
+    expect(args.goal).toBe("first --second -x");
+    expect(args.unknownOption).toBeUndefined();
+  });
+
+  it("leaves the goal empty when -- is the last token", () => {
+    const args = parseArgs(["-p", "--"]);
+    expect(args.goal).toBe("");
+    expect(args.unknownOption).toBeUndefined();
+  });
+
+  it("recognises a subcommand in the first positional slot", () => {
+    const args = parseArgs(["doctor"]);
+    expect(args.command).toBe("doctor");
+    expect(args.goal).toBe("");
+    expect(parseArgs(["doctor", "--model-config", "/tmp/m.json"]).modelConfig).toBe("/tmp/m.json");
+    // `-p` takes no value, so `doctor` is still the first positional token.
+    expect(parseArgs(["-p", "doctor"]).command).toBe("doctor");
+    // Once a positional goal comes first, later words stay part of the goal.
+    expect(parseArgs(["-p", "fix", "doctor"]).command).toBeUndefined();
+    expect(parseArgs(["-p", "fix", "doctor"]).goal).toBe("fix doctor");
+  });
+
+  it("does not mistake an option value for a subcommand", () => {
+    const args = parseArgs(["-C", "doctor", "goal"]);
+    expect(args.command).toBeUndefined();
+    expect(args.cwd).toBe("doctor");
+    expect(args.goal).toBe("goal");
+  });
+
+  it("keeps a subcommand after -- as prompt text", () => {
+    const args = parseArgs(["-p", "--", "doctor"]);
+    expect(args.command).toBeUndefined();
+    expect(args.goal).toBe("doctor");
   });
 });

@@ -17,8 +17,24 @@ function proposal(): ImprovementProposal {
 
 function diff(): EvalDiff {
   return {
-    baseline: { passRate: 0.5, totalTurns: 10, totalElapsedMs: 100, results: [] },
-    candidate: { passRate: 1, totalTurns: 6, totalElapsedMs: 50, results: [] },
+    baseline: {
+      passRate: 0.5,
+      totalTurns: 10,
+      totalElapsedMs: 100,
+      results: [
+        { caseName: "a", passed: true, turns: 5, elapsedMs: 50, attempts: 1, timedOut: false },
+        { caseName: "b", passed: false, turns: 5, elapsedMs: 50, attempts: 1, timedOut: false },
+      ],
+    },
+    candidate: {
+      passRate: 1,
+      totalTurns: 6,
+      totalElapsedMs: 50,
+      results: [
+        { caseName: "a", passed: true, turns: 3, elapsedMs: 25, attempts: 1, timedOut: false },
+        { caseName: "b", passed: true, turns: 3, elapsedMs: 25, attempts: 1, timedOut: false },
+      ],
+    },
     passRateDelta: 0.5,
     turnsDelta: -4,
     elapsedMsDelta: -50,
@@ -31,6 +47,7 @@ describe("formatReview", () => {
     expect(s).toContain("ground the model");
     expect(s).toContain("Never invent tool names.");
     expect(s).toContain("passRateDelta: 0.5");
+    expect(s).toContain("Verdict: better");
     expect(s).toContain("(y/n)");
   });
 });

@@ -18,6 +18,10 @@ export interface ModelHubSource {
   hubUrl: string;
   hubToken: string;
   model?: string;
+  /** Per-request deadline in ms; absent means the adapter default. */
+  requestTimeoutMs?: number;
+  /** Context window of the model; lets a host report `usage_update`. */
+  contextWindowTokens?: number;
 }
 
 export interface ModelDirectSource {
@@ -25,13 +29,17 @@ export interface ModelDirectSource {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** Per-request deadline in ms; absent means the adapter default. */
+  requestTimeoutMs?: number;
+  /** Context window of the model; lets a host report `usage_update`. */
+  contextWindowTokens?: number;
 }
 
 export type ModelSource = ModelHubSource | ModelDirectSource;
 export type ModelResolution = ModelSource | { kind: "mock" };
 
-const HUB_KEYS = new Set(["hubUrl", "hubToken", "model"]);
-const DIRECT_KEYS = new Set(["baseUrl", "apiKey", "model"]);
+const HUB_KEYS = new Set(["hubUrl", "hubToken", "model", "requestTimeoutMs", "contextWindowTokens"]);
+const DIRECT_KEYS = new Set(["baseUrl", "apiKey", "model", "requestTimeoutMs", "contextWindowTokens"]);
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -46,10 +54,30 @@ export function defaultModelConfigPath(home: string = homedir()): string {
   return join(home, ".auriga", "model.json");
 }
 
+/** Optional `requestTimeoutMs`: absent, or a positive integer number of ms. */
+function readRequestTimeoutMs(data: Record<string, unknown>, where: string): number | undefined {
+  const value = data.requestTimeoutMs;
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${where}.requestTimeoutMs: expected a positive integer`);
+  }
+  return value;
+}
+
+/** Optional `contextWindowTokens`: absent, or a positive integer number of tokens. */
+function readContextWindowTokens(data: Record<string, unknown>, where: string): number | undefined {
+  const value = data.contextWindowTokens;
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${where}.contextWindowTokens: expected a positive integer`);
+  }
+  return value;
+}
+
 /**
  * Parse a model config document. Two accepted shapes:
- *   { "hubUrl": ..., "hubToken": ..., "model"?: ... }
- *   { "baseUrl": ..., "apiKey": ..., "model": ... }
+ *   { "hubUrl": ..., "hubToken": ..., "model"?: ..., "requestTimeoutMs"?: ... }
+ *   { "baseUrl": ..., "apiKey": ..., "model": ..., "requestTimeoutMs"?: ... }
  */
 export function parseModelConfig(text: string, where = "model config"): ModelSource {
   let data: unknown;
@@ -71,6 +99,10 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     }
     const source: ModelHubSource = { kind: "hub", hubUrl: data.hubUrl, hubToken: data.hubToken };
     if (typeof data.model === "string" && data.model.length > 0) source.model = data.model;
+    const timeout = readRequestTimeoutMs(data, where);
+    if (timeout !== undefined) source.requestTimeoutMs = timeout;
+    const window = readContextWindowTokens(data, where);
+    if (window !== undefined) source.contextWindowTokens = window;
     return source;
   }
 
@@ -83,7 +115,16 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     if (typeof data.model !== "string" || data.model.length === 0) {
       throw new Error(`${where}.model: expected a non-empty string`);
     }
-    return { kind: "openai", baseUrl: data.baseUrl, apiKey: data.apiKey, model: data.model };
+    const timeout = readRequestTimeoutMs(data, where);
+    const window = readContextWindowTokens(data, where);
+    return {
+      kind: "openai",
+      baseUrl: data.baseUrl,
+      apiKey: data.apiKey,
+      model: data.model,
+      ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+      ...(window !== undefined ? { contextWindowTokens: window } : {}),
+    };
   }
 
   throw new Error(`${where}: expected hubUrl+hubToken or baseUrl+apiKey+model`);

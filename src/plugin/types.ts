@@ -45,4 +45,6 @@ export interface Plugin {
 export interface PluginHost {
   registerTool(tool: Tool): void;
   registerHook(hook: Hook): void;
+  /** Whether a tool of this name is already registered; lets a later contributor decline to shadow it. */
+  hasTool?(name: string): boolean;
 }

@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { Message, Termination, ToolCall, ToolContext, ToolResult } from "../types.js";
+import { spawn } from "node:child_process";
+import type { Message, Termination, TokenUsage, ToolCall, ToolContext, ToolResult } from "../types.js";
+import { addUsage } from "../model/usage.js";
 import type { ContextAssembler, Session, SessionConfig } from "../session.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutor } from "../tools/executor.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import { RepeatLoopDetector } from "./loop-detector.js";
+import { describeError } from "./errors.js";
 import { InMemoryEventLog, type EventLog } from "../log/event-log.js";
 import type { Hook, RunContext, TurnContext } from "../plugin/types.js";
 import { runAfterRun, runAfterTurn, runBeforeRun, runBeforeTurn } from "../plugin/hooks.js";
@@ -31,6 +34,8 @@ export interface LoopDeps {
   onToolStart?: (call: ToolCall) => void;
   /** Tool-call echo: emitted after a tool settles (CLI presentation; optional). */
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
+  /** Verify command run after each successful write_file (Aider reflected_message). */
+  verifyCommand?: string;
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -41,18 +46,20 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 }
 
 /** Resume an interrupted session: reconcile unsettled effects, then drive on. */
-export async function resumeAgentLoop(deps: LoopDeps): Promise<Termination> {
+export async function resumeAgentLoop(deps: LoopDeps, goal?: string): Promise<Termination> {
   const log = deps.log ?? new InMemoryEventLog();
   const ctx: ToolContext = deps.signal
     ? { cwd: deps.config.cwd, signal: deps.signal }
     : { cwd: deps.config.cwd };
   await reconcilePending(log, deps, ctx);
+  // A resumed session may also carry a new goal (H3-2): the unfinished tool
+  // calls settle first, then the new request joins the same conversation.
+  if (goal !== undefined) log.append({ type: "goal", message: { role: "user", content: goal } });
   return driveLoop(log, deps);
 }
 
 /** Re-run unsettled tool intents so every effect is settled before continuing (M4-3). */
-async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext): Promise<void> {
-  for (const pending of log.pendingEffects()) {
+async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext): Promise<void> {  for (const pending of log.pendingEffects()) {
     if (!deps.registry.isAllowed(pending.call.name)) {
       log.append({ type: "tool_error", call: pending.call, effectId: pending.effectId, error: `tool not allowed: ${pending.call.name}` });
       continue;
@@ -67,6 +74,48 @@ async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext)
   }
 }
 
+/** Run the verify command in the workspace and capture its outcome (never throws). */
+async function runVerifyCommand(command: string, cwd: string, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, { shell: true, cwd });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (exitCode: number | null) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        resolve({ stdout, stderr, exitCode });
+      }
+    };
+    const abort = () => {
+      child.kill("SIGTERM");
+      finish(null);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(null);
+    }, 30_000);
+    child.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString();
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(code));
+  });
+}
+
+/** Size in the unit that keeps the number readable: 812 B, 176.4 KB, 1.2 MB. */
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Stateless driver over the event log; the turn count restores from the log. */
 async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   const sessionId = randomUUID();
@@ -75,16 +124,21 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     ? { cwd: deps.config.cwd, signal: deps.signal }
     : { cwd: deps.config.cwd };
   const tools = deps.registry.list();
+  // Tool schemas are the same on every turn, so size them once.
+  const toolsBytes = Buffer.byteLength(JSON.stringify(tools));
   let turns = log.events.filter((e) => e.type === "assistant").length;
   const hooks = deps.hooks ?? [];
   const runCtx: RunContext = { config: deps.config };
 
   await runBeforeRun(hooks, runCtx);
 
+  let usageTotal: TokenUsage | undefined;
+
   const terminate = async (term: Termination): Promise<Termination> => {
-    log.append({ type: "termination", term });
-    await runAfterRun(hooks, runCtx, term);
-    return term;
+    const final: Termination = usageTotal ? { ...term, usage: usageTotal } : term;
+    log.append({ type: "termination", term: final });
+    await runAfterRun(hooks, runCtx, final);
+    return final;
   };
 
   while (true) {
@@ -96,6 +150,12 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     const turnCtx: TurnContext = { turns: turns + 1, messages };
     await runBeforeTurn(hooks, turnCtx);
 
+    // Diagnostics for the request about to be made: how long the model took
+    // and how large the payload was. A `fetch failed` on a 180 KB request at
+    // turn 30 means something different from one on the first turn, and only
+    // the log can tell the two apart.
+    const requestBytes = Buffer.byteLength(JSON.stringify(messages)) + toolsBytes;
+    const callStarted = Date.now();
     let msg: Message;
     try {
       if (deps.onDelta && deps.model.generateStream) {
@@ -107,9 +167,27 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
       if (deps.signal?.aborted || (e as Error).name === "AbortError") {
         return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
       }
-      return await terminate({ reason: "error", turns, lastOutput: (e as Error).message });
+      const elapsedMs = Date.now() - callStarted;
+      const detail = describeError(e);
+      log.append({ type: "model_call", elapsedMs, requestBytes, ok: false, error: detail });
+      // The cause chain is the diagnosis: "fetch failed" alone cannot tell a
+      // timeout on an oversized request from a reset connection.
+      return await terminate({
+        reason: "error",
+        turns,
+        lastOutput: `${detail} (${elapsedMs}ms into a ~${sizeLabel(requestBytes)} request, ${messages.length} messages)`,
+      });
     }
     await runAfterTurn(hooks, turnCtx);
+
+    log.append({ type: "model_call", elapsedMs: Date.now() - callStarted, requestBytes, ok: true });
+
+    // Token accounting: the adapter reports usage for the call it just made.
+    const used = deps.model.lastUsage;
+    if (used) {
+      log.append({ type: "usage", usage: used });
+      usageTotal = usageTotal ? addUsage(usageTotal, used) : used;
+    }
 
     log.append({ type: "assistant", message: msg });
     turns += 1;
@@ -159,6 +237,28 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });
     deps.onToolSettle?.(call, result);
+
+    // One call per turn (ADR-0002) still means one reply per call: the calls
+    // that did not run get an explicit tool_error, right after the result of
+    // the one that did. Otherwise the next request carries tool_calls with no
+    // matching results, which strict gateways reject (`tool_call_id is not
+    // found`), and the model never learns that the calls were dropped.
+    for (const skipped of calls.slice(1)) {
+      log.append({
+        type: "tool_error",
+        call: skipped,
+        effectId: randomUUID(),
+        error: `Tool call "${skipped.name}" was not executed: only one tool call runs per turn. Re-issue it.`,
+      });
+    }
+
+    // Verify-on-edit (Aider reflected_message): after a successful write, run the
+    // configured verify command and feed its outcome back so the agent sees the
+    // lint/test result instead of having to remember to run it.
+    if (deps.verifyCommand && call.name === "write_file" && result.ok) {
+      const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
+      log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
+    }
 
     if (deps.signal?.aborted) {
       return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });

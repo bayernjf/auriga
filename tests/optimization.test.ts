@@ -49,6 +49,7 @@ describe("runSelfOptimization", () => {
     const result = await runSelfOptimization(failure(), cases, deps(async () => approved), prompt);
     expect(result.proposal.from.category).toBe("tool_missing");
     expect(result.diff.passRateDelta).toBeGreaterThan(0);
+    expect(result.judgement.verdict).toBe("better");
     expect(result.approval.decision).toBe("approved");
     expect(result.appliedVersion).toBe(2);
     expect(prompt.current()).toContain("available tool list");

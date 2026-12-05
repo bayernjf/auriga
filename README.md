@@ -6,14 +6,18 @@
 
 - 大模型 + 工具调用循环 + 终端 / 文件系统 / 浏览器执行的执行引擎（对标 Claude Code / Codex / OpenCode / 豆包 CLI）。
 - 分类 Tier 0（自研）。
-- 具体定位（HR-02）与技术栈起点（HR-04）待定，讨论底稿：
-  `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
+- 定位与技术栈已拍板（HR-02 / HR-04，2026-11-30）：先做通用终端 coding agent harness，from scratch 全自研，参考 Pi / Hermes / OpenCode / Claude Code / Codex / 豆包 CLI 的设计；决策记录见 [`handoff.md`](./handoff.md) 的 AU-01 / AU-02 与 [`AGENTS.md`](./AGENTS.md)。
 
 ## 状态
 
-- 已建仓（git init + 骨架 + 惯例），M1 未开工。
+- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server 与 H3（会话、注入、多轮）已完成，下一步 H4 / H5。
+- 验证：`npm run typecheck`、`npm test`（65 文件 / 555 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
+- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
+- 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 开发
+
+需要 Node ≥ 20.3（`engines`；开发与 CI 用 22）。ESM，import 路径带 `.js` 后缀。
 
 ```bash
 npm run typecheck
@@ -21,8 +25,57 @@ npm test
 npm run build
 ```
 
+打包：`npm pack` 只收 `dist/`（外加 npm 必带的 `package.json`、`README.md`），`prepack` 会先构建一次；`private: true` 留到发布里程碑再去掉。
+
+## 命令行
+
+无头模式（`-p`）的退出码是给集成方看的契约：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 运行正常结束 |
+| 1 | 运行未正常结束（模型失败、超时、达到轮数上限等） |
+| 2 | 用法或配置错误（未知 flag、非法取值、缺值、两者冲突、显式配置文件不存在） |
+
+- `--`：之后的 token 一律当提示词，`auriga -p -- "say --hi"` 不再报 `unknown option`。
+- `--output-format text|json|stream-json`：`json` 输出单个 JSON 对象（`reason` / `turns` / `lastOutput` / `logFile` / `sessionId` / `usage`），`text` 输出纯文本，`stream-json` 每行一个 JSON 对象（见下）；`--json` 是 `json` 的别名，两者同时给且不一致时退出 2。
+- `--input-format stream-json`：stdin 每行一条 `{"type":"user","message":{"role":"user","content":"…"}}`，每行在同一会话上起一轮；stdin 关闭且最后一轮结束后退出，退出码按最后一轮的结果。它不与命令行 goal、`--resume`、`--continue` 同用（给了就退出 2）。
+- `--output-format stream-json`：stdout 每行一个 `{sessionId, update}`，`update` 就是 ACP 的 `session/update` 参数（与 `auriga acp` 同一套编码），最后一轮以 `{sessionId, stopReason, usage}` 收尾。两种格式都隐含非交互模式，stdout 只有 JSON。
+- 免确认开关：`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
+- `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
+- 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
+- `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
+- `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
+- `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。
+
+模型配置项：`session/new` / `load` / `resume` 的响应带 `configOptions` 里的模型下拉项（hub 可达时是 hub 目录，否则只有当前配置），`session/set_config_option` 切换后下一个 prompt 生效，每个会话有自己的适配器；未知 configId、非法值、不在选项里的值回 `-32602`。`session/new` 接受 `mcpServers`（stdio；`env` 是 `[{name, value}]` 数组，转成映射后传给子进程；带 `type` 回 `-32602`），请求里的同名 server 覆盖 `--mcp-config` 的基线。模型配置里配了 `contextWindowTokens` 才会发 `usage_update`（`used` / `size`）。
+
+prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool_call` / `tool_call_update` 上报，写文件带 diff，路径一律绝对；失败的运行回 JSON-RPC error 而不是 `stopReason`。没实现的能力一律不声明（图片 / 音频 / 内嵌上下文 prompt、HTTP / SSE 形态的 MCP server 等），客户端发来未声明的门控方法回 `-32601`。
+- `auriga doctor --acp`：另起一个 `auriga acp` 子进程完成握手，打印协议版本与声明的能力；握手失败时 `[fail]` 且退出 1。
+- `auriga update`：已占位，退出 2 并指向 H6。
+
 ## 模型配置
 
 解析顺序：`MODEL_HUB_URL` + `MODEL_HUB_TOKEN` → `MODEL_HUB_BASE_URL` + `MODEL_HUB_API_KEY` + `MODEL_NAME` → `--model-config` → `~/.auriga/model.json` → mock（`-p` 模式拒绝隐式 mock，演示需显式 `--mock`）。
 
 本地默认走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`），当前 alias `code` 投影到 Ark Plan 的 `ark-code-latest`，`evolving` 为 `doubao-seed-evolving`（fallback）。
+
+可选字段 `contextWindowTokens`（正整数）：模型的上下文窗口；配了才会发 `usage_update`（`used` / `size`），不配不发。
+
+可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+
+## 评估（eval）
+
+`auriga --eval <set.json>` 用真实模型跑一套用例，输出通过率与成本（轮数 / 耗时 / token）的 JSON 报告；有用例未通过时退出码为 1。
+
+```bash
+auriga --eval evals/hard.json --eval-timeout 1800000 --eval-retries 1 \
+  --eval-out .auriga/baseline.json          # 同时落盘，报告带 settings
+auriga --eval evals/hard.json --eval-compare .auriga/baseline.json   # 对照基线：verdict + 逐例 delta
+auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json   # 每个用例采样 5 次
+```
+
+- 真实仓库集加 `--eval-repo . --eval-link node_modules`：每个用例在独立的 git worktree 里以子进程运行，超时会真的杀掉。
+- `--eval-compare` 用的是 `--improve` 同一套成本判据。退出码只反映用例是否通过，成本回归不改变退出码，要看 `compare.judgement`。
+- 失败时先看报告里的 `reason` / `lastOutput`：模型请求失败会带完整原因链、耗时与请求体积。用例的事件日志（`--log-dir`，缺省 `.auriga/eval-logs`）里每次模型调用都有一条带时间戳的 `model_call`。
+- **单次采样的成本数字不可信**：同一份代码连跑两次就可能相差两三成，hard 集 5 次采样里耗时的波动达到均值的四成。要下结论就两侧都加 `--eval-runs n`：每个用例采样 n 次，报告带 `spread`（实测的运行间波动），判据只认超出噪声带的成本差异。噪声带由两侧各自的波动和样本数算出，样本越多越窄。只采样一侧时，未采样那一侧按对侧的波动估计，门槛会很宽，结论里会点明。采样数很少时通过率要当「次数」读（`2/5 pass`），不要当比率读，见 [`docs/iteration/2026-12-05-au-51.md`](./docs/iteration/2026-12-05-au-51.md)。

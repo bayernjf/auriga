@@ -1,5 +1,6 @@
-import type { Message, Tool, ToolCall } from "../types.js";
+import type { Message, TokenUsage, Tool, ToolCall } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
+import { parseUsage } from "./usage.js";
 
 export interface OpenAIConfig {
   baseUrl: string;
@@ -7,7 +8,25 @@ export interface OpenAIConfig {
   model: string;
   /** Chat endpoint path; default "/chat/completions". */
   chatPath?: string;
+  /**
+   * Ask for usage on streaming responses (`stream_options.include_usage`).
+   * Off by default: some gateways reject the extra field.
+   */
+  includeStreamUsage?: boolean;
+  /**
+   * Cap on one chat request, streaming the body included. Default
+   * `DEFAULT_REQUEST_TIMEOUT_MS`; 0 disables it. Without a deadline a stalled
+   * upstream hangs the turn, and the run with it.
+   */
+  requestTimeoutMs?: number;
 }
+
+/**
+ * Deliberately above undici's own 300s idle limits: a request that used to
+ * fail still fails the same way and sooner, and this only stops one that
+ * would otherwise never return.
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
 
 interface OpenAIToolCallChunk {
   index?: number;
@@ -84,25 +103,37 @@ function parseToolCalls(list: Array<{ id?: string; function?: { name?: string; a
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
   private fetchImpl: typeof fetch;
+  private usage: TokenUsage | undefined;
 
   constructor(config: OpenAIConfig, fetchImpl: typeof fetch = fetch) {
     this.config = config;
     this.fetchImpl = fetchImpl;
   }
 
-  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
-    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false, signal));
-    if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
-    const data = (await res.json()) as { choices?: OpenAIChoice[] };
-    const choice = data.choices?.[0];
-    const m = choice?.message;
-    if (!m) throw new Error("model returned no message");
+  get lastUsage(): TokenUsage | undefined {
+    return this.usage;
+  }
 
-    const msg: Message = { role: "assistant", content: m.content ?? "" };
-    if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
-    const toolCalls = parseToolCalls(m.tool_calls);
-    if (toolCalls.length > 0) msg.toolCalls = toolCalls;
-    return msg;
+  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    const deadline = this.deadline(signal);
+    try {
+      const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false, deadline.signal));
+      if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+      const data = (await res.json()) as { choices?: OpenAIChoice[]; usage?: unknown };
+      const usage = parseUsage(data.usage);
+      if (usage) this.usage = usage;
+      const choice = data.choices?.[0];
+      const m = choice?.message;
+      if (!m) throw new Error("model returned no message");
+
+      const msg: Message = { role: "assistant", content: m.content ?? "" };
+      if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
+      const toolCalls = parseToolCalls(m.tool_calls);
+      if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+      return msg;
+    } catch (error) {
+      throw this.wrapFailure(error, deadline, signal);
+    }
   }
 
   async generateStream(
@@ -111,49 +142,71 @@ export class OpenAIAdapter implements ModelAdapter {
     onDelta: (text: string) => void,
     signal?: AbortSignal,
   ): Promise<Message> {
-    const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, signal));
-    if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
-    if (!res.body) throw new Error("streaming response has no body");
+    const deadline = this.deadline(signal);
+    try {
+      const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, deadline.signal));
+      if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+      if (!res.body) throw new Error("streaming response has no body");
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let content = "";
-    let finishReason: string | undefined;
-    const acc = new Map<number, AccToolCall>();
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let content = "";
+      let finishReason: string | undefined;
+      const acc = new Map<number, AccToolCall>();
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx = buffer.indexOf("\n\n");
-      while (idx >= 0) {
-        const frame = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        this.consumeSseFrame(frame, onDelta, (text) => {
-          content += text;
-        }, (reason) => {
-          finishReason = reason;
-        }, acc);
-        idx = buffer.indexOf("\n\n");
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx = buffer.indexOf("\n\n");
+        while (idx >= 0) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          this.consumeSseFrame(frame, onDelta, (text) => {
+            content += text;
+          }, (reason) => {
+            finishReason = reason;
+          }, acc);
+          idx = buffer.indexOf("\n\n");
+        }
       }
+
+      const toolCalls: ToolCall[] = [...acc.values()].flatMap((e) => {
+        if (!e.id || !e.name) return [];
+        let args: Record<string, unknown>;
+        try {
+          args = JSON.parse(e.args) as Record<string, unknown>;
+        } catch {
+          args = {};
+        }
+        return [{ id: e.id, name: e.name, arguments: args }];
+      });
+
+      const msg: Message = { role: "assistant", content };
+      if (finishReason) msg.finishReason = finishReason;
+      if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+      return msg;
+    } catch (error) {
+      throw this.wrapFailure(error, deadline, signal);
     }
+  }
 
-    const toolCalls: ToolCall[] = [...acc.values()].flatMap((e) => {
-      if (!e.id || !e.name) return [];
-      let args: Record<string, unknown>;
-      try {
-        args = JSON.parse(e.args) as Record<string, unknown>;
-      } catch {
-        args = {};
-      }
-      return [{ id: e.id, name: e.name, arguments: args }];
-    });
+  /**
+   * Race the caller's abort against the request deadline; `expired` tells the
+   * two apart afterwards, since both surface as an aborted signal.
+   */
+  private deadline(signal?: AbortSignal): { signal?: AbortSignal; expired: () => boolean } {
+    const ms = this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    if (ms <= 0) return signal ? { signal, expired: () => false } : { expired: () => false };
+    const timeout = AbortSignal.timeout(ms);
+    return { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, expired: () => timeout.aborted };
+  }
 
-    const msg: Message = { role: "assistant", content };
-    if (finishReason) msg.finishReason = finishReason;
-    if (toolCalls.length > 0) msg.toolCalls = toolCalls;
-    return msg;
+  /** Name the deadline when it ended the request; every other failure passes through untouched. */
+  private wrapFailure(error: unknown, deadline: { expired: () => boolean }, caller?: AbortSignal): unknown {
+    if (!deadline.expired() || caller?.aborted) return error;
+    return new Error(`model request timed out after ${this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS}ms`, { cause: error });
   }
 
   private chatUrl(): string {
@@ -166,7 +219,7 @@ export class OpenAIAdapter implements ModelAdapter {
     stream: boolean,
     signal?: AbortSignal,
   ): RequestInit {
-    const body = {
+    const body: Record<string, unknown> = {
       model: this.config.model,
       messages: toWireMessages(messages),
       tools: tools.map((t) => ({
@@ -175,12 +228,19 @@ export class OpenAIAdapter implements ModelAdapter {
       })),
       stream,
     };
+    if (stream && this.config.includeStreamUsage === true) {
+      body.stream_options = { include_usage: true };
+    }
     return {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.apiKey}` },
       body: JSON.stringify(body),
       ...(signal ? { signal } : {}),
     };
+  }
+
+  private onUsage(usage: TokenUsage): void {
+    this.usage = usage;
   }
 
   private consumeSseFrame(
@@ -195,12 +255,14 @@ export class OpenAIAdapter implements ModelAdapter {
       if (!trimmed.startsWith("data:")) continue;
       const payload = trimmed.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
-      let chunk: { choices?: OpenAIChoice[] };
+      let chunk: { choices?: OpenAIChoice[]; usage?: unknown };
       try {
-        chunk = JSON.parse(payload) as { choices?: OpenAIChoice[] };
+        chunk = JSON.parse(payload) as { choices?: OpenAIChoice[]; usage?: unknown };
       } catch {
         continue;
       }
+      const usage = parseUsage(chunk.usage);
+      if (usage) this.onUsage(usage);
       const choice = chunk.choices?.[0];
       const delta = choice?.delta;
       if (delta?.content) {

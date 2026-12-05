@@ -1,0 +1,523 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  compareEvalRuns,
+  evalChildArgv,
+  evalExitCode,
+  evalRunSettings,
+  finishEvalRun,
+  formatEvalComparison,
+  formatEvalReport,
+  loadEvalReport,
+  parseEvalReport,
+  readChildRun,
+  writeEvalReport,
+} from "../src/cli/eval.js";
+import { parseArgs } from "../src/cli/args.js";
+import { aggregateSamples, type EvalSample, type EvalSummary } from "../src/eval/runner.js";
+
+const temps: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "auriga-eval-report-"));
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const base = { cliEntry: "/repo/dist/cli.js", logDir: "/logs", maxTurns: 40, dangerLevel: 3 };
+
+describe("evalChildArgv", () => {
+  it("passes the workspace, caps and log file to the child CLI", () => {
+    const argv = evalChildArgv(base, "fix the bug", "/ws/case-1", "/logs/case-1.jsonl");
+    expect(argv).toEqual([
+      "/repo/dist/cli.js",
+      "-p",
+      "-C",
+      "/ws/case-1",
+      "--danger-level",
+      "3",
+      "--max-turns",
+      "40",
+      "--log-file",
+      "/logs/case-1.jsonl",
+      "--",
+      "fix the bug",
+    ]);
+  });
+
+  it("adds optional context and model flags only when configured", () => {
+    const argv = evalChildArgv(
+      { ...base, compress: 24, maxOutputTokens: 4000, modelConfig: "/tmp/model.json" },
+      "go",
+      "/ws",
+      "/logs/x.jsonl",
+    );
+    expect(argv).toContain("--compress");
+    expect(argv[argv.indexOf("--compress") + 1]).toBe("24");
+    expect(argv).toContain("--max-output-tokens");
+    expect(argv[argv.indexOf("--model-config") + 1]).toBe("/tmp/model.json");
+    expect(argv[argv.length - 1]).toBe("go");
+  });
+
+  it("separates the goal so a goal starting with a dash stays a goal", () => {
+    const argv = evalChildArgv(base, "--fix the bug", "/ws", "/logs/x.jsonl");
+    expect(argv[argv.length - 2]).toBe("--");
+    expect(argv[argv.length - 1]).toBe("--fix the bug");
+  });
+});
+
+describe("readChildRun", () => {
+  function logWith(lines: unknown[]): string {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-eval-cli-"));
+    const file = join(dir, "run.jsonl");
+    writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`, "utf8");
+    return file;
+  }
+
+  it("recovers termination and summed usage from the event log", () => {
+    const file = logWith([
+      { type: "goal", message: { role: "user", content: "go" } },
+      { type: "usage", usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
+      { type: "usage", usage: { promptTokens: 5, completionTokens: 1, totalTokens: 6 } },
+      { type: "termination", term: { reason: "completed", turns: 4, lastOutput: "done" } },
+    ]);
+    const run = readChildRun(file, 1234, 0, "");
+    expect(run.term).toEqual({ reason: "completed", turns: 4, lastOutput: "done" });
+    expect(run.usage).toEqual({ promptTokens: 15, completionTokens: 3, totalTokens: 18 });
+    expect(run.elapsedMs).toBe(1234);
+  });
+
+  it("reports an error termination when the log has none", () => {
+    const run = readChildRun(logWith([{ type: "goal", message: { role: "user", content: "go" } }]), 10, 1, "");
+    expect(run.term.reason).toBe("error");
+    expect(run.term.lastOutput).toContain("no termination event");
+    expect(run.usage).toBeUndefined();
+  });
+
+  it("never throws on an unreadable log", () => {
+    const run = readChildRun(join(tmpdir(), "definitely-missing-auriga-log.jsonl"), 5, 137, "boom");
+    expect(run.term.reason).toBe("error");
+    expect(run.term.lastOutput).toContain("exit 137");
+    expect(run.events).toEqual([]);
+  });
+});
+
+const summary = (passed: boolean[]): EvalSummary => ({
+  passRate: passed.filter(Boolean).length / passed.length,
+  totalTurns: 10,
+  totalElapsedMs: 1000,
+  results: passed.map((p, i) => ({ caseName: `c${i}`, passed: p, turns: 5, elapsedMs: 500, attempts: 1, timedOut: false })),
+});
+
+describe("report and exit code", () => {
+  it("prints a stable JSON report including token totals when known", () => {
+    const withUsage: EvalSummary = { ...summary([true, false]), totalUsage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 } };
+    const parsed = JSON.parse(formatEvalReport("evals/x.json", withUsage)) as Record<string, unknown>;
+    expect(parsed.set).toBe("evals/x.json");
+    expect(parsed.passRate).toBe(0.5);
+    expect(parsed.totalUsage).toEqual({ promptTokens: 1, completionTokens: 2, totalTokens: 3 });
+    expect(Array.isArray(parsed.results)).toBe(true);
+  });
+
+  it("omits totalUsage when no case reported usage", () => {
+    expect(JSON.parse(formatEvalReport("s.json", summary([true])))).not.toHaveProperty("totalUsage");
+  });
+
+  it("reports why each case ended", () => {
+    const s: EvalSummary = {
+      ...summary([false]),
+      results: [
+        {
+          caseName: "c0",
+          passed: false,
+          turns: 0,
+          elapsedMs: 1,
+          attempts: 1,
+          timedOut: true,
+          reason: "timeout",
+        },
+      ],
+    };
+    const parsed = JSON.parse(formatEvalReport("s.json", s)) as { results: Record<string, unknown>[] };
+    expect(parsed.results[0]).toMatchObject({ caseName: "c0", reason: "timeout", timedOut: true, passed: false });
+  });
+
+  it("exits 0 only when every case passed", () => {
+    expect(evalExitCode(summary([true, true]))).toBe(0);
+    expect(evalExitCode(summary([true, false]))).toBe(1);
+  });
+});
+
+describe("eval flags", () => {
+  it("parses the eval command options", () => {
+    const args = parseArgs([
+      "--eval",
+      "evals/auriga-hard.json",
+      "--eval-repo",
+      ".",
+      "--eval-link",
+      "node_modules, .cache",
+      "--eval-timeout",
+      "1800000",
+      "--eval-retries",
+      "2",
+    ]);
+    expect(args.eval).toBe("evals/auriga-hard.json");
+    expect(args.evalRepo).toBe(".");
+    expect(args.evalLinkDirs).toEqual(["node_modules", ".cache"]);
+    expect(args.evalTimeout).toBe(1800000);
+    expect(args.evalRetries).toBe(2);
+  });
+
+  it("accepts zero retries and rejects a non-numeric timeout", () => {
+    expect(parseArgs(["--eval", "s.json", "--eval-retries", "0"]).evalRetries).toBe(0);
+    expect(parseArgs(["--eval", "s.json", "--eval-timeout", "soon"]).evalTimeout).toBeUndefined();
+  });
+
+  it("parses where to save the report and which baseline to judge against", () => {
+    const args = parseArgs(["--eval", "s.json", "--eval-out", "out.json", "--eval-compare", "old.json"]);
+    expect(args.evalOut).toBe("out.json");
+    expect(args.evalCompare).toBe("old.json");
+    expect(parseArgs(["--eval", "s.json"])).not.toHaveProperty("evalOut");
+    expect(parseArgs(["--eval", "s.json"])).not.toHaveProperty("evalCompare");
+  });
+
+  it("accepts a whole positive number of samples and nothing else", () => {
+    expect(parseArgs(["--eval", "s.json", "--eval-runs", "5"]).evalRuns).toBe(5);
+    for (const bad of ["0", "-1", "2.5", "many"]) {
+      expect(parseArgs(["--eval", "s.json", "--eval-runs", bad])).not.toHaveProperty("evalRuns");
+    }
+  });
+});
+
+const usage = (totalTokens: number) => ({ promptTokens: totalTokens - 100, completionTokens: 100, totalTokens });
+
+const saved: EvalSummary = {
+  passRate: 0.5,
+  totalTurns: 10,
+  totalElapsedMs: 1000,
+  totalUsage: { promptTokens: 1300, completionTokens: 200, totalTokens: 1500 },
+  results: [
+    { caseName: "c0", passed: true, turns: 6, elapsedMs: 600, attempts: 1, timedOut: false, reason: "completed", usage: usage(1000), lastOutput: "ok" },
+    { caseName: "c1", passed: false, turns: 4, elapsedMs: 400, attempts: 2, timedOut: true, reason: "timeout" },
+  ],
+};
+
+describe("saved reports", () => {
+  it("round-trips through the report format", () => {
+    expect(parseEvalReport(formatEvalReport("s.json", saved))).toEqual(saved);
+  });
+
+  it("keeps the field order stable and adds only what a run has", () => {
+    expect(Object.keys(JSON.parse(formatEvalReport("s.json", summary([true]))))).toEqual([
+      "set",
+      "passRate",
+      "totalTurns",
+      "totalElapsedMs",
+      "results",
+    ]);
+
+    const settings = evalRunSettings({ ...base, compress: 24 }, { caseTimeoutMs: 1800, retries: 1, runs: 5 });
+    expect(settings).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 1, runs: 5, timeoutMs: 1800, compress: 24 });
+    expect(evalRunSettings(base, {})).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 0, runs: 1 });
+
+    const withSettings = JSON.parse(formatEvalReport("s.json", summary([true]), { settings }));
+    expect(Object.keys(withSettings)).toEqual(["set", "passRate", "totalTurns", "totalElapsedMs", "results", "settings"]);
+  });
+
+  it("fills in what a hand-written baseline leaves out and ignores other blocks", () => {
+    const text = JSON.stringify({
+      set: "s.json",
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 1,
+      results: [{ caseName: "c0", passed: true, turns: 1, elapsedMs: 1 }],
+      settings: {},
+      compare: {},
+    });
+    expect(parseEvalReport(text).results[0]).toEqual({ caseName: "c0", passed: true, turns: 1, elapsedMs: 1, attempts: 1, timedOut: false });
+  });
+
+  it("rejects a malformed report with the location of the fault", () => {
+    expect(() => parseEvalReport("{ nope")).toThrow(/not valid JSON/);
+    expect(() => parseEvalReport(JSON.stringify({ passRate: 1, totalTurns: 0, totalElapsedMs: 0 }))).toThrow(
+      /results: expected an array/,
+    );
+    const badFlag = JSON.stringify({ passRate: 1, totalTurns: 1, totalElapsedMs: 1, results: [{ caseName: "c0", passed: "yes", turns: 1, elapsedMs: 1 }] });
+    expect(() => parseEvalReport(badFlag, "baseline.json")).toThrow(/baseline\.json\.results\[0\]\.passed: expected a boolean/);
+    const badTime = JSON.stringify({ passRate: 1, totalTurns: 1, totalElapsedMs: 1, results: [{ caseName: "c0", passed: true, turns: 1, elapsedMs: -5 }] });
+    expect(() => parseEvalReport(badTime)).toThrow(/elapsedMs: expected a non-negative number/);
+  });
+
+  it("saves under a directory that does not exist yet and loads it back", () => {
+    const path = join(tempDir(), "nested", "baseline.json");
+    const report = formatEvalReport("evals/hard.json", saved);
+
+    writeEvalReport(path, report);
+
+    expect(readFileSync(path, "utf8")).toBe(report);
+    expect(loadEvalReport(path)).toEqual({ set: "evals/hard.json", summary: saved });
+  });
+
+  it("names a baseline it cannot read", () => {
+    const missing = join(tempDir(), "missing.json");
+    expect(() => loadEvalReport(missing)).toThrow(`eval baseline ${missing}: not readable`);
+    const broken = join(tempDir(), "broken.json");
+    writeFileSync(broken, "{ nope");
+    expect(() => loadEvalReport(broken)).toThrow(/broken\.json: not valid JSON/);
+  });
+});
+
+describe("comparison with a saved report", () => {
+  const baseline: EvalSummary = {
+    passRate: 1,
+    totalTurns: 10,
+    totalElapsedMs: 1000,
+    totalUsage: { promptTokens: 1200, completionTokens: 300, totalTokens: 1500 },
+    results: [
+      { caseName: "c0", passed: true, turns: 6, elapsedMs: 600, attempts: 1, timedOut: false, usage: usage(1000) },
+      { caseName: "c1", passed: true, turns: 4, elapsedMs: 400, attempts: 1, timedOut: false, usage: usage(500) },
+    ],
+  };
+  const cheaper: EvalSummary = {
+    passRate: 1,
+    totalTurns: 9,
+    totalElapsedMs: 850,
+    totalUsage: { promptTokens: 1080, completionTokens: 270, totalTokens: 1350 },
+    results: [
+      { caseName: "c0", passed: true, turns: 5, elapsedMs: 500, attempts: 1, timedOut: false, usage: usage(900) },
+      { caseName: "c1", passed: true, turns: 4, elapsedMs: 350, attempts: 1, timedOut: false, usage: usage(450) },
+    ],
+  };
+
+  it("judges the totals and shows where the difference is", () => {
+    const comparison = compareEvalRuns("evals/hard.json", baseline, cheaper);
+    expect(comparison.baselineSet).toBe("evals/hard.json");
+    expect(comparison.judgement.verdict).toBe("better");
+    expect(comparison.judgement.tokensDelta).toBe(-150);
+    expect(comparison.cases).toEqual([
+      {
+        caseName: "c0",
+        baseline: { passed: true, turns: 6, elapsedMs: 600, usage: usage(1000), runs: 1 },
+        candidate: { passed: true, turns: 5, elapsedMs: 500, usage: usage(900), runs: 1 },
+        turnsDelta: -1,
+        elapsedMsDelta: -100,
+        tokensDelta: -100,
+      },
+      {
+        caseName: "c1",
+        baseline: { passed: true, turns: 4, elapsedMs: 400, usage: usage(500), runs: 1 },
+        candidate: { passed: true, turns: 4, elapsedMs: 350, usage: usage(450), runs: 1 },
+        turnsDelta: 0,
+        elapsedMsDelta: -50,
+        tokensDelta: -50,
+      },
+    ]);
+    expect(comparison).not.toHaveProperty("warning");
+  });
+
+  it("counts tokens only when both sides measured them", () => {
+    // Same work as `cheaper`, but the provider never reported usage.
+    const blind: EvalSummary = {
+      passRate: 1,
+      totalTurns: 9,
+      totalElapsedMs: 850,
+      results: [
+        { caseName: "c0", passed: true, turns: 5, elapsedMs: 500, attempts: 1, timedOut: false },
+        { caseName: "c1", passed: true, turns: 4, elapsedMs: 350, attempts: 1, timedOut: false },
+      ],
+    };
+    const comparison = compareEvalRuns("s.json", baseline, blind);
+    expect(comparison.judgement).not.toHaveProperty("tokensDelta");
+    expect(comparison.cases[0]).not.toHaveProperty("tokensDelta");
+  });
+
+  it("flags runs that do not cover the same cases", () => {
+    const extra: EvalSummary = { ...cheaper, results: [...cheaper.results, { caseName: "c2", passed: true, turns: 1, elapsedMs: 10, attempts: 1, timedOut: false }] };
+    const comparison = compareEvalRuns("s.json", baseline, extra);
+    expect(comparison.warning).toMatch(/do not cover the same cases/);
+    expect(comparison.cases[2]).toEqual({ caseName: "c2", candidate: { passed: true, turns: 1, elapsedMs: 10, runs: 1 } });
+  });
+
+  it("formats a comparison for the progress channel", () => {
+    const text = formatEvalComparison(compareEvalRuns("evals/hard.json", baseline, cheaper));
+    const lines = text.split("\n");
+    expect(lines[0]).toBe("[eval] compared with evals/hard.json");
+    expect(lines[1]).toBe("Verdict: better");
+    expect(lines[2]).toBe("  - same pass rate at lower cost");
+    expect(lines[3]).toBe("  c0: PASS→PASS  turns 6→5 (-1)  time 600ms→500ms (-100ms)  tokens 1000→900 (-100)");
+    expect(lines[4]).toBe("  c1: PASS→PASS  turns 4→4 (=)  time 400ms→350ms (-50ms)  tokens 500→450 (-50)");
+  });
+
+  it("keeps the exit code about passing, not about cost", () => {
+    const settings = evalRunSettings(base, {});
+    const greenButCostlier: EvalSummary = { ...baseline, totalTurns: 20, results: baseline.results.map((r) => ({ ...r, turns: r.turns * 2 })) };
+
+    const outcome = finishEvalRun("s.json", greenButCostlier, { settings, baseline: { set: "s.json", summary: cheaper } });
+
+    // Every case passed, so exit 0; the regression is in the comparison for a human to read.
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.comparison?.judgement.verdict).toBe("worse");
+    const parsed = JSON.parse(outcome.report) as { compare?: unknown; settings?: unknown };
+    expect(parsed.settings).toEqual(settings);
+    expect(parsed.compare).toEqual(outcome.comparison);
+  });
+
+  it("leaves the report without a comparison when no baseline is given", () => {
+    const outcome = finishEvalRun("s.json", summary([true]), { settings: evalRunSettings(base, {}) });
+    expect(outcome.comparison).toBeUndefined();
+    expect(JSON.parse(outcome.report)).not.toHaveProperty("compare");
+    expect(finishEvalRun("s.json", summary([false]), { settings: evalRunSettings(base, {}) }).exitCode).toBe(1);
+  });
+});
+
+/** A sampled set of one case, built from its samples the way a run would. */
+function sampledCase(name: string, samples: EvalSample[]): EvalSummary {
+  const result = aggregateSamples(name, samples);
+  return {
+    passRate: result.passRate ?? (result.passed ? 1 : 0),
+    totalTurns: result.turns,
+    totalElapsedMs: result.elapsedMs,
+    ...(result.usage ? { totalUsage: result.usage } : {}),
+    results: [result],
+  };
+}
+const pass = (turns: number, elapsedMs: number, tokens: number): EvalSample => ({
+  passed: true,
+  turns,
+  elapsedMs,
+  attempts: 1,
+  timedOut: false,
+  usage: usage(tokens),
+});
+
+describe("sampled reports", () => {
+  const sampled = sampledCase("c0", [pass(3, 9000, 1300), pass(2, 6000, 1200), pass(3, 8000, 1250)]);
+
+  it("writes a sampled case with its samples and the observed spread", () => {
+    const report = JSON.parse(formatEvalReport("s.json", sampled, { settings: evalRunSettings(base, { runs: 3 }) }));
+
+    expect(Object.keys(report)).toEqual([
+      "set",
+      "passRate",
+      "totalTurns",
+      "totalElapsedMs",
+      "totalUsage",
+      "results",
+      "spread",
+      "settings",
+    ]);
+    expect(report.settings.runs).toBe(3);
+    expect(report.spread).toEqual({ runs: 3, turns: 1, elapsedMs: 3000, tokens: 100 });
+    expect(report.results[0]).toMatchObject({ caseName: "c0", passed: true, passRate: 1, turns: 2.7, elapsedMs: 7667, attempts: 3 });
+    expect(report.results[0].samples.map((s: { turns: number }) => s.turns)).toEqual([3, 2, 3]);
+    expect(report.results[0].samples[0]).toMatchObject({ passed: true, attempts: 1, timedOut: false, usage: { totalTokens: 1300 } });
+  });
+
+  it("leaves an unsampled report exactly as it was", () => {
+    const report = JSON.parse(formatEvalReport("s.json", summary([true]), { settings: evalRunSettings(base, {}) }));
+    expect(Object.keys(report)).toEqual(["set", "passRate", "totalTurns", "totalElapsedMs", "results", "settings"]);
+    expect(report.results[0]).not.toHaveProperty("samples");
+    expect(report.settings).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 0, runs: 1 });
+  });
+
+  it("reads a sampled report back, samples included", () => {
+    expect(parseEvalReport(formatEvalReport("s.json", sampled))).toEqual(sampled);
+  });
+
+  it("derives a missing pass rate from the samples", () => {
+    const text = JSON.stringify({
+      passRate: 0.5,
+      totalTurns: 1.5,
+      totalElapsedMs: 50,
+      results: [
+        {
+          caseName: "c0",
+          passed: false,
+          turns: 1.5,
+          elapsedMs: 50,
+          samples: [
+            { passed: true, turns: 1, elapsedMs: 40 },
+            { passed: false, turns: 2, elapsedMs: 60, reason: "error" },
+          ],
+        },
+      ],
+    });
+    expect(parseEvalReport(text).results[0]).toMatchObject({
+      passed: false,
+      passRate: 0.5,
+      samples: [{ passed: true }, { passed: false, reason: "error" }],
+    });
+  });
+
+  it("rejects a broken samples block with the location of the fault", () => {
+    const withSamples = (samples: unknown[]): string =>
+      JSON.stringify({ passRate: 1, totalTurns: 1, totalElapsedMs: 1, results: [{ caseName: "c0", passed: true, turns: 1, elapsedMs: 1, samples }] });
+    expect(() => parseEvalReport(withSamples([{ passed: true, turns: 1, elapsedMs: 1 }]))).toThrow(
+      /results\[0\]\.samples: expected at least two samples/,
+    );
+    expect(() =>
+      parseEvalReport(withSamples([{ passed: true, turns: 1, elapsedMs: 1 }, { passed: true, turns: -1, elapsedMs: 1 }])),
+    ).toThrow(/results\[0\]\.samples\[1\]\.turns: expected a non-negative number/);
+  });
+
+  it("shows a sampled case as a count of passes and carries the noise", () => {
+    const first = sampledCase("c0", [pass(3, 9000, 1300), pass(2, 6000, 1200), { ...pass(3, 8000, 1250), passed: false, reason: "error" }]);
+    const second = sampledCase("c0", [pass(2, 6000, 1100), pass(2, 5500, 1150), pass(2, 5800, 1120)]);
+
+    const comparison = compareEvalRuns("s.json", first, second);
+
+    expect(comparison.cases[0]).toMatchObject({
+      baseline: { passed: false, passRate: 2 / 3, runs: 3, turns: 2.7 },
+      candidate: { passed: true, passRate: 1, runs: 3, turns: 2 },
+      turnsDelta: -0.7,
+    });
+    expect(comparison.judgement.noise).toEqual({ runs: { baseline: 3, candidate: 3 }, turns: 0.9, elapsedMs: 2481, tokens: 90 });
+    const lines = formatEvalComparison(comparison).split("\n");
+    expect(lines[1]).toBe("Verdict: better");
+    expect(lines[2]).toBe("  - pass rate up by 0.3333 with no cost regression");
+    expect(lines).toContain(
+      "  - pass rate is a share of samples per case (baseline 3, candidate 3); read it as a count, not a rate",
+    );
+    expect(lines).toContain("  c0: 2/3 pass→3/3 pass  turns 2.7→2 (-0.7)  time 7667ms→5767ms (-1900ms)  tokens 1250→1123 (-127)");
+  });
+
+  it("says so when two sampled runs differ only within the noise", () => {
+    const first = sampledCase("c0", [pass(3, 9000, 1300), pass(2, 6000, 1200), pass(3, 8000, 1250)]);
+    const second = sampledCase("c0", [pass(2, 6000, 1100), pass(2, 5500, 1150), pass(2, 5800, 1120)]);
+
+    const comparison = compareEvalRuns("s.json", first, second);
+
+    expect(comparison.judgement.verdict).toBe("equal");
+    const lines = formatEvalComparison(comparison).split("\n");
+    expect(lines[1]).toBe("Verdict: equal");
+    expect(lines).toContain("  - same pass rate; the cost differences are within run-to-run noise");
+    expect(lines).toContain("  - run-to-run noise (3 samples per case on each side): turns ±0.9, time ±2481ms, tokens ±90");
+    // The per-case line still shows the raw numbers, so a reader can see what was dismissed.
+    expect(lines.at(-1)).toBe("  c0: 3/3 pass→3/3 pass  turns 2.7→2 (-0.7)  time 7667ms→5767ms (-1900ms)  tokens 1250→1123 (-127)");
+  });
+
+  it("flags a side that was not sampled instead of trusting one run", () => {
+    // The same saving that reads as noise above, now from a candidate that ran once.
+    const once: EvalSummary = {
+      passRate: 1,
+      totalTurns: 2,
+      totalElapsedMs: 5767,
+      results: [{ caseName: "c0", passed: true, turns: 2, elapsedMs: 5767, attempts: 1, timedOut: false }],
+    };
+
+    const comparison = compareEvalRuns("s.json", sampled, once);
+
+    expect(comparison.judgement.verdict).toBe("equal");
+    expect(comparison.judgement.noise?.runs).toEqual({ baseline: 3, candidate: 1 });
+    const lines = formatEvalComparison(comparison).split("\n");
+    expect(lines).toContain("  - run-to-run noise (3 baseline and 1 candidate samples per case): turns ±2.9, time ±7590ms");
+    expect(lines).toContain(
+      "  - the candidate was not sampled, so its noise is taken to equal the sampled side's; sample it with --eval-runs before trusting a cost verdict",
+    );
+  });
+});

@@ -24,19 +24,25 @@ interface Pending {
 export class StdioMcpTransport implements McpTransport {
   private command: string;
   private args: string[];
+  private env: Record<string, string> | undefined;
   private child?: ChildProcessWithoutNullStreams;
   private nextId = 1;
   private pending = new Map<JsonRpcId, Pending>();
   private buffer = "";
 
-  constructor(command: string, args: string[] = []) {
+  constructor(command: string, args: string[] = [], env?: Record<string, string>) {
     this.command = command;
     this.args = args;
+    this.env = env;
   }
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.command, this.args, { stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(this.command, this.args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        // Credentials are merged over the process environment, never logged.
+        ...(this.env ? { env: { ...process.env, ...this.env } } : {}),
+      });
       this.child = child;
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => this.onData(chunk));

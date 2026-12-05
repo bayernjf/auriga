@@ -1,0 +1,243 @@
+import { spawn } from "node:child_process";
+import { accessSync, constants, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { defaultModelConfigPath, loadModelConfigFile, resolveModel } from "../model/config.js";
+
+/**
+ * `auriga doctor` — check the things a host needs before it drives auriga.
+ *
+ * Every check is local: nothing here opens a connection, so the command is
+ * safe to run in a sandbox. Secrets are never printed: the model check reports
+ * where the configuration came from and which endpoint it points at, not the
+ * token or API key behind it.
+ */
+
+export type DoctorStatus = "ok" | "warn" | "fail";
+
+export interface DoctorCheck {
+  status: DoctorStatus;
+  label: string;
+  detail: string;
+}
+
+export interface DoctorOptions {
+  env?: Record<string, string | undefined>;
+  /** Home directory; injected so tests never touch the real `~/.auriga`. */
+  home?: string;
+  /** Explicit `--model-config` path; a missing file is a failure, not a fallback. */
+  modelConfig?: string;
+  nodeVersion?: string;
+  /** `engines.node` from package.json, e.g. `>=22.0.0`. */
+  engines?: string;
+}
+
+export interface DoctorReport {
+  checks: DoctorCheck[];
+  /** 0 when no check failed, 1 otherwise. */
+  exitCode: number;
+}
+
+type Semver = [number, number, number];
+
+function parseSemver(text: string): Semver | undefined {
+  const match = text.match(/(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
+}
+
+function atLeast(version: Semver, lower: Semver): boolean {
+  for (let i = 0; i < 3; i++) {
+    if (version[i]! > lower[i]!) return true;
+    if (version[i]! < lower[i]!) return false;
+  }
+  return true;
+}
+
+function nodeCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "node";
+  const version = opts.nodeVersion ?? process.versions.node;
+  const engines = opts.engines ?? "";
+  const lower = parseSemver(engines.replace(/^[^\d]*/, ""));
+  if (!lower) {
+    return { status: "warn", label, detail: `cannot read a lower bound from engines "${engines}" (running ${version})` };
+  }
+  const current = parseSemver(version);
+  if (!current) {
+    return { status: "warn", label, detail: `cannot parse the running version "${version}"` };
+  }
+  return atLeast(current, lower)
+    ? { status: "ok", label, detail: `${version} satisfies ${engines}` }
+    : { status: "fail", label, detail: `${version} is below ${engines}; upgrade Node` };
+}
+
+/** Where the model configuration came from; never the credential itself. */
+function modelSourceLabel(
+  env: Record<string, string | undefined>,
+  home: string,
+  explicitPath: string | undefined,
+): string {
+  if (explicitPath !== undefined) return `file ${explicitPath}`;
+  if (env.MODEL_HUB_URL && env.MODEL_HUB_TOKEN) return "env MODEL_HUB_URL";
+  if (env.MODEL_HUB_BASE_URL && env.MODEL_HUB_API_KEY && env.MODEL_NAME) return "env MODEL_HUB_BASE_URL";
+  return `file ${defaultModelConfigPath(home)}`;
+}
+
+function modelCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "model config";
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  try {
+    // An explicitly requested file is checked as given: env must not hide a
+    // path the caller asked about, and a missing file is a failure.
+    const resolved =
+      opts.modelConfig !== undefined
+        ? loadModelConfigFile(opts.modelConfig)
+        : resolveModel({ env, home });
+    if (resolved.kind === "mock") {
+      return {
+        status: "fail",
+        label,
+        detail:
+          "no model configured; set MODEL_HUB_URL + MODEL_HUB_TOKEN, MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME, " +
+          `or write ${defaultModelConfigPath(home)}`,
+      };
+    }
+    const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
+    const source = modelSourceLabel(env, home, opts.modelConfig);
+    return { status: "ok", label, detail: `${resolved.kind} from ${source} → ${endpoint}` };
+  } catch (err) {
+    return { status: "fail", label, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function sessionDirCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "session dir";
+  const home = opts.home ?? homedir();
+  const dir = join(home, ".auriga", "sessions");
+  try {
+    mkdirSync(dir, { recursive: true });
+    accessSync(dir, constants.W_OK);
+    return { status: "ok", label, detail: `writable: ${dir}` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { status: "fail", label, detail: `not writable: ${dir} (${message})` };
+  }
+}
+
+/**
+ * Run every check. The MCP config, settings.json and hooks checks arrive with
+ * H3 and H5, when the flags and files they inspect exist.
+ */
+export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
+  const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts)];
+  return { checks, exitCode: checks.some((c) => c.status === "fail") ? 1 : 0 };
+}
+
+export interface AcpSelfCheckOptions {
+  /** CLI entry to spawn; defaults to the entry this process was started with. */
+  entry?: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  /** How long the handshake may take before the check fails. */
+  timeoutMs?: number;
+}
+
+interface InitializeResult {
+  protocolVersion?: number;
+  agentInfo?: { name?: string; version?: string };
+  agentCapabilities?: Record<string, unknown>;
+  authMethods?: Array<{ id?: string }>;
+}
+
+/**
+ * `doctor --acp`: start `auriga acp` as a child process and complete the
+ * handshake, then report the protocol version and the capabilities the agent
+ * declared. The child runs with `--mock` and is never prompted, so the check
+ * needs no credentials and writes nothing.
+ */
+export async function acpSelfCheck(opts: AcpSelfCheckOptions = {}): Promise<DoctorCheck> {
+  const label = "acp";
+  const entry = opts.entry ?? process.argv[1] ?? "";
+  if (!entry) return { status: "fail", label, detail: "cannot find the auriga entry to spawn" };
+
+  return await new Promise<DoctorCheck>((resolveCheck) => {
+    const child = spawn(process.execPath, [entry, "acp", "--mock"], {
+      cwd: opts.cwd ?? process.cwd(),
+      env: opts.env ?? process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let buffer = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (check: DoctorCheck): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill();
+      resolveCheck(check);
+    };
+    const timer = setTimeout(
+      () => finish({ status: "fail", label, detail: `no handshake within ${opts.timeoutMs ?? 10000}ms${stderr ? ` (${stderr.trim().slice(0, 200)})` : ""}` }),
+      opts.timeoutMs ?? 10000,
+    );
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.on("error", (err) => finish({ status: "fail", label, detail: `cannot start ${entry}: ${err.message}` }));
+    child.on("exit", (code) => {
+      finish({ status: "fail", label, detail: `auriga acp exited with code ${code} before the handshake${stderr ? ` (${stderr.trim().slice(0, 200)})` : ""}` });
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.trim().length === 0) continue;
+        let message: { id?: unknown; result?: InitializeResult; error?: { message?: string } };
+        try {
+          message = JSON.parse(line) as typeof message;
+        } catch {
+          finish({ status: "fail", label, detail: `stdout carried a line that is not JSON-RPC: ${line.slice(0, 120)}` });
+          return;
+        }
+        if (message.id !== 1) continue;
+        if (message.error) {
+          finish({ status: "fail", label, detail: `handshake failed: ${message.error.message ?? "unknown error"}` });
+          return;
+        }
+        const result = message.result ?? {};
+        finish({ status: "ok", label, detail: describeHandshake(result) });
+        return;
+      }
+    });
+
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })}\n`,
+    );
+  });
+}
+
+function describeHandshake(result: InitializeResult): string {
+  const agent = result.agentInfo?.name ? `${result.agentInfo.name} ${result.agentInfo.version ?? ""}`.trim() : "unknown agent";
+  const capabilities = result.agentCapabilities ?? {};
+  const declared = Object.entries(capabilities)
+    .map(([key, value]) => `${key}=${describeCapability(value)}`)
+    .join(", ");
+  const auth = (result.authMethods ?? []).map((method) => method.id ?? "?").join(", ") || "none";
+  return `protocolVersion ${result.protocolVersion ?? "?"}; ${agent}; capabilities: ${declared || "none declared"}; authMethods: ${auth}`;
+}
+
+function describeCapability(value: unknown): string {
+  if (value === null || value === undefined) return "unset";
+  if (typeof value !== "object") return String(value);
+  return Object.entries(value as Record<string, unknown>)
+    .map(([key, inner]) => `${key}=${String(inner)}`)
+    .join("/") || "{}";
+}
+
+/** One line per check: `[ok] label: detail`. */
+export function formatDoctorReport(report: DoctorReport): string {
+  return `${report.checks.map((c) => `[${c.status}] ${c.label}: ${c.detail}`).join("\n")}\n`;
+}

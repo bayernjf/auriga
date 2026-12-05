@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpClient } from "../src/mcp/client.js";
 import { StdioMcpTransport } from "../src/mcp/stdio.js";
@@ -72,17 +73,17 @@ describe("mcpResultToToolResult", () => {
 });
 
 describe("loadMcpServer", () => {
-  it("connects and registers MCP tools into the plugin host", async () => {
+  it("connects and registers MCP tools under a namespaced name", async () => {
     const registry = new MapToolRegistry();
     const host = new MapPluginHost(registry);
-    const loaded = await loadMcpServer(host, command, [serverPath]);
+    const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
     try {
       expect(loaded.serverInfo.name).toBe("mock");
       expect(loaded.toolCount).toBe(2);
 
       const executor = new DefaultToolExecutor(registry, 8000);
       const result = await executor.run(
-        { id: "1", name: "add", arguments: { a: 4, b: 5 } },
+        { id: "1", name: "mcp__mock__add", arguments: { a: 4, b: 5 } },
         { cwd: "/tmp" },
       );
       expect(result.ok).toBe(true);
@@ -95,19 +96,67 @@ describe("loadMcpServer", () => {
   it("keeps MCP tools behind the same Tool interface as built-ins", async () => {
     const registry = new MapToolRegistry();
     const host = new MapPluginHost(registry);
-    const loaded = await loadMcpServer(host, command, [serverPath]);
+    const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
     try {
-      const tool = registry.get("echo");
+      const tool = registry.get("mcp__mock__echo");
       expect(tool).toBeDefined();
+      // The server name leads the description, so a client can tell where a tool came from.
+      expect(tool?.description).toBe("mock: echo the message back");
       expect(tool?.inputSchema).toEqual({ type: "object", properties: { message: { type: "string" } } });
       const result = await mcpToolToAurigaTool(
         { name: "echo", inputSchema: tool?.inputSchema ?? {}, description: "" },
         loaded.client,
+        "mock",
       ).execute({ message: "x" }, { cwd: "/tmp" });
       expect(result.ok).toBe(true);
       expect(result.output).toBe("x");
     } finally {
       await loaded.client.close();
     }
+  });
+
+  it("never shadows a tool that is already registered", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const taken = {
+      name: "mcp__mock__echo",
+      description: "built-in",
+      inputSchema: {},
+      execute: async () => ({ ok: true, output: "mine", truncated: false }),
+    };
+    host.registerTool(taken);
+    const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
+    try {
+      expect(loaded.toolCount).toBe(1);
+      expect(registry.get("mcp__mock__echo")).toBe(taken);
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("keeps an env value out of the error when the server cannot start", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const spec = {
+      name: "broken",
+      command: join(dirname(serverPath), "does-not-exist-auriga-mcp"),
+      args: [],
+      env: { MCP_TOKEN: "super-secret-value" },
+    };
+    const failure = await loadMcpServer(host, spec).then(
+      () => undefined,
+      (err: unknown) => err as Error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure?.message).toMatch(/ENOENT/);
+    expect(failure?.message).not.toContain("super-secret-value");
+  });
+
+  it("rejects a server name that is not a plain identifier", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    await expect(
+      loadMcpServer(host, { name: "../escape", command, args: [serverPath] }),
+    ).rejects.toThrow(/invalid MCP server name/);
   });
 });

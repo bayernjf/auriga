@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "edit-tool-description",
+      "goal": "In src/tools/builtin/read-file.ts, change the description field of the read_file tool to exactly this string: Read the contents of a text file. Do not change anything else in the file.",
+      "checks": [
+        { "type": "file_contains", "path": "src/tools/builtin/read-file.ts", "needle": "Read the contents of a text file." }
+      ]
+    },
+    {
+      "name": "add-pwd-tool",
+      "goal": "Add a new built-in tool named pwd that returns the current working directory path as its output. It takes no arguments and is read-only (dangerLevel 0). Follow the Tool shape in src/tools/builtin/read-file.ts. Create src/tools/builtin/pwd.ts, register it in src/plugins/builtin-tools.ts, and update tests/plugin.test.ts so it expects 5 tools instead of 4. Run npm test to verify everything passes.",
+      "checks": [
+        { "type": "file_exists", "path": "src/tools/builtin/pwd.ts" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    },
+    {
+      "name": "change-truncate-split",
+      "goal": "In src/tools/executor.ts, the truncateOutput function keeps 60 percent of the text as head and 20 percent as tail. Change the head to 50 percent and the tail to 25 percent. Run npm test to verify nothing breaks.",
+      "checks": [
+        { "type": "file_contains", "path": "src/tools/executor.ts", "needle": "maxChars * 0.5" },
+        { "type": "file_contains", "path": "src/tools/executor.ts", "needle": "maxChars * 0.25" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    },
+    {
+      "name": "rename-tool-result-truncated",
+      "goal": "In src/types.ts the ToolResult interface has a boolean field named `truncated`. Rename that field to `wasTruncated` across the whole codebase: update the interface and every place that constructs or reads a ToolResult, so the project still type-checks and all tests pass. Do NOT rename the unrelated `truncated` field that the `truncateOutput` helper (in src/tools/executor.ts) returns, nor the local variable destructured from it.",
+      "checks": [
+        { "type": "file_contains", "path": "src/types.ts", "needle": "wasTruncated" },
+        { "type": "file_contains", "path": "src/tools/executor.ts", "needle": "truncated: boolean" },
+        { "type": "command_succeeds", "command": "npm run typecheck" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    },
+    {
+      "name": "add-delete-file-tool",
+      "goal": "Add a new built-in tool named `delete_file` that deletes a file inside the working directory and returns a short confirmation. It takes a single required `path` argument, is a workspace-write operation (dangerLevel 1), and must use `resolveWithinCwd` from src/tools/path.js to reject any path that escapes the working directory. Create src/tools/builtin/delete-file.ts, register it in src/plugins/builtin-tools.ts, and update tests/plugin.test.ts so it expects 5 built-in tools instead of 4. Run npm test to verify everything passes.",
+      "checks": [
+        { "type": "file_exists", "path": "src/tools/builtin/delete-file.ts" },
+        { "type": "file_contains", "path": "src/tools/builtin/delete-file.ts", "needle": "resolveWithinCwd" },
+        { "type": "file_contains", "path": "src/tools/builtin/delete-file.ts", "needle": "dangerLevel: 1" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    },
+    {
+      "name": "verify-after-shell-edit",
+      "goal": "In src/loop/loop.ts, the verify command currently runs only after a successful `write_file` tool call. Extend that condition so the verify command also runs after a successful `run_shell` tool call. Keep the existing write_file behavior unchanged. Run npm test to verify nothing breaks.",
+      "checks": [
+        { "type": "file_contains", "path": "src/loop/loop.ts", "needle": "run_shell" },
+        { "type": "command_succeeds", "command": "npm test" }
+      ]
+    }
+  ]
+}
