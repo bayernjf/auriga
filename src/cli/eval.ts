@@ -3,7 +3,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { FileEventLog } from "../log/file-event-log.js";
 import { loadEvalSet } from "../eval/load.js";
-import { compareEval, runEvalSet, type EvalResult, type EvalRun, type EvalSummary, type RunCase } from "../eval/runner.js";
+import {
+  compareEval,
+  estimateNoise,
+  runEvalSet,
+  type EvalResult,
+  type EvalRun,
+  type EvalSample,
+  type EvalSummary,
+  type RunCase,
+} from "../eval/runner.js";
 import { addUsage } from "../model/usage.js";
 import { formatJudgement, judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
 import type { LogEvent } from "../log/events.js";
@@ -132,17 +141,32 @@ export interface EvalRunSettings {
   maxTurns: number;
   dangerLevel: number;
   retries: number;
+  /** Samples per case. */
+  runs: number;
   timeoutMs?: number;
   compress?: number;
+}
+
+/** One case on one side of a comparison. */
+export interface CaseSide {
+  passed: boolean;
+  /** Mean over the side's samples. */
+  turns: number;
+  elapsedMs: number;
+  usage?: TokenUsage;
+  /** Share of samples that passed; present when the case was sampled more than once. */
+  passRate?: number;
+  /** Samples behind these numbers. */
+  runs: number;
 }
 
 /** One case on both sides of a comparison. */
 export interface CaseComparison {
   caseName: string;
   /** Present when the baseline run has this case. */
-  baseline?: Pick<EvalResult, "passed" | "turns" | "elapsedMs" | "usage">;
+  baseline?: CaseSide;
   /** Present when the candidate run has this case. */
-  candidate?: Pick<EvalResult, "passed" | "turns" | "elapsedMs" | "usage">;
+  candidate?: CaseSide;
   turnsDelta?: number;
   elapsedMsDelta?: number;
   /** Present only when both sides reported usage. */
@@ -160,16 +184,41 @@ export interface EvalComparison {
   warning?: string;
 }
 
+/** The recorded fields of one result or sample. */
+function sampleFields(s: EvalSample): Record<string, unknown> {
+  return {
+    passed: s.passed,
+    reason: s.reason ?? null,
+    turns: s.turns,
+    elapsedMs: s.elapsedMs,
+    attempts: s.attempts,
+    timedOut: s.timedOut,
+    ...(s.usage !== undefined ? { usage: s.usage } : {}),
+    ...(s.lastOutput !== undefined ? { lastOutput: s.lastOutput } : {}),
+  };
+}
+
+function resultFields(r: EvalResult): Record<string, unknown> {
+  return {
+    caseName: r.caseName,
+    ...sampleFields(r),
+    ...(r.passRate !== undefined ? { passRate: r.passRate } : {}),
+    ...(r.samples !== undefined ? { samples: r.samples.map(sampleFields) } : {}),
+  };
+}
+
 /**
  * Machine-readable report; stable field order so diffs between runs are
- * readable. `settings` and `compare` are written only when there is something
- * to say, so a plain run keeps the shape it had before they existed.
+ * readable. `noise`, `settings` and `compare` are written only when there is
+ * something to say, so a plain run keeps the shape it had before they existed.
+ * A sampled case also carries its pass rate and its samples.
  */
 export function formatEvalReport(
   setPath: string,
   summary: EvalSummary,
   extra: { settings?: EvalRunSettings; compare?: EvalComparison } = {},
 ): string {
+  const noise = estimateNoise(summary);
   return `${JSON.stringify(
     {
       set: setPath,
@@ -177,17 +226,8 @@ export function formatEvalReport(
       totalTurns: summary.totalTurns,
       totalElapsedMs: summary.totalElapsedMs,
       ...(summary.totalUsage !== undefined ? { totalUsage: summary.totalUsage } : {}),
-      results: summary.results.map((r) => ({
-        caseName: r.caseName,
-        passed: r.passed,
-        reason: r.reason ?? null,
-        turns: r.turns,
-        elapsedMs: r.elapsedMs,
-        attempts: r.attempts,
-        timedOut: r.timedOut,
-        ...(r.usage !== undefined ? { usage: r.usage } : {}),
-        ...(r.lastOutput !== undefined ? { lastOutput: r.lastOutput } : {}),
-      })),
+      results: summary.results.map(resultFields),
+      ...(noise !== undefined ? { noise } : {}),
       ...(extra.settings !== undefined ? { settings: extra.settings } : {}),
       ...(extra.compare !== undefined ? { compare: extra.compare } : {}),
     },
@@ -197,11 +237,15 @@ export function formatEvalReport(
 }
 
 /** Settings block for the report, taken from the same options the run used. */
-export function evalRunSettings(run: EvalRunOptions, suite: { caseTimeoutMs?: number; retries?: number }): EvalRunSettings {
+export function evalRunSettings(
+  run: EvalRunOptions,
+  suite: { caseTimeoutMs?: number; retries?: number; runs?: number },
+): EvalRunSettings {
   return {
     maxTurns: run.maxTurns,
     dangerLevel: run.dangerLevel,
     retries: suite.retries ?? 0,
+    runs: suite.runs ?? 1,
     ...(suite.caseTimeoutMs !== undefined ? { timeoutMs: suite.caseTimeoutMs } : {}),
     ...(run.compress !== undefined ? { compress: run.compress } : {}),
   };
@@ -228,6 +272,23 @@ function readUsage(x: unknown, where: string): TokenUsage | undefined {
   };
 }
 
+/** Validate the recorded fields of one result or sample; `at` names its location. */
+function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
+  if (typeof r.passed !== "boolean") throw new Error(`${at}.passed: expected a boolean`);
+  const usage = readUsage(r.usage, `${at}.usage`);
+  return {
+    passed: r.passed,
+    turns: nonNegativeNumber(r.turns, `${at}.turns`),
+    elapsedMs: nonNegativeNumber(r.elapsedMs, `${at}.elapsedMs`),
+    // Absent in a hand-written baseline: a case that was never retried.
+    attempts: typeof r.attempts === "number" && r.attempts >= 1 ? Math.floor(r.attempts) : 1,
+    timedOut: r.timedOut === true,
+    ...(typeof r.reason === "string" ? { reason: r.reason } : {}),
+    ...(typeof r.lastOutput === "string" ? { lastOutput: r.lastOutput } : {}),
+    ...(usage !== undefined ? { usage } : {}),
+  };
+}
+
 /** Read the document behind a report: its summary plus the set path it names. */
 function parseReportDocument(text: string, where: string): { set: string; summary: EvalSummary } {
   let data: unknown;
@@ -245,20 +306,27 @@ function parseReportDocument(text: string, where: string): { set: string; summar
     if (typeof r.caseName !== "string" || r.caseName.length === 0) {
       throw new Error(`${at}.caseName: expected a non-empty string`);
     }
-    if (typeof r.passed !== "boolean") throw new Error(`${at}.passed: expected a boolean`);
-    const usage = readUsage(r.usage, `${at}.usage`);
-    const result: EvalResult = {
-      caseName: r.caseName,
-      passed: r.passed,
-      turns: nonNegativeNumber(r.turns, `${at}.turns`),
-      elapsedMs: nonNegativeNumber(r.elapsedMs, `${at}.elapsedMs`),
-      // Absent in a hand-written baseline: a case that was never retried.
-      attempts: typeof r.attempts === "number" && r.attempts >= 1 ? Math.floor(r.attempts) : 1,
-      timedOut: r.timedOut === true,
-      ...(typeof r.reason === "string" ? { reason: r.reason } : {}),
-      ...(typeof r.lastOutput === "string" ? { lastOutput: r.lastOutput } : {}),
-      ...(usage !== undefined ? { usage } : {}),
-    };
+    const result: EvalResult = { caseName: r.caseName, ...parseSampleFields(r, at) };
+    if (r.samples !== undefined && r.samples !== null) {
+      if (!Array.isArray(r.samples) || r.samples.length < 2) {
+        throw new Error(`${at}.samples: expected at least two samples`);
+      }
+      const samples = r.samples.map((s, j) => {
+        const sampleAt = `${at}.samples[${j}]`;
+        if (!isRecord(s)) throw new Error(`${sampleAt}: expected an object`);
+        return parseSampleFields(s, sampleAt);
+      });
+      result.samples = samples;
+      // A report without the per-case rate still has the count behind it.
+      if (r.passRate === undefined || r.passRate === null) {
+        result.passRate = samples.filter((s) => s.passed).length / samples.length;
+      }
+    }
+    if (r.passRate !== undefined && r.passRate !== null) {
+      const rate = nonNegativeNumber(r.passRate, `${at}.passRate`);
+      if (rate > 1) throw new Error(`${at}.passRate: expected a number between 0 and 1`);
+      result.passRate = rate;
+    }
     return result;
   });
 
@@ -293,9 +361,19 @@ export function loadEvalReport(path: string): { set: string; summary: EvalSummar
   return parseReportDocument(text, `eval baseline ${path}`);
 }
 
-function sideOf(r: EvalResult): Pick<EvalResult, "passed" | "turns" | "elapsedMs" | "usage"> {
-  return { passed: r.passed, turns: r.turns, elapsedMs: r.elapsedMs, ...(r.usage !== undefined ? { usage: r.usage } : {}) };
+function sideOf(r: EvalResult): CaseSide {
+  return {
+    passed: r.passed,
+    turns: r.turns,
+    elapsedMs: r.elapsedMs,
+    ...(r.usage !== undefined ? { usage: r.usage } : {}),
+    ...(r.passRate !== undefined ? { passRate: r.passRate } : {}),
+    runs: r.samples?.length ?? 1,
+  };
 }
+
+/** One decimal, like the means the case numbers are made of. */
+const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 /** Judge a run against a saved baseline: totals decide, cases show where the difference is. */
 export function compareEvalRuns(
@@ -319,7 +397,7 @@ export function compareEvalRuns(
       caseName,
       ...(b ? { baseline: sideOf(b) } : {}),
       ...(c ? { candidate: sideOf(c) } : {}),
-      ...(b && c ? { turnsDelta: c.turns - b.turns, elapsedMsDelta: c.elapsedMs - b.elapsedMs } : {}),
+      ...(b && c ? { turnsDelta: round1(c.turns - b.turns), elapsedMsDelta: c.elapsedMs - b.elapsedMs } : {}),
       ...(tokensDelta !== undefined ? { tokensDelta } : {}),
     };
   });
@@ -337,11 +415,17 @@ function delta(n: number, unit = ""): string {
   return `(${n > 0 ? "+" : ""}${n}${unit})`;
 }
 
+/** PASS/FAIL for a single sample; "4/5 pass" when the case was sampled. */
+function status(side: CaseSide): string {
+  if (side.passRate === undefined) return side.passed ? "PASS" : "FAIL";
+  return `${Math.round(side.passRate * side.runs)}/${side.runs} pass`;
+}
+
 function caseLine(c: CaseComparison): string {
   if (!c.baseline || !c.candidate) return `  ${c.caseName}: only in ${c.baseline ? "baseline" : "candidate"}`;
   const b = c.baseline;
   const r = c.candidate;
-  const parts = [`${b.passed ? "PASS" : "FAIL"}→${r.passed ? "PASS" : "FAIL"}`];
+  const parts = [`${status(b)}→${status(r)}`];
   parts.push(`turns ${b.turns}→${r.turns} ${delta(c.turnsDelta ?? 0)}`);
   parts.push(`time ${b.elapsedMs}ms→${r.elapsedMs}ms ${delta(c.elapsedMsDelta ?? 0, "ms")}`);
   if (c.tokensDelta !== undefined && b.usage && r.usage) {
@@ -402,8 +486,10 @@ export interface EvalCommandOptions {
   linkDirs?: string[];
   caseTimeoutMs?: number;
   retries?: number;
+  /** Samples per case (default 1). */
+  runs?: number;
   run: EvalRunOptions;
-  /** Per-case progress line sink (stderr in the CLI). */
+  /** Progress line sink (stderr in the CLI): one line per sample and one per case. */
   onProgress?: (line: string) => void;
 }
 
@@ -416,12 +502,19 @@ export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSum
       : {}),
     ...(options.caseTimeoutMs !== undefined ? { caseTimeoutMs: options.caseTimeoutMs } : {}),
     ...(options.retries !== undefined ? { retries: options.retries } : {}),
+    ...(options.runs !== undefined ? { runs: options.runs } : {}),
     ...(options.onProgress !== undefined
       ? {
           onResult: (r) =>
             options.onProgress?.(
               `[eval] ${r.passed ? "PASS" : "FAIL"} ${r.caseName} reason=${r.reason ?? "?"} turns=${r.turns} elapsed=${r.elapsedMs}ms attempts=${r.attempts}` +
-                `${r.timedOut ? " (timed out)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}`,
+                `${r.timedOut ? " (timed out)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}` +
+                `${r.passRate !== undefined ? ` passRate=${r.passRate}` : ""}`,
+            ),
+          onSample: (x) =>
+            options.onProgress?.(
+              `[eval]   ${x.caseName} sample ${x.run}/${x.runs} ${x.passed ? "PASS" : "FAIL"} turns=${x.turns} elapsed=${x.elapsedMs}ms attempts=${x.attempts}` +
+                `${x.timedOut ? " (timed out)" : ""}${x.usage ? ` tokens=${x.usage.totalTokens}` : ""}`,
             ),
         }
       : {}),

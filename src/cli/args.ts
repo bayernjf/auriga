@@ -19,6 +19,7 @@ export interface CliArgs {
   evalRepo?: string;
   evalTimeout?: number;
   evalRetries?: number;
+  evalRuns?: number;
   evalLinkDirs?: string[];
   evalOut?: string;
   evalCompare?: string;
@@ -61,6 +62,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalRepo: string | undefined;
   let evalTimeout: number | undefined;
   let evalRetries: number | undefined;
+  let evalRuns: number | undefined;
   let evalLinkDirs: string[] | undefined;
   let evalOut: string | undefined;
   let evalCompare: string | undefined;
@@ -96,6 +98,7 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-repo") evalRepo = argv[++i];
     else if (a === "--eval-timeout") { const v = parseIntArg(argv[++i], 0); if (v > 0) evalTimeout = v; }
     else if (a === "--eval-retries") { const v = Number(argv[++i]); if (Number.isInteger(v) && v >= 0) evalRetries = v; }
+    else if (a === "--eval-runs") { const v = Number(argv[++i]); if (Number.isInteger(v) && v >= 1) evalRuns = v; }
     else if (a === "--eval-link") evalLinkDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--eval-out") evalOut = argv[++i];
     else if (a === "--eval-compare") evalCompare = argv[++i];
@@ -121,6 +124,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalRepo !== undefined) args.evalRepo = evalRepo;
   if (evalTimeout !== undefined) args.evalTimeout = evalTimeout;
   if (evalRetries !== undefined) args.evalRetries = evalRetries;
+  if (evalRuns !== undefined) args.evalRuns = evalRuns;
   if (evalLinkDirs !== undefined) args.evalLinkDirs = evalLinkDirs;
   if (evalOut !== undefined) args.evalOut = evalOut;
   if (evalCompare !== undefined) args.evalCompare = evalCompare;

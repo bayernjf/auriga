@@ -60,6 +60,12 @@ function regressed(delta: number, base: number, tolerance: number): boolean {
   return delta / base > tolerance;
 }
 
+/**
+ * A pass rate is a share of runs, so its delta is often a fraction with no
+ * short decimal form (one run in three); reasons print it as a short number.
+ */
+const shown = (n: number): number => Number(n.toFixed(4));
+
 /** The wider of the two sides' measured spread, metric by metric. */
 function jointNoise(baseline: EvalSummary, candidate: EvalSummary): EvalNoise | undefined {
   const b = estimateNoise(baseline);
@@ -125,14 +131,14 @@ export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_
   if (passRateDelta > 0) {
     if (costRegressed) {
       verdict = "mixed";
-      reasons.push(`pass rate up by ${passRateDelta} but cost regressed beyond tolerance`);
+      reasons.push(`pass rate up by ${shown(passRateDelta)} but cost regressed beyond tolerance`);
     } else {
       verdict = "better";
-      reasons.push(`pass rate up by ${passRateDelta} with no cost regression`);
+      reasons.push(`pass rate up by ${shown(passRateDelta)} with no cost regression`);
     }
   } else if (passRateDelta < 0) {
     verdict = "worse";
-    reasons.push(`pass rate down by ${Math.abs(passRateDelta)}`);
+    reasons.push(`pass rate down by ${shown(Math.abs(passRateDelta))}`);
     if (cheaper) {
       reasons.push("cheaper, but a cheaper candidate that passes less is still worse");
     }

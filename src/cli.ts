@@ -103,6 +103,7 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
   --eval-timeout <ms>      Per-case wall-clock cap (default: none)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
+  --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
   --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
 
@@ -119,6 +120,7 @@ Examples:
     --eval-timeout 1800000 --eval-retries 1
   auriga --eval evals/hard.json --eval-out .auriga/baseline.json
   auriga --eval evals/hard.json --eval-compare .auriga/baseline.json
+  auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json
 
 Docs: README.md  ·  Exit 0 success, 2 invalid usage or configuration.
 `;
@@ -493,6 +495,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     ...(args.evalLinkDirs !== undefined ? { linkDirs: args.evalLinkDirs } : {}),
     ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
+    ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onProgress: (line: string) => process.stderr.write(`${line}\n`),
   };
   try {
