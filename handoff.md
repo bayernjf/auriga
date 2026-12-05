@@ -82,7 +82,7 @@
 
 - 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
 - 归档文件冻结只读，不再追加新决策。
-- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）。
+- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）、[`docs/handoff-archive-2026-12-05-d.md`](./docs/handoff-archive-2026-12-05-d.md)（AU-48 真实代码库级 eval 集）。
 
 ## 当前状态（2026-12-05 复核：主线闭环完成；宿主接入已排期，待开工）
 
@@ -151,8 +151,8 @@
 
 ## 最近变更
 
+- 2026-12-05（AU-53）：HR-09 方案定稿与落地排期——owner 确认方案并授权排期。设计文档重写为详尽版（active）：讨论脉络、代码事实、ACP v1 精确字段与映射、权限流程、会话语义、hooks 配置、调用方影响；更正 9 处（权限接口本就可等待、走 hub 时没有文本流、插件 hooks 没接到 loop、ACP `mcpServers[].env` 是数组、`session/new` 没有 `models` 等）。ADR-0009 改 Accepted，PRD 的 HR-09 标为已拍板。新建落地排期 `docs/design/12-host-integration-rollout.md`：H1（12-06）→ H2（12-07～08，RSI 支线 AU-60 并行）→ H3（12-09～11）→ H4 ∥ H5（12-12）→ H6（12-13 起），三个发布航班。新增 AU-60（RSI 支线）、AU-61 / AU-62（待 owner：许可证、npm 发布授权与包名，截止 12-12）。未改代码。详见 `docs/iteration/2026-12-05-au-53.md`。
 - 2026-12-05（AU-52）：HR-09 宿主可发现性——owner 提出诉求（auriga 要能被 Orca、Multica 这类多 agent 宿主发现并驱动，遵循行业通用规范）。评估结论：目前不能，卡点是结构性的（这类宿主按写死的名单识别 agent；auriga 无会话协议、`-p` 失败时退出码为 0、不认 `--`、未发布）。已登记 PRD v0.2（HR-09 + §8 需求分解）、设计文档（ACP 提前落地、命令行对齐 Claude Code 无头惯例、经 ACP Registry 登记；六个里程碑 H1–H6 与验收）、ADR-0009（Proposed）。未改代码；方案待 owner 拍板（AU-53），里程碑 AU-54～59 为 planned。详见 `docs/design/11-host-integration.md`。
 - 2026-12-05（AU-51）：eval 多次采样 + 噪声感知判据——`--eval-runs n` 让每个用例采样 n 次（按遍交错），判据只认同时超出容差和噪声带（每遍总量的 95% t 检验临界差）的成本差异；只采样一侧时门槛很宽，并在结论里点明。验证门：typecheck + 48 文件/364 项 + build 全绿。真实模型：小集与 hard 集（5 例）同一份代码两轮各 5 采样均判 `equal`，其中 hard 集耗时差 -12.6%（单次对单次会被判 `better`）。标定：耗时波动 15%～17%，5 次采样只能分辨 25% 级的耗时差异。详见 `docs/iteration/2026-12-05-au-51.md`。
 - 2026-12-05（AU-50）：eval 可诊断 + 可对比——① 一轮多个 tool call 时其余调用逐个回 `tool_error`（此前静默丢弃，下一轮请求带无结果的 tool_calls）；② 模型失败带完整 cause 链、事件带 `at` 时间戳、每次模型调用记 `model_call`（耗时/请求体积）、请求显式超时 `requestTimeoutMs`（默认 600s）；③ `--eval-out` 落盘（报告带 `settings`）+ `--eval-compare` 读回基线给出 verdict 与逐例 delta。验证门：typecheck + 47 文件/323 项 + build 全绿。真实模型冒烟四场景全通。**观察：同一份代码连跑两次被判 `better`（token -22%、耗时 -35%），verdict 不能单独当结论**。详见 `docs/iteration/2026-12-05-au-50.md`。
 - 2026-12-05（AU-49）：eval 运行器产品化 + token 成本——`auriga --eval` 正式入口（子进程跑用例、单例超时可杀、基础设施型错误可重试、报告带 `reason`/`lastOutput`/token），token usage 全链路接入并进成本判据；真实模型端到端三场景（普通 / repo 模式 / 超时）全通。详见 `docs/iteration/2026-12-05-au-49.md`。
-- 2026-12-05（AU-48）：真实代码库级 eval 集落地——3 例跨模块用例（2 例是 HEAD 上真实存在的潜伏 bug），三向验证 no-op/golden/trap = 3/3 FAIL / 3/3 PASS / 3/3 FAIL；真实基线因 `fetch failed` 不可用，并发现 agent 越界找判分器、repo-based hidden_test 可被读到两个隔离问题。详见 `docs/iteration/2026-12-05-au-48.md`。
