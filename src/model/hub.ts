@@ -81,17 +81,36 @@ export class ModelHubAdapter implements ModelAdapter {
     return this.inner?.lastUsage;
   }
 
-  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+  /**
+   * One inner adapter for the whole session: usage lives on the instance, so
+   * rebuilding it per call would throw the token accounting away.
+   */
+  private async delegate(signal?: AbortSignal): Promise<OpenAIAdapter> {
+    if (this.inner) return this.inner;
     const r = await this.resolve(signal);
-    // One inner adapter for the whole session: usage lives on the instance, so
-    // rebuilding it per call would throw the token accounting away.
-    if (!this.inner) {
-      const timeout = this.config.requestTimeoutMs;
-      this.inner = new OpenAIAdapter(
-        { baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath, ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}) },
-        this.fetchImpl,
-      );
-    }
-    return this.inner.generate(messages, tools, signal);
+    const timeout = this.config.requestTimeoutMs;
+    this.inner = new OpenAIAdapter(
+      { baseUrl: r.baseUrl, apiKey: r.apiKey, model: r.model, chatPath: r.chatPath, ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}) },
+      this.fetchImpl,
+    );
+    return this.inner;
+  }
+
+  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    return (await this.delegate(signal)).generate(messages, tools, signal);
+  }
+
+  /**
+   * model-hub is not a proxy, so streaming is the upstream's: the hub path used
+   * to fall back to `generate` and produced no text deltas at all, which left
+   * every host built on `onDelta` (the ACP server included) without a stream.
+   */
+  async generateStream(
+    messages: Message[],
+    tools: Tool[],
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<Message> {
+    return (await this.delegate(signal)).generateStream(messages, tools, onDelta, signal);
   }
 }
