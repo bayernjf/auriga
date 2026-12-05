@@ -8,17 +8,12 @@ import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { FullReplayAssembler, type SessionConfig } from "./session.js";
 import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
-import { MapPluginHost } from "./plugin/host.js";
-import { registerPlugins } from "./plugin/load.js";
-import { builtinToolsPlugin } from "./plugins/builtin-tools.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
 import { resolveModel } from "./model/config.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import { InMemoryEventLog } from "./log/event-log.js";
-import { CompressingAssembler } from "./context/compression.js";
-import { ModelSummarizer } from "./model/summarizer.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
@@ -41,12 +36,10 @@ import {
   writeEvalReport,
 } from "./cli/eval.js";
 import { loadSkills } from "./skill/load.js";
-import { makeSkillPlugin } from "./skill/plugin.js";
 import type { Skill } from "./skill/types.js";
-import { DangerLevelPermission } from "./permission/danger-level.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
-import { makeMemoryPlugin } from "./memory/plugin.js";
+import { buildRegistry, buildRuntime } from "./host/runtime.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { formatDoctorReport, runDoctor } from "./cli/doctor.js";
@@ -195,16 +188,6 @@ function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
   }
 
   return { model: new MockAdapter(demoScript()), usingMock: true };
-}
-
-function makeRegistry(skills: Skill[] = [], memory?: SemanticMemoryStore): MapToolRegistry {
-  const registry = new MapToolRegistry();
-  const host = new MapPluginHost(registry);
-  const plugins = [builtinToolsPlugin];
-  if (skills.length > 0) plugins.push(makeSkillPlugin(skills));
-  if (memory) plugins.push(makeMemoryPlugin(memory));
-  registerPlugins(plugins, host);
-  return registry;
 }
 
 /**
@@ -593,8 +576,10 @@ async function main(): Promise<void> {
   }
 
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
-  const registry = makeRegistry(skills, memory);
-  const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
+  const registry = buildRegistry({
+    ...(skills.length > 0 ? { skills } : {}),
+    ...(memory ? { memory } : {}),
+  });
   let model: ModelAdapter;
   let usingMock: boolean;
   try {
@@ -634,20 +619,24 @@ async function main(): Promise<void> {
     return;
   }
 
-  const baseAssembler = new FullReplayAssembler(loadPromptFile(args.promptFile).current(), skills);
-  const assembler = args.compress && !usingMock
-    ? new CompressingAssembler(baseAssembler, {
-        maxMessages: args.compress,
-        keepMessages: Math.max(1, Math.floor(args.compress / 2)),
-        summarizer: new ModelSummarizer(model),
-      })
-    : baseAssembler;
   const dangerLevel: DangerLevel = (args.dangerLevel ?? 3) as DangerLevel;
-  const deps: LoopDeps = {
-    assembler,
+  const runtime = buildRuntime({
+    cwd: args.cwd ?? process.cwd(),
+    maxTurns: args.maxTurns,
+    maxOutputTokens: args.maxOutputTokens,
+    dangerLevel,
     model,
-    registry,
-    executor: new DefaultToolExecutor(registry, config.maxOutputTokens, new DangerLevelPermission(dangerLevel)),
+    systemPrompt: loadPromptFile(args.promptFile).current(),
+    ...(skills.length > 0 ? { skills } : {}),
+    ...(memory ? { memory } : {}),
+    ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+  });
+  const { config } = runtime;
+  const deps: LoopDeps = {
+    assembler: runtime.assembler,
+    model: runtime.model,
+    registry: runtime.registry,
+    executor: runtime.executor,
     config,
   };
   if (args.verify) deps.verifyCommand = args.verify;
