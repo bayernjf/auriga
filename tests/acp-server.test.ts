@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { client, ndJsonStream } from "@agentclientprotocol/sdk";
-import type { ClientContext, ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
+import type {
+  ClientContext,
+  ContentBlock,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
 import { createAcpApp } from "../src/host/acp/server.js";
 import type { AcpOptions } from "../src/host/acp/server.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
@@ -66,15 +72,26 @@ afterEach(() => {
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+type PermissionHandler = (
+  request: RequestPermissionRequest,
+) => RequestPermissionResponse | Promise<RequestPermissionResponse>;
+
 /** In-process client against the real agent app, over the real SDK connection. */
-async function connect(script: Step[], overrides: Partial<AcpOptions> = {}): Promise<Harness> {
+async function connect(
+  script: Step[],
+  overrides: Partial<AcpOptions> = {},
+  onPermission?: PermissionHandler,
+): Promise<Harness> {
   const updates: SessionNotification[] = [];
   const models: ScriptedModel[] = [];
-  const connection = client()
-    .onNotification("session/update", ({ params }) => {
-      updates.push(params);
-    })
-    .connect(
+  const clientApp = client().onNotification("session/update", ({ params }) => {
+    updates.push(params);
+  });
+  const connection = (
+    onPermission
+      ? clientApp.onRequest("session/request_permission", ({ params }) => onPermission(params))
+      : clientApp
+  ).connect(
       createAcpApp({
         version: "9.9.9",
         makeModel: () => {
@@ -406,6 +423,118 @@ describe("ACP tool calls", () => {
       status: "failed",
       content: [{ type: "content", content: { type: "text", text: expect.stringContaining("missing.txt") } }],
     });
+    harness.connection.close();
+  });
+});
+
+describe("ACP permission requests", () => {
+  const write = (id: string) => toolCall("write_file", { path: `${id}.txt`, content: id }, id);
+
+  async function askedTwice(
+    handler: PermissionHandler,
+    overrides: Partial<AcpOptions> = {},
+  ): Promise<{ harness: Harness; requests: RequestPermissionRequest[] }> {
+    const requests: RequestPermissionRequest[] = [];
+    const harness = await connect(
+      [write("a"), write("b"), assistant("done")],
+      { dangerLevel: 0, ...overrides },
+      (request) => {
+        requests.push(request);
+        return handler(request);
+      },
+    );
+    const sessionId = await newSession(harness, makeDir());
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("write twice")] });
+    return { harness, requests };
+  }
+
+  it("asks before a write the danger level does not allow, and asks again next time", async () => {
+    const { harness, requests } = await askedTwice(() => ({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    }));
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.toolCall).toMatchObject({
+      toolCallId: "a",
+      title: "a.txt",
+      kind: "edit",
+      status: "pending",
+      rawInput: { path: "a.txt", content: "a" },
+    });
+    expect(requests[0]?.options.map((option) => option.optionId)).toEqual([
+      "allow_once",
+      "allow_always",
+      "reject_once",
+      "reject_always",
+    ]);
+    expect(requests[0]?.options[1]?.name).toBe("Allow write_file for the rest of this session");
+    expect(kinds(harness.updates)).toEqual([
+      "tool_call",
+      "tool_call_update",
+      "tool_call",
+      "tool_call_update",
+      "agent_message_chunk",
+    ]);
+    harness.connection.close();
+  });
+
+  it("stops asking after allow_always", async () => {
+    const { harness, requests } = await askedTwice(() => ({
+      outcome: { outcome: "selected", optionId: "allow_always" },
+    }));
+    expect(requests).toHaveLength(1);
+    expect(harness.updates.filter((u) => (u.update as { status?: string }).status === "completed")).toHaveLength(2);
+    harness.connection.close();
+  });
+
+  it("denies on reject_once and asks again", async () => {
+    const { harness, requests } = await askedTwice(() => ({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    }));
+    expect(requests).toHaveLength(2);
+    const failed = harness.updates.filter((u) => (u.update as { status?: string }).status === "failed");
+    expect(failed).toHaveLength(2);
+    harness.connection.close();
+  });
+
+  it("denies and stops asking after reject_always", async () => {
+    const { harness, requests } = await askedTwice(() => ({
+      outcome: { outcome: "selected", optionId: "reject_always" },
+    }));
+    expect(requests).toHaveLength(1);
+    harness.connection.close();
+  });
+
+  it("denies when the turn was cancelled while the question was open", async () => {
+    const { harness } = await askedTwice(() => ({ outcome: { outcome: "cancelled" } }));
+    const failed = harness.updates.filter((u) => (u.update as { status?: string }).status === "failed");
+    expect(failed).toHaveLength(2);
+    harness.connection.close();
+  });
+
+  it("denies an option it did not offer", async () => {
+    const { harness } = await askedTwice(() => ({
+      outcome: { outcome: "selected", optionId: "allow_everything" },
+    }));
+    const failed = harness.updates.filter((u) => (u.update as { status?: string }).status === "failed");
+    expect(failed).toHaveLength(2);
+    harness.connection.close();
+  });
+
+  it("denies when the client does not implement the method", async () => {
+    const harness = await connect([write("a"), assistant("done")], { dangerLevel: 0 });
+    const sessionId = await newSession(harness, makeDir());
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("write")] });
+    const failed = harness.updates.filter((u) => (u.update as { status?: string }).status === "failed");
+    expect(failed).toHaveLength(1);
+    harness.connection.close();
+  });
+
+  it("never asks when the danger level already allows the call", async () => {
+    const { harness, requests } = await askedTwice(() => ({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    }), { dangerLevel: 3 });
+    expect(requests).toHaveLength(0);
     harness.connection.close();
   });
 });

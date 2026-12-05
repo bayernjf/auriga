@@ -5,10 +5,12 @@ import { PROTOCOL_VERSION, RequestError, agent, ndJsonStream } from "@agentclien
 import type { AgentApp } from "@agentclientprotocol/sdk";
 import { InMemoryEventLog } from "../../log/event-log.js";
 import { runAgentLoop } from "../../loop/loop.js";
+import { DangerLevelPermission } from "../../permission/danger-level.js";
 import { buildRuntime } from "../runtime.js";
 import type { Runtime } from "../runtime.js";
 import { tapLog } from "../stream.js";
 import type { HostEvent } from "../stream.js";
+import { ClientPermission } from "./permission.js";
 import {
   messageChunkFor,
   promptTextFrom,
@@ -64,7 +66,7 @@ export function createAcpApp(options: AcpOptions): AgentApp {
         mcpCapabilities: { http: false, sse: false },
       },
     }))
-    .onRequest("session/new", ({ params }) => {
+    .onRequest("session/new", ({ params, client }) => {
       const { cwd } = params;
       if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
         throw RequestError.invalidParams({ cwd }, "cwd must be an absolute path to an existing directory");
@@ -83,6 +85,9 @@ export function createAcpApp(options: AcpOptions): AgentApp {
           maxTurns: options.maxTurns,
           maxOutputTokens: options.maxOutputTokens,
           dangerLevel: options.dangerLevel,
+          // What the danger level allows runs silently; everything above it is
+          // put to the client as a permission request.
+          permission: new ClientPermission(client, id, new DangerLevelPermission(options.dangerLevel)),
           model: options.makeModel(),
           ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
           ...(options.skills ? { skills: options.skills } : {}),
