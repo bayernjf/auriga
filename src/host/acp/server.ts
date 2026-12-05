@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { PROTOCOL_VERSION, RequestError, agent, ndJsonStream } from "@agentclientprotocol/sdk";
 import type { AgentApp, AgentContext, McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { EventLog } from "../../log/event-log.js";
@@ -8,7 +8,7 @@ import { DangerLevelPermission } from "../../permission/danger-level.js";
 import { buildRuntime } from "../runtime.js";
 import type { Runtime } from "../runtime.js";
 import { hostEventFor, tapLog } from "../stream.js";
-import type { HostEvent } from "../stream.js";
+import { updateFor } from "../update.js";
 import { InvalidSessionIdError, SessionStore } from "../session/store.js";
 import { ClientPermission } from "./permission.js";
 import { MapPluginHost } from "../../plugin/host.js";
@@ -16,13 +16,7 @@ import { closeMcpServers, connectMcpServers } from "../../mcp/load.js";
 import type { McpServerSpec } from "../../mcp/load.js";
 import type { McpServerEntry } from "../../mcp/config.js";
 import type { McpClient } from "../../mcp/client.js";
-import {
-  messageChunkFor,
-  promptTextFrom,
-  stopReasonFor,
-  toolCallFor,
-  toolCallUpdateFor,
-} from "./map.js";
+import { messageChunkFor, promptTextFrom, stopReasonFor } from "./map.js";
 import type { ModelCatalog, ModelOption } from "../../model/catalog.js";
 import type { SemanticMemoryStore } from "../../memory/semantic-store.js";
 import type { Skill } from "../../skill/types.js";
@@ -475,59 +469,4 @@ export function serveAcp(
   const connection = app.connect(ndJsonStream(output, input));
   void connection.closed.then(() => app.closeSessions());
   return connection;
-}
-
-function updateFor(
-  event: HostEvent,
-  cwd: string,
-  previousText: Map<string, string>,
-  contextWindowTokens?: number,
-): Record<string, unknown> | undefined {
-  switch (event.type) {
-    case "text_delta":
-      return messageChunkFor(event.text, event.messageId);
-    case "tool_start":
-      capturePreviousText(event.call.name, event.call.id, event.call.arguments.path, cwd, previousText);
-      return { sessionUpdate: "tool_call", ...toolCallFor(event.call, cwd) };
-    case "tool_end":
-      return {
-        sessionUpdate: "tool_call_update",
-        ...toolCallUpdateFor(event.call, event.result, {
-          cwd,
-          ...(previousText.has(event.call.id) ? { previousText: previousText.get(event.call.id) } : {}),
-        }),
-      };
-    case "usage":
-      // `usage_update` carries the window size, so it is only sent when the
-      // model config declared one; `used` is what the latest call reported.
-      if (contextWindowTokens === undefined) return undefined;
-      return {
-        sessionUpdate: "usage_update",
-        used: event.usage.totalTokens,
-        size: contextWindowTokens,
-      };
-    // `stopped` belongs to the prompt response, not to the update stream.
-    default:
-      return undefined;
-  }
-}
-
-/**
- * A diff needs the file as it was before the write, and by the time the tool
- * settles the file is already new. Read it while the call starts.
- */
-function capturePreviousText(
-  name: string,
-  callId: string,
-  path: unknown,
-  cwd: string,
-  previousText: Map<string, string>,
-): void {
-  if (name !== "write_file" || typeof path !== "string") return;
-  const file = resolve(cwd, path);
-  try {
-    previousText.set(callId, existsSync(file) ? readFileSync(file, "utf8") : "");
-  } catch {
-    previousText.set(callId, "");
-  }
 }

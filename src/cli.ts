@@ -21,7 +21,7 @@ import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import { InMemoryEventLog } from "./log/event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
-import type { Message } from "./types.js";
+import type { Message, Termination } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
@@ -206,11 +206,6 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   }
 
   return new MockAdapter(demoScript());
-}
-
-function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
-  const resolved = modelSource(args);
-  return { model: adapterFor(resolved), usingMock: resolved.kind === "mock" };
 }
 
 /**
@@ -585,6 +580,28 @@ async function loadConfiguredSkills(args: CliArgs): Promise<Skill[]> {
   return result.skills;
 }
 
+/** One goal per stdin line: `{"type":"user","message":{"role":"user","content":"…"}}`. */
+async function* streamJsonGoals(): AsyncGenerator<string> {
+  const lines = createInterface({ input: process.stdin });
+  for await (const line of lines) {
+    const text = line.trim();
+    if (!text) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error(`--input-format stream-json: not valid JSON: ${text}`);
+    }
+    const record = parsed as { type?: unknown; message?: { content?: unknown } };
+    if (record?.type !== "user" || typeof record.message?.content !== "string") {
+      throw new Error(
+        '--input-format stream-json: expected {"type":"user","message":{"role":"user","content":"…"}}',
+      );
+    }
+    yield record.message.content;
+  }
+}
+
 /** Read `--mcp-config`; a config problem is a usage error, not a warning. */
 function mcpEntriesFor(args: CliArgs): McpServerEntry[] | null {
   if (!args.mcpConfig) return [];
@@ -683,10 +700,21 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  if (args.outputFormat === "stream-json") {
-    process.stderr.write("--output-format stream-json is not available yet (it arrives with H3); use text or json.\n");
-    process.exitCode = 2;
-    return;
+  const streamJson = args.outputFormat === "stream-json";
+  const inputStreamJson = args.inputFormat === "stream-json";
+  if (inputStreamJson) {
+    // Every turn comes from stdin, on one session, so a goal on the command
+    // line or a resume flag would only contradict it.
+    if (args.goal) {
+      process.stderr.write("--input-format stream-json takes its goals from stdin; drop the goal argument.\n");
+      process.exitCode = 2;
+      return;
+    }
+    if (args.resume || args.resumeId !== undefined || args.continueLast) {
+      process.stderr.write("--input-format stream-json cannot be combined with --resume or --continue.\n");
+      process.exitCode = 2;
+      return;
+    }
   }
   if (args.sessionId !== undefined) {
     if (args.logFile !== undefined) {
@@ -753,13 +781,14 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval) {
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson) {
     printHelp(true);
     process.exitCode = 2;
     return;
   }
   const jsonOutput = args.json || args.outputFormat === "json";
-  const isPrint = args.nonInteractive || jsonOutput;
+  // A machine-readable stream is never an interactive prompt.
+  const isPrint = args.nonInteractive || jsonOutput || streamJson || inputStreamJson;
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
 
@@ -772,8 +801,11 @@ async function main(): Promise<void> {
   });
   let model: ModelAdapter;
   let usingMock: boolean;
+  let resolvedSource: ModelResolution;
   try {
-    ({ model, usingMock } = makeModel(args));
+    resolvedSource = modelSource(args);
+    model = adapterFor(resolvedSource);
+    usingMock = resolvedSource.kind === "mock";
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -873,6 +905,28 @@ async function main(): Promise<void> {
       }
     }
 
+    // `--output-format stream-json` writes the very payloads an editor receives,
+    // one JSON object per line (design §8.3). The mapper is imported here so an
+    // ordinary run still starts without loading the ACP SDK.
+    const baseLog = deps.log;
+    let stopReasonForTerm: ((term: Termination) => string) | undefined;
+    if (streamJson && baseLog) {
+      const [{ updateFor }, { stopReasonFor }, { tapLog }] = await Promise.all([
+        import("./host/update.js"),
+        import("./host/acp/map.js"),
+        import("./host/stream.js"),
+      ]);
+      stopReasonForTerm = stopReasonFor;
+      const previousText = new Map<string, string>();
+      const contextWindow = resolvedSource.kind === "mock" ? undefined : resolvedSource.contextWindowTokens;
+      const tapped = tapLog(baseLog, (event) => {
+        const update = updateFor(event, config.cwd, previousText, contextWindow);
+        if (update) process.stdout.write(`${JSON.stringify({ sessionId: sessionId ?? null, update })}\n`);
+      });
+      deps.log = tapped.log;
+      deps.onDelta = tapped.onDelta;
+    }
+
     const progress = (args.progress || args.verbose) && !args.quiet;
     if (progress) {
       const started = Date.now();
@@ -894,24 +948,55 @@ async function main(): Promise<void> {
     }
 
     if (isPrint) {
+      const report = (term: Termination): void => {
+        if (streamJson) {
+          // The stream ends with the turn's outcome, the way a prompt response does.
+          process.stdout.write(`${JSON.stringify({
+            sessionId: sessionId ?? null,
+            stopReason: stopReasonForTerm ? stopReasonForTerm(term) : term.reason,
+            usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          })}\n`);
+        } else if (jsonOutput) {
+          process.stdout.write(`${JSON.stringify({
+            reason: term.reason,
+            turns: term.turns,
+            lastOutput: term.lastOutput,
+            logFile: args.logFile ?? null,
+            sessionId: sessionId ?? null,
+            usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          })}\n`);
+        } else {
+          process.stdout.write(`${term.lastOutput}\n`);
+        }
+      };
+
+      if (inputStreamJson) {
+        // One turn per stdin line on the same session; the last turn decides
+        // the exit code, and closing stdin ends the run.
+        let last: Termination | undefined;
+        try {
+          for await (const goal of streamJsonGoals()) {
+            last = await runAgentLoop(goal, deps);
+            report(last);
+          }
+        } catch (err) {
+          process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+          process.exitCode = 2;
+          return;
+        }
+        process.exitCode = last ? exitCodeForReason(last.reason) : 0;
+        return;
+      }
+
       const term = args.resume
         ? await resumeAgentLoop(deps)
         : args.resumeId !== undefined || args.continueLast
           ? await resumeAgentLoop(deps, args.goal)
           : await runAgentLoop(args.goal, deps);
-      if (jsonOutput) {
-        process.stdout.write(`${JSON.stringify({
-          reason: term.reason,
-          turns: term.turns,
-          lastOutput: term.lastOutput,
-          logFile: args.logFile ?? null,
-          sessionId: sessionId ?? null,
-          usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-        })}\n`);
-      } else {
-        process.stdout.write(`${term.lastOutput}\n`);
+      report(term);
+      if (!args.quiet && !jsonOutput && !streamJson) {
+        process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
       }
-      if (!args.quiet && !jsonOutput) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
       // A supervising process decides success from the exit code, not from stdout.
       process.exitCode = exitCodeForReason(term.reason);
       return;

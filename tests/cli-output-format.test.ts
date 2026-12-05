@@ -53,10 +53,13 @@ describe("--output-format", () => {
     expect(res.stderr).toContain("conflicts with --output-format text");
   }, 60_000);
 
-  it("exits 2 for stream-json, which arrives with H3", async () => {
+  it("writes newline-delimited JSON for stream-json, nothing else", async () => {
     const res = await printRun(["--output-format", "stream-json"]);
-    expect(res.code).toBe(2);
-    expect(res.stderr).toContain("stream-json is not available yet");
+    expect(res.code).toBe(0);
+    const lines = res.stdout.trim().split("\n");
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(() => JSON.parse(line)).not.toThrow();
+    expect(res.stderr).not.toContain("turns=");
   }, 60_000);
 
   it("exits 2 for an unknown format", async () => {

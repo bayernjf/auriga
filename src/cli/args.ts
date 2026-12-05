@@ -10,6 +10,8 @@ export interface CliArgs {
   json: boolean;
   /** `--output-format`; `--json` stays a separate flag so the two can be compared. */
   outputFormat?: OutputFormat;
+  /** `--input-format stream-json`: one user message per stdin line, one turn each. */
+  inputFormat?: InputFormat;
   /** A flag that was given an illegal or missing value; reported as a usage error. */
   usageError?: string;
   /** `doctor` today; `acp` and `update` are recognised so they fail clearly instead of becoming a goal. */
@@ -64,6 +66,9 @@ function parseIntArg(value: string | undefined, fallback: number): number {
 export type OutputFormat = "text" | "json" | "stream-json";
 const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
 
+export type InputFormat = "text" | "stream-json";
+const INPUT_FORMATS: readonly InputFormat[] = ["text", "stream-json"];
+
 export type Subcommand = "doctor" | "acp" | "update";
 const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update"];
 
@@ -91,6 +96,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--log-dir",
   "--model-config",
   "--model",
+  "--input-format",
   "--mcp-config",
   "--verify",
   "--output-format",
@@ -128,6 +134,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let help = false;
   let json = false;
   let outputFormat: OutputFormat | undefined;
+  let inputFormat: InputFormat | undefined;
   let usageError: string | undefined;
   let progress = false;
   let quiet = false;
@@ -184,6 +191,12 @@ export function parseArgs(argv: string[]): CliArgs {
       if (value === undefined) usageError ??= "--output-format requires a value: text | json | stream-json";
       else if ((OUTPUT_FORMATS as readonly string[]).includes(value)) outputFormat = value as OutputFormat;
       else usageError ??= `--output-format: unknown value "${value}" (expected text | json | stream-json)`;
+    }
+    else if (a === "--input-format") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--input-format requires a value: text | stream-json";
+      else if ((INPUT_FORMATS as readonly string[]).includes(value)) inputFormat = value as InputFormat;
+      else usageError ??= `--input-format: unknown value "${value}" (expected text | stream-json)`;
     }
     else if (a === "--progress") progress = true;
     else if (a === "--quiet") quiet = true;
@@ -254,6 +267,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
   if (command !== undefined) args.command = command;
   if (outputFormat !== undefined) args.outputFormat = outputFormat;
+  if (inputFormat !== undefined) args.inputFormat = inputFormat;
   if (usageError !== undefined) args.usageError = usageError;
   if (logFile !== undefined) args.logFile = logFile;
   if (sessionId !== undefined) args.sessionId = sessionId;
