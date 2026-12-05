@@ -1,15 +1,15 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { PROTOCOL_VERSION, RequestError, agent, ndJsonStream } from "@agentclientprotocol/sdk";
-import type { AgentApp } from "@agentclientprotocol/sdk";
-import { InMemoryEventLog } from "../../log/event-log.js";
+import type { AgentApp, AgentContext } from "@agentclientprotocol/sdk";
+import type { EventLog } from "../../log/event-log.js";
 import { runAgentLoop } from "../../loop/loop.js";
 import { DangerLevelPermission } from "../../permission/danger-level.js";
 import { buildRuntime } from "../runtime.js";
 import type { Runtime } from "../runtime.js";
-import { tapLog } from "../stream.js";
+import { hostEventFor, tapLog } from "../stream.js";
 import type { HostEvent } from "../stream.js";
+import { InvalidSessionIdError, SessionStore } from "../session/store.js";
 import { ClientPermission } from "./permission.js";
 import {
   messageChunkFor,
@@ -46,13 +46,16 @@ export interface AcpOptions {
   systemPrompt?: string;
   skills?: Skill[];
   memory?: SemanticMemoryStore;
+  /** Root of the session tree; defaults to `~/.auriga/sessions`. */
+  sessionRoot?: string;
 }
 
 interface AcpSession {
   id: string;
+  cwd: string;
   runtime: Runtime;
   /** Shared by every prompt of the session, so a later prompt sees the earlier turns. */
-  log: InMemoryEventLog;
+  log: EventLog;
   /** Set while a prompt is running; a second prompt is refused rather than queued. */
   abort: AbortController | undefined;
 }
@@ -65,15 +68,46 @@ interface AcpSession {
 export function createAcpApp(options: AcpOptions): AgentApp {
   const sessions = new Map<string, AcpSession>();
 
+  /** Open a stored session for this connection; an open one is reused as is. */
+  const openStored = (sessionId: string, cwd: string, client: AgentContext): AcpSession => {
+    requireWorkspace(cwd);
+    const existing = sessions.get(sessionId);
+    if (existing) return existing;
+
+    const store = new SessionStore({ cwd, ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}) });
+    let log: EventLog;
+    try {
+      log = store.load(sessionId);
+    } catch (err) {
+      if (err instanceof InvalidSessionIdError) {
+        throw RequestError.invalidParams({ sessionId }, err.message);
+      }
+      throw RequestError.sessionNotFound(sessionId);
+    }
+    // Loading history must not have side effects: a tool call that never
+    // settled is closed out with an error, never re-run (design §7.8).
+    closeUnfinished(log);
+    const session: AcpSession = {
+      id: sessionId,
+      cwd: store.cwd,
+      runtime: sessionRuntime(options, store.cwd, sessionId, client),
+      log,
+      abort: undefined,
+    };
+    sessions.set(sessionId, session);
+    return session;
+  };
+
   return agent()
     .onRequest("initialize", ({ params }) => ({
       protocolVersion:
         params.protocolVersion <= PROTOCOL_VERSION ? params.protocolVersion : PROTOCOL_VERSION,
       agentInfo: { name: "auriga", version: options.version },
       agentCapabilities: {
-        loadSession: false,
+        loadSession: true,
         promptCapabilities: { image: false, audio: false, embeddedContext: false },
         mcpCapabilities: { http: false, sse: false },
+        sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {} },
       },
       authMethods: [
         {
@@ -102,36 +136,21 @@ export function createAcpApp(options: AcpOptions): AgentApp {
       return {};
     })
     .onRequest("session/new", ({ params, client }) => {
-      const { cwd } = params;
-      if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
-        throw RequestError.invalidParams({ cwd }, "cwd must be an absolute path to an existing directory");
-      }
-      if (params.mcpServers.length > 0) {
-        throw RequestError.invalidParams(
-          { mcpServers: params.mcpServers.map((server) => server.name) },
-          "auriga does not connect MCP servers yet",
-        );
-      }
-      const id = randomUUID();
-      sessions.set(id, {
-        id,
-        runtime: buildRuntime({
-          cwd,
-          maxTurns: options.maxTurns,
-          maxOutputTokens: options.maxOutputTokens,
-          dangerLevel: options.dangerLevel,
-          // What the danger level allows runs silently; everything above it is
-          // put to the client as a permission request.
-          permission: new ClientPermission(client, id, new DangerLevelPermission(options.dangerLevel)),
-          model: options.makeModel(),
-          ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
-          ...(options.skills ? { skills: options.skills } : {}),
-          ...(options.memory ? { memory: options.memory } : {}),
-        }),
-        log: new InMemoryEventLog(),
+      requireWorkspace(params.cwd);
+      rejectMcpServers(params.mcpServers);
+      const store = new SessionStore({
+        cwd: params.cwd,
+        ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
+      });
+      const created = store.create();
+      sessions.set(created.id, {
+        id: created.id,
+        cwd: store.cwd,
+        runtime: sessionRuntime(options, store.cwd, created.id, client),
+        log: created.log,
         abort: undefined,
       });
-      return { sessionId: id };
+      return { sessionId: created.id };
     })
     .onRequest("session/prompt", async ({ params, client }) => {
       const session = sessions.get(params.sessionId);
@@ -184,7 +203,134 @@ export function createAcpApp(options: AcpOptions): AgentApp {
     .onNotification("session/cancel", ({ params }) => {
       // A notification gets no response, so an unknown session is simply ignored.
       sessions.get(params.sessionId)?.abort?.abort();
+    })
+    .onRequest("session/list", ({ params }) => {
+      const filter = params.cwd ?? undefined;
+      const store = new SessionStore({
+        cwd: filter ?? process.cwd(),
+        ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
+      });
+      const entries = filter === undefined ? store.listAll() : store.list();
+      return {
+        sessions: entries.map((entry) => ({
+          sessionId: entry.sessionId,
+          cwd: entry.cwd,
+          title: entry.title,
+          updatedAt: new Date(entry.updatedAt).toISOString(),
+        })),
+      };
+    })
+    .onRequest("session/load", async ({ params, client }) => {
+      rejectMcpServers(params.mcpServers);
+      const session = openStored(params.sessionId, params.cwd, client);
+      for (const update of replayUpdates(session.log, session.cwd)) {
+        await client.notify("session/update", { sessionId: session.id, update });
+      }
+      return {};
+    })
+    .onRequest("session/resume", ({ params, client }) => {
+      rejectMcpServers(params.mcpServers);
+      openStored(params.sessionId, params.cwd, client);
+      return {};
+    })
+    .onRequest("session/close", ({ params }) => {
+      // Idempotent: closing a session that is not open releases nothing and
+      // still succeeds, so a client can close without tracking state.
+      const session = sessions.get(params.sessionId);
+      if (session) {
+        session.abort?.abort();
+        sessions.delete(params.sessionId);
+      }
+      return {};
+    })
+    .onRequest("session/delete", ({ params }) => {
+      const session = sessions.get(params.sessionId);
+      if (session) {
+        session.abort?.abort();
+        sessions.delete(params.sessionId);
+      }
+      try {
+        new SessionStore({
+          cwd: process.cwd(),
+          ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
+        }).deleteAnywhere(params.sessionId);
+      } catch (err) {
+        if (err instanceof InvalidSessionIdError) {
+          throw RequestError.invalidParams({ sessionId: params.sessionId }, err.message);
+        }
+        throw err;
+      }
+      // A session that is not there is not an error: delete is idempotent.
+      return {};
     });
+}
+
+function requireWorkspace(cwd: string): void {
+  if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
+    throw RequestError.invalidParams({ cwd }, "cwd must be an absolute path to an existing directory");
+  }
+}
+
+function rejectMcpServers(servers: Array<{ name: string }> | undefined): void {
+  if (!servers || servers.length === 0) return;
+  throw RequestError.invalidParams(
+    { mcpServers: servers.map((server) => server.name) },
+    "auriga does not connect MCP servers yet",
+  );
+}
+
+function sessionRuntime(options: AcpOptions, cwd: string, sessionId: string, client: AgentContext): Runtime {
+  return buildRuntime({
+    cwd,
+    maxTurns: options.maxTurns,
+    maxOutputTokens: options.maxOutputTokens,
+    dangerLevel: options.dangerLevel,
+    // What the danger level allows runs silently; everything above it is put to
+    // the client as a permission request.
+    permission: new ClientPermission(client, sessionId, new DangerLevelPermission(options.dangerLevel)),
+    model: options.makeModel(),
+    ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+    ...(options.skills ? { skills: options.skills } : {}),
+    ...(options.memory ? { memory: options.memory } : {}),
+  });
+}
+
+/** Close out tool calls that never settled; loading history must not re-run them. */
+function closeUnfinished(log: EventLog): void {
+  for (const pending of log.pendingEffects()) {
+    log.append({
+      type: "tool_error",
+      call: pending.call,
+      effectId: pending.effectId,
+      error: "会话被中断，未执行完",
+    });
+  }
+}
+
+/** The stored history as `session/update` payloads, in the order it happened. */
+function replayUpdates(log: EventLog, cwd: string): Record<string, unknown>[] {
+  const updates: Record<string, unknown>[] = [];
+  let messages = 0;
+  for (const event of log.events) {
+    if (event.type === "goal" || event.type === "steering") {
+      updates.push({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: event.message.content },
+      });
+      continue;
+    }
+    if (event.type === "assistant") {
+      if (event.message.content) updates.push(messageChunkFor(event.message.content, `msg_${++messages}`));
+      continue;
+    }
+    const mapped = hostEventFor(event);
+    if (!mapped) continue;
+    // The file already holds the new content, so a replayed write has no
+    // "before" text to diff against; the update still reports the outcome.
+    const update = updateFor(mapped, cwd, new Map());
+    if (update) updates.push(update);
+  }
+  return updates;
 }
 
 /** Serve the agent over a pair of byte streams; the CLI passes stdio. */

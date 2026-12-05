@@ -81,7 +81,7 @@ describe("acpSelfCheck", () => {
     });
     expect(check.status).toBe("ok");
     expect(check.detail).toContain("protocolVersion 1");
-    expect(check.detail).toContain("loadSession=false");
+    expect(check.detail).toContain("loadSession=true");
     expect(check.detail).toContain("authMethods: model-config");
   }, 60_000);
 

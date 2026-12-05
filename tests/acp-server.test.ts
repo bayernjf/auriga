@@ -1,6 +1,7 @@
 import { describe, expect, it, afterEach } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -14,6 +15,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import { createAcpApp } from "../src/host/acp/server.js";
 import type { AcpOptions } from "../src/host/acp/server.js";
+import { SessionStore, cwdKey } from "../src/host/session/store.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 import type { Message, Tool } from "../src/types.js";
 import { cliEntry, isolatedEnv, makeTempDir } from "./helpers/run-cli.js";
@@ -103,6 +105,8 @@ async function connect(
         dangerLevel: 3,
         maxTurns: 4,
         maxOutputTokens: 4096,
+        // Sessions land in a temp tree; a test must never write to a real home.
+        sessionRoot: makeDir(),
         ...overrides,
       }),
     );
@@ -139,11 +143,17 @@ describe("ACP initialize", () => {
     });
     expect(response.protocolVersion).toBe(1);
     expect(response.agentInfo).toEqual({ name: "auriga", version: "9.9.9" });
-    expect(response.agentCapabilities?.loadSession).toBe(false);
+    expect(response.agentCapabilities?.loadSession).toBe(true);
     expect(response.agentCapabilities?.promptCapabilities).toEqual({
       image: false,
       audio: false,
       embeddedContext: false,
+    });
+    expect(response.agentCapabilities?.sessionCapabilities).toEqual({
+      list: {},
+      resume: {},
+      close: {},
+      delete: {},
     });
     harness.connection.close();
   });
@@ -727,5 +737,191 @@ describe("auriga acp over stdio", () => {
       expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
     }
     child.stdin!.end();
+  });
+});
+
+describe("ACP session lifecycle (H3-3)", () => {
+  const sessionFile = (root: string, cwd: string, sessionId: string): string =>
+    join(root, cwdKey(cwd), `${sessionId}.jsonl`);
+
+  const roles = (messages: Message[]): string[] =>
+    messages.filter((message) => message.role !== "system").map((message) => message.role);
+
+  it("lists the sessions of a workspace", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const harness = await connect([], { sessionRoot: root });
+    const sessionId = await newSession(harness, cwd);
+
+    const listed = await harness.agent.request("session/list", { cwd });
+    expect(listed.sessions).toHaveLength(1);
+    expect(listed.sessions[0]).toMatchObject({ sessionId, cwd: expect.any(String), title: "" });
+    expect(typeof listed.sessions[0]?.updatedAt).toBe("string");
+    harness.connection.close();
+  });
+
+  it("lists every workspace when no cwd is given", async () => {
+    const root = makeDir();
+    const first = makeDir();
+    const second = makeDir();
+    const harness = await connect([], { sessionRoot: root });
+    await newSession(harness, first);
+    await newSession(harness, second);
+
+    const listed = await harness.agent.request("session/list", {});
+    expect(listed.sessions).toHaveLength(2);
+    expect(listed.sessions.map((entry) => entry.cwd).sort()).toEqual([first, second].sort());
+    harness.connection.close();
+  });
+
+  it("replays the stored history on session/load and keeps the conversation", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const first = await connect([toolCall("run_shell", { command: "echo hi" }), assistant("done")], {
+      sessionRoot: root,
+    });
+    const sessionId = await newSession(first, cwd);
+    await first.agent.request("session/prompt", { sessionId, prompt: [text("first goal")] });
+    first.connection.close();
+
+    const second = await connect([assistant("second answer")], { sessionRoot: root });
+    await expect(second.agent.request("session/load", { sessionId, cwd, mcpServers: [] })).resolves.toEqual({});
+
+    expect(kinds(second.updates)).toEqual([
+      "user_message_chunk",
+      "tool_call",
+      "tool_call_update",
+      "agent_message_chunk",
+    ]);
+    expect(second.updates[0]?.update).toMatchObject({
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "first goal" },
+    });
+
+    // The next prompt carries the whole conversation, not just the new goal.
+    await second.agent.request("session/prompt", { sessionId, prompt: [text("second goal")] });
+    const seen = second.models[0]?.seen.at(-1) ?? [];
+    expect(roles(seen)).toEqual(["user", "assistant", "tool", "assistant", "user"]);
+    expect(JSON.stringify(seen)).toContain("first goal");
+    expect(JSON.stringify(seen)).toContain("second goal");
+    second.connection.close();
+  });
+
+  it("closes an unfinished tool call with an error instead of re-running it", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const store = new SessionStore({ cwd, root });
+    const created = store.create();
+    const call = { id: "c1", name: "run_shell", arguments: { command: "echo should-not-run" } };
+    created.log.append({ type: "goal", message: { role: "user", content: "do x" } });
+    created.log.append({ type: "assistant", message: { role: "assistant", content: "", toolCalls: [call] } });
+    created.log.append({ type: "tool_intent", call, effectId: "e1" });
+
+    const harness = await connect([assistant("after load")], { sessionRoot: root });
+    await harness.agent.request("session/load", { sessionId: created.id, cwd, mcpServers: [] });
+
+    const updates = harness.updates.map((entry) => entry.update as { sessionUpdate: string; status?: string });
+    const toolUpdates = updates.filter((update) => update.sessionUpdate === "tool_call_update");
+    expect(toolUpdates).toHaveLength(1);
+    expect(toolUpdates[0]?.status).toBe("failed");
+
+    const types = store.load(created.id).events.map((event) => event.type);
+    expect(types).toContain("tool_error");
+    expect(types).not.toContain("tool_settled");
+    harness.connection.close();
+  });
+
+  it("resumes without replaying", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const first = await connect([assistant("hello")], { sessionRoot: root });
+    const sessionId = await newSession(first, cwd);
+    await first.agent.request("session/prompt", { sessionId, prompt: [text("first goal")] });
+    first.connection.close();
+
+    const second = await connect([assistant("second")], { sessionRoot: root });
+    await expect(second.agent.request("session/resume", { sessionId, cwd })).resolves.toEqual({});
+    expect(second.updates).toHaveLength(0);
+
+    await second.agent.request("session/prompt", { sessionId, prompt: [text("second goal")] });
+    expect(JSON.stringify(second.models[0]?.seen.at(-1) ?? [])).toContain("first goal");
+    second.connection.close();
+  });
+
+  it("reports an unknown session on load and resume", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const harness = await connect([], { sessionRoot: root });
+    await expect(
+      harness.agent.request("session/load", { sessionId: randomUUID(), cwd, mcpServers: [] }),
+    ).rejects.toMatchObject({ code: -32002 });
+    await expect(
+      harness.agent.request("session/resume", { sessionId: randomUUID(), cwd }),
+    ).rejects.toMatchObject({ code: -32002 });
+    harness.connection.close();
+  });
+
+  it("rejects a load whose cwd is not a directory, and MCP servers it cannot connect", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const harness = await connect([], { sessionRoot: root });
+    const sessionId = await newSession(harness, cwd);
+
+    await expect(
+      harness.agent.request("session/load", { sessionId, cwd: join(cwd, "missing"), mcpServers: [] }),
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      harness.agent.request("session/load", {
+        sessionId,
+        cwd,
+        mcpServers: [{ name: "fs", command: "mcp-server-fs", args: [], env: [] }],
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+
+  it("closes a running prompt, keeps the file, and refuses the session afterwards", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const harness = await connect([hangUntilAborted], { sessionRoot: root });
+    const sessionId = await newSession(harness, cwd);
+
+    const prompt = harness.agent.request("session/prompt", { sessionId, prompt: [text("hang")] });
+    await waitFor(() => (harness.models[0]?.seen.length ?? 0) > 0, "the prompt to reach the model");
+
+    await expect(harness.agent.request("session/close", { sessionId })).resolves.toEqual({});
+    await expect(prompt).resolves.toMatchObject({ stopReason: "cancelled" });
+
+    expect(existsSync(sessionFile(root, cwd, sessionId))).toBe(true);
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("again")] }),
+    ).rejects.toMatchObject({ code: -32002 });
+    // Closing again releases nothing and still succeeds.
+    await expect(harness.agent.request("session/close", { sessionId })).resolves.toEqual({});
+    harness.connection.close();
+  });
+
+  it("deletes the session file and is idempotent", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const harness = await connect([], { sessionRoot: root });
+    const sessionId = await newSession(harness, cwd);
+    expect(existsSync(sessionFile(root, cwd, sessionId))).toBe(true);
+
+    await expect(harness.agent.request("session/delete", { sessionId })).resolves.toEqual({});
+    expect(existsSync(sessionFile(root, cwd, sessionId))).toBe(false);
+    await expect(harness.agent.request("session/delete", { sessionId })).resolves.toEqual({});
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("hi")] }),
+    ).rejects.toMatchObject({ code: -32002 });
+    harness.connection.close();
+  });
+
+  it("rejects a session id that is not a UUID", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("session/delete", { sessionId: "../../escape" }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
   });
 });

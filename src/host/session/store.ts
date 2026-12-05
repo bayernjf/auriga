@@ -210,4 +210,22 @@ export class SessionStore {
     rmSync(path, { force: true });
     return true;
   }
+
+  /**
+   * Delete a session wherever it lives in the tree. A session id names a file
+   * in exactly one workspace directory, so the caller does not have to know
+   * which; returns whether there was one.
+   */
+  deleteAnywhere(sessionId: string): boolean {
+    if (!isSessionId(sessionId)) throw new InvalidSessionIdError(sessionId);
+    if (!existsSync(this.root)) return false;
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(this.root, entry.name, `${sessionId}.jsonl`);
+      if (!existsSync(path)) continue;
+      rmSync(path, { force: true });
+      return true;
+    }
+    return false;
+  }
 }
