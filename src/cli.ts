@@ -175,7 +175,14 @@ function demoScript(): Message[] {
 }
 
 function modelSource(args: CliArgs): ModelResolution {
-  return resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
+  const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
+  if (args.model === undefined) return resolved;
+  // Rewriting the model of a scripted demo would only lie about which model
+  // answered, so a run without real credentials is refused (design §9.4).
+  if (resolved.kind === "mock") {
+    throw new Error("--model needs a real model configuration");
+  }
+  return { ...resolved, model: args.model };
 }
 
 /** One adapter for one session; `value` overrides the configured model. */
@@ -640,6 +647,10 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(skills.length > 0 ? { skills } : {}),
       ...(memory ? { memory } : {}),
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
+      // Only a configured context window lets the host report usage_update.
+      ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
+        ? { contextWindowTokens: resolved.contextWindowTokens }
+        : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),

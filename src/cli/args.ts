@@ -46,6 +46,8 @@ export interface CliArgs {
   logDir?: string;
   cwd?: string;
   modelConfig?: string;
+  /** `--model`: the model this run uses, overriding the configured one. */
+  model?: string;
   /** `--mcp-config`: comma-separated stdio MCP config files, later files winning. */
   mcpConfig?: string[];
   /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
@@ -88,6 +90,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--memory-file",
   "--log-dir",
   "--model-config",
+  "--model",
   "--mcp-config",
   "--verify",
   "--output-format",
@@ -157,6 +160,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let logDir: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
+  let model: string | undefined;
   let mcpConfig: string[] | undefined;
   let acpCheck = false;
   let mock = false;
@@ -226,6 +230,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--memory-file") memoryFile = optionArgv[++i];
     else if (a === "--log-dir") logDir = optionArgv[++i];
     else if (a === "--model-config") modelConfig = optionArgv[++i];
+    else if (a === "--model") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--model requires a value: a model alias or code";
+      else model = value;
+    }
     else if (a === "--mcp-config") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--mcp-config requires a value: a comma-separated list of files";
@@ -268,6 +277,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (logDir !== undefined) args.logDir = logDir;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
+  if (model !== undefined) args.model = model;
   if (mcpConfig !== undefined) args.mcpConfig = mcpConfig;
   if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;
