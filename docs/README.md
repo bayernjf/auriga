@@ -21,24 +21,29 @@
 | [`handoff-archive-2026-12-05-f.md`](handoff-archive-2026-12-05-f.md) | handoff 滚出的变更记录，同日第六次（AU-50 eval 可诊断 + 可对比，冻结只读） |
 | [`handoff-archive-2026-12-05-g.md`](handoff-archive-2026-12-05-g.md) | handoff 滚出的变更记录，同日第七次（AU-51 eval 多次采样 + 噪声感知判据，冻结只读） |
 | [`handoff-archive-2026-12-05-h.md`](handoff-archive-2026-12-05-h.md) | handoff 滚出的变更记录，同日第八次（AU-52 HR-09 宿主可发现性评估，冻结只读） |
+| [`handoff-archive-2026-12-05-i.md`](handoff-archive-2026-12-05-i.md) | handoff 滚出的变更记录，同日第九次（AU-54 H1 命令行基线，冻结只读） |
+| [`handoff-archive-2026-12-05-j.md`](handoff-archive-2026-12-05-j.md) | handoff 滚出的变更记录，同日第十次（AU-63 之前的一次交接核对，冻结只读） |
 | [`ui-ux-review-2026-12-01.md`](ui-ux-review-2026-12-01.md) | auriga CLI/TUI UX 评审（2026-12-01） |
 | [`design/11-host-integration.md`](design/11-host-integration.md) | 宿主接入契约（HR-09）：被多 agent 宿主发现与驱动的方案与规格——讨论脉络、代码事实、ACP 方法与事件映射、权限、会话、hooks、发布；做 ACP / 无头 CLI / hooks / 登记之前读（active） |
 | [`design/12-host-integration-rollout.md`](design/12-host-integration-rollout.md) | 宿主接入落地排期：落地顺序、目标日期、各里程碑任务与验收、决策截止点、发布批次；开工或重排之前读（active） |
+| [`design/13-release-and-distribution.md`](design/13-release-and-distribution.md) | 发布与分发：现在从哪安装、公开上线的 36 项门槛、已选 tag 方案 A′ 与发布 Runbook、就绪度评估；发布、打 tag、改包元数据之前读（active） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
 | [`iteration/2026-12-05-au-53.md`](iteration/2026-12-05-au-53.md) | 方案详尽版与落地排期这一轮的过程：读码与联网核对的发现、更正清单、由 agent 定下的决策、待 owner 的两项 |
 | [`iteration/2026-12-05-au-54.md`](iteration/2026-12-05-au-54.md) | 宿主接入 H1 命令行基线的落地过程：8 个提交、9 条验收实测、偏差与未核对项（改命令行契约或包形态之前读） |
 | [`iteration/2026-12-05-au-55.md`](iteration/2026-12-05-au-55.md) | 宿主接入 H2 ACP server 的过程：H2-0 的 SDK 技术验证实测、SDK 事实与设计文档的出入、决策与下一步（动 `src/host/` 之前读） |
 | [`iteration/2026-12-05-au-56.md`](iteration/2026-12-05-au-56.md) | 宿主接入 H3（会话、注入、多轮）的落地过程：11 个任务与 8 个提交、实现事实、与设计的出入与待确认项（改 `src/host/`、`src/mcp/`、`src/cli.ts` 的会话 / 模型 / MCP / 输出格式之前读） |
+| [`iteration/2026-12-05-au-57.md`](iteration/2026-12-05-au-57.md) | 宿主接入 H4（上下文与技能）的落地过程：AGENTS.md 收集与 32 KB 上限、`.agents/skills` 发现、系统提示合成顺序、ACP 客户端 `systemPrompt`，以及一处被 TS 放过的字段名坑（改 `src/context/` 或系统提示之前读） |
 | [`iteration/2026-12-05-host-integration-handoff.md`](iteration/2026-12-05-host-integration-handoff.md) | 接手宿主接入的会话开工前读：仓库与 PR 实测快照、起手命令、本机环境坑、口径与未核对项 |
+| [`iteration/2026-12-06-release-prep.md`](iteration/2026-12-06-release-prep.md) | 首次公开发布的工程准备：包元数据与 Node 22、CLI 默认 D1、BYO-key / 安全 / 英文 README / CHANGELOG，以及验证与未做项 |
 
 ## 子目录
 
 | 目录 | 说明 |
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
-| [`design/`](design/) | 子目录；共 12 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 14 个 Markdown 文件 |
+| [`design/`](design/) | 子目录；共 13 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 16 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

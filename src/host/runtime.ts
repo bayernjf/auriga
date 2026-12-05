@@ -1,4 +1,5 @@
 import { FullReplayAssembler, SYSTEM_PROMPT, type ContextAssembler, type SessionConfig } from "../session.js";
+import { composeSystemPrompt } from "../context/system-prompt.js";
 import { MapToolRegistry } from "../tools/registry.js";
 import { DefaultToolExecutor } from "../tools/executor.js";
 import { MapPluginHost } from "../plugin/host.js";
@@ -42,6 +43,10 @@ export interface RuntimeOptions extends RegistryOptions {
   model: ModelAdapter;
   /** Versioned prompt in force for this session; defaults to the built-in one. */
   systemPrompt?: string;
+  /** `AGENTS.md` text for this workspace, placed above the versioned prompt. */
+  agentsMd?: string;
+  /** What the host appends (`--append-system-prompt`, an ACP client's prompt). */
+  appendSystemPrompt?: string;
   /** Ask the host instead of the danger-level threshold (ACP does this). */
   permission?: Permission;
   /** Summarise once the conversation passes this many messages; off by default. */
@@ -73,7 +78,14 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     ...(options.memory ? { memory: options.memory } : {}),
   });
   const permission = options.permission ?? new DangerLevelPermission(options.dangerLevel);
-  const base = new FullReplayAssembler(options.systemPrompt ?? SYSTEM_PROMPT, options.skills ?? []);
+  const base = new FullReplayAssembler(
+    composeSystemPrompt({
+      base: options.systemPrompt ?? SYSTEM_PROMPT,
+      ...(options.agentsMd !== undefined ? { agentsMd: options.agentsMd } : {}),
+      ...(options.appendSystemPrompt !== undefined ? { appended: options.appendSystemPrompt } : {}),
+    }),
+    options.skills ?? [],
+  );
   const assembler =
     options.compress !== undefined && options.compress > 0
       ? new CompressingAssembler(base, {

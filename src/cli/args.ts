@@ -1,4 +1,15 @@
 import { isSessionId } from "../host/session/store.js";
+import type { DangerLevel } from "../types.js";
+
+/** Public default: workspace writes only. Shell and writes outside cwd need an explicit flag. */
+export const DEFAULT_DANGER_LEVEL: DangerLevel = 1;
+
+export function resolveDangerLevel(
+  value: number | undefined,
+  fallback: DangerLevel = DEFAULT_DANGER_LEVEL,
+): DangerLevel {
+  return (value ?? fallback) as DangerLevel;
+}
 
 export interface CliArgs {
   goal: string;
@@ -12,6 +23,8 @@ export interface CliArgs {
   outputFormat?: OutputFormat;
   /** `--input-format stream-json`: one user message per stdin line, one turn each. */
   inputFormat?: InputFormat;
+  /** `--append-system-prompt`: host instructions appended above the tool list. */
+  appendSystemPrompt?: string;
   /** A flag that was given an illegal or missing value; reported as a usage error. */
   usageError?: string;
   /** `doctor` today; `acp` and `update` are recognised so they fail clearly instead of becoming a goal. */
@@ -97,6 +110,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--model-config",
   "--model",
   "--input-format",
+  "--append-system-prompt",
   "--mcp-config",
   "--verify",
   "--output-format",
@@ -135,6 +149,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let json = false;
   let outputFormat: OutputFormat | undefined;
   let inputFormat: InputFormat | undefined;
+  let appendSystemPrompt: string | undefined;
   let usageError: string | undefined;
   let progress = false;
   let quiet = false;
@@ -197,6 +212,11 @@ export function parseArgs(argv: string[]): CliArgs {
       if (value === undefined) usageError ??= "--input-format requires a value: text | stream-json";
       else if ((INPUT_FORMATS as readonly string[]).includes(value)) inputFormat = value as InputFormat;
       else usageError ??= `--input-format: unknown value "${value}" (expected text | stream-json)`;
+    }
+    else if (a === "--append-system-prompt") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--append-system-prompt requires a value";
+      else appendSystemPrompt = value;
     }
     else if (a === "--progress") progress = true;
     else if (a === "--quiet") quiet = true;
@@ -268,6 +288,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (command !== undefined) args.command = command;
   if (outputFormat !== undefined) args.outputFormat = outputFormat;
   if (inputFormat !== undefined) args.inputFormat = inputFormat;
+  if (appendSystemPrompt !== undefined) args.appendSystemPrompt = appendSystemPrompt;
   if (usageError !== undefined) args.usageError = usageError;
   if (logFile !== undefined) args.logFile = logFile;
   if (sessionId !== undefined) args.sessionId = sessionId;

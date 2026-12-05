@@ -1,7 +1,13 @@
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { PROTOCOL_VERSION, RequestError, agent, ndJsonStream } from "@agentclientprotocol/sdk";
-import type { AgentApp, AgentContext, McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
+import type {
+  AgentApp,
+  AgentContext,
+  McpServer,
+  SessionConfigOption,
+  SystemPrompt,
+} from "@agentclientprotocol/sdk";
 import type { EventLog } from "../../log/event-log.js";
 import { runAgentLoop } from "../../loop/loop.js";
 import { DangerLevelPermission } from "../../permission/danger-level.js";
@@ -17,6 +23,8 @@ import type { McpServerSpec } from "../../mcp/load.js";
 import type { McpServerEntry } from "../../mcp/config.js";
 import type { McpClient } from "../../mcp/client.js";
 import { messageChunkFor, promptTextFrom, stopReasonFor } from "./map.js";
+import { collectAgentsMd, discoverSkillDirs } from "../../context/workspace.js";
+import { loadSkills } from "../../skill/load.js";
 import type { ModelCatalog, ModelOption } from "../../model/catalog.js";
 import type { SemanticMemoryStore } from "../../memory/semantic-store.js";
 import type { Skill } from "../../skill/types.js";
@@ -46,7 +54,15 @@ export interface AcpOptions {
   maxTurns: number;
   maxOutputTokens: number;
   systemPrompt?: string;
+  /** Host instructions from `--append-system-prompt`; a client's own prompt goes after it. */
+  appendSystemPrompt?: string;
   skills?: Skill[];
+  /**
+   * Workspace context for a session's cwd (`AGENTS.md` and the conventional
+   * skill directories). Defaults to reading the real filesystem; tests and
+   * embedders can supply their own.
+   */
+  context?: ContextProvider;
   memory?: SemanticMemoryStore;
   /** Root of the session tree; defaults to `~/.auriga/sessions`. */
   sessionRoot?: string;
@@ -55,6 +71,14 @@ export interface AcpOptions {
   /** Context window of the model; `usage_update` is only sent when it is known. */
   contextWindowTokens?: number;
 }
+
+/** What a session picks up from its workspace, before any client prompt. */
+export interface SessionContext {
+  agentsMd?: string;
+  skills?: Skill[];
+}
+
+export type ContextProvider = (cwd: string) => Promise<SessionContext>;
 
 interface AcpSession {
   id: string;
@@ -90,9 +114,11 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     log: EventLog,
     client: AgentContext,
     specs: readonly McpServerSpec[],
+    appended?: string,
   ): Promise<AcpSession> => {
     const model = await modelChoices();
-    const runtime = sessionRuntime(options, cwd, id, client, model.current);
+    const context = await (options.context ?? workspaceContext)(cwd);
+    const runtime = sessionRuntime(options, cwd, id, client, model.current, context, appended);
     const session: AcpSession = {
       id,
       cwd,
@@ -112,6 +138,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     cwd: string,
     client: AgentContext,
     specs: readonly McpServerSpec[],
+    appended?: string,
   ): Promise<AcpSession> => {
     requireWorkspace(cwd);
     const existing = sessions.get(sessionId);
@@ -130,7 +157,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     // Loading history must not have side effects: a tool call that never
     // settled is closed out with an error, never re-run (design §7.8).
     closeUnfinished(log);
-    return openSession(sessionId, store.cwd, log, client, specs);
+    return openSession(sessionId, store.cwd, log, client, specs, appended);
   };
 
   /** Abort the running turn, close the MCP children and forget the session. */
@@ -155,7 +182,14 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
         loadSession: true,
         promptCapabilities: { image: false, audio: false, embeddedContext: false },
         mcpCapabilities: { http: false, sse: false },
-        sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {} },
+        sessionCapabilities: {
+          list: {},
+          resume: {},
+          close: {},
+          delete: {},
+          // Append only: `override` is not advertised and is rejected.
+          systemPrompt: {},
+        },
       },
       authMethods: [
         {
@@ -185,13 +219,16 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     })
     .onRequest("session/new", async ({ params, client }) => {
       requireWorkspace(params.cwd);
+      // Validated before anything is created: an unsupported prompt must not
+      // leave a session behind (design §7.10).
+      const appended = appendTextFrom(params.systemPrompt);
       const specs = mergeMcpSpecs(options.mcpServers ?? [], mcpSpecsFrom(params.mcpServers));
       const store = new SessionStore({
         cwd: params.cwd,
         ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
       });
       const created = store.create();
-      const session = await openSession(created.id, store.cwd, created.log, client, specs);
+      const session = await openSession(created.id, store.cwd, created.log, client, specs, appended);
       return {
         sessionId: session.id,
         configOptions: configOptionsFor(await modelChoices(), session.modelValue),
@@ -266,16 +303,18 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       };
     })
     .onRequest("session/load", async ({ params, client }) => {
+      const appended = appendTextFrom(params.systemPrompt);
       const specs = mergeMcpSpecs(options.mcpServers ?? [], mcpSpecsFrom(params.mcpServers));
-      const session = await openStored(params.sessionId, params.cwd, client, specs);
+      const session = await openStored(params.sessionId, params.cwd, client, specs, appended);
       for (const update of replayUpdates(session.log, session.cwd)) {
         await client.notify("session/update", { sessionId: session.id, update });
       }
       return { configOptions: configOptionsFor(await modelChoices(), session.modelValue) };
     })
     .onRequest("session/resume", async ({ params, client }) => {
+      const appended = appendTextFrom(params.systemPrompt);
       const specs = mergeMcpSpecs(options.mcpServers ?? [], mcpSpecsFrom(params.mcpServers));
-      const session = await openStored(params.sessionId, params.cwd, client, specs);
+      const session = await openStored(params.sessionId, params.cwd, client, specs, appended);
       return { configOptions: configOptionsFor(await modelChoices(), session.modelValue) };
     })
     .onRequest("session/set_config_option", async ({ params }) => {
@@ -405,7 +444,16 @@ function sessionRuntime(
   sessionId: string,
   client: AgentContext,
   modelValue: string,
+  context: SessionContext,
+  appended?: string,
 ): Runtime {
+  // An explicitly configured skill wins over a discovered one of the same name.
+  const byName = new Map<string, Skill>();
+  for (const skill of [...(options.skills ?? []), ...(context.skills ?? [])]) {
+    if (!byName.has(skill.name)) byName.set(skill.name, skill);
+  }
+  const skills = [...byName.values()];
+  const host = [options.appendSystemPrompt, appended].filter((part): part is string => !!part).join("\n\n");
   return buildRuntime({
     cwd,
     maxTurns: options.maxTurns,
@@ -416,9 +464,60 @@ function sessionRuntime(
     permission: new ClientPermission(client, sessionId, new DangerLevelPermission(options.dangerLevel)),
     model: options.modelCatalog.make(modelValue),
     ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
-    ...(options.skills ? { skills: options.skills } : {}),
+    ...(context.agentsMd ? { agentsMd: context.agentsMd } : {}),
+    ...(host ? { appendSystemPrompt: host } : {}),
+    ...(skills.length > 0 ? { skills } : {}),
     ...(options.memory ? { memory: options.memory } : {}),
   });
+}
+
+/**
+ * The client's system prompt, in the one mode auriga supports. Anything else
+ * is a client error: an unadvertised mode or a content block auriga cannot
+ * read must not be silently treated as `append` with text (design §7.10).
+ */
+function appendTextFrom(systemPrompt: SystemPrompt | null | undefined): string | undefined {
+  if (systemPrompt === undefined || systemPrompt === null) return undefined;
+  if (systemPrompt.mode !== "append") {
+    throw RequestError.invalidParams(
+      { mode: systemPrompt.mode },
+      'auriga only supports systemPrompt mode "append"',
+    );
+  }
+  const blocks = systemPrompt.content;
+  if (!Array.isArray(blocks) || blocks.length === 0) {
+    throw RequestError.invalidParams({ content: blocks }, "systemPrompt content must not be empty");
+  }
+  const texts: string[] = [];
+  for (const block of blocks) {
+    if (block.type !== "text" || typeof block.text !== "string") {
+      throw RequestError.invalidParams(
+        { content: blocks },
+        "systemPrompt content must be text blocks",
+      );
+    }
+    texts.push(block.text);
+  }
+  return texts.join("\n");
+}
+
+/** `AGENTS.md` and the conventional skill directories of a session's cwd. */
+async function workspaceContext(cwd: string): Promise<SessionContext> {
+  const agentsMd = (await collectAgentsMd(cwd)).text;
+  const { project, user } = await discoverSkillDirs(cwd);
+  const dirs = [...project, ...user];
+  if (dirs.length === 0) return agentsMd ? { agentsMd } : {};
+  const result = await loadSkills(dirs);
+  for (const failure of result.failures) {
+    process.stderr.write(`[auriga] skill load failed: ${failure.dir} — ${failure.error}\n`);
+  }
+  const byName = new Map<string, Skill>();
+  for (const skill of result.skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
+  const skills = [...byName.values()];
+  return {
+    ...(agentsMd ? { agentsMd } : {}),
+    ...(skills.length > 0 ? { skills } : {}),
+  };
 }
 
 /** Close out tool calls that never settled; loading history must not re-run them. */
