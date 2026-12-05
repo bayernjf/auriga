@@ -87,7 +87,9 @@
   `-32800` 请求被取消。
 - **模型**：`session/new` 没有 `models` 字段。模型是配置项（`configOptions`）里 `category: "model"` 的一个下拉项，
   用 `session/set_config_option` 切换；没有 `session/set_model`。
-- **官方 SDK**：`@agentclientprotocol/sdk`，默认入口讲 v1；自身不带依赖，但要求装 `zod`。
+- **官方 SDK**：`@agentclientprotocol/sdk`（H2-0 实测 2.12.1），默认入口讲 v1；自身不带依赖，peer 依赖 `zod`（必需）与
+  `@modelcontextprotocol/server`（可选）。API 是 `agent()` / `client()` 构建器加 `connect` / `connectWith`；
+  `connectWith` 的回调直接拿到上下文（`AgentContext` / `ClientContext`），不是带 `.agent` / `.client` 的包装。
 - **一致性测试**：`acp-tck`（Python，经 `uvx` 运行），把 agent 当子进程按线上流量判定，不依赖 SDK；实验性，
   且按上游草稿 schema 校验，通过不代表官方一致。
 
@@ -709,7 +711,8 @@ owner 已拍板公开发布，包名 `@bayjf/auriga`（§16）。
 
 ## 17. 未验证项与边界
 
-- 官方 SDK 没有声明 Node 版本要求，实际能否在 Node 20 上用要靠 H2-0 实测。
+- 官方 SDK 没有声明 Node 版本要求；H2-0 已在 Node 20.20.2 与 22.23.1 上实测 stdio `initialize` 握手成功，
+  未实现的方法由 SDK 自动回 `-32601`（见 [`iteration/2026-12-05-au-55.md`](../iteration/2026-12-05-au-55.md)）。
 - `acp-tck` 按上游草稿 schema 校验，包含稳定版 v1 里没有的方法；跑出来的失败要逐条判断是不是真问题。
 - ACP 规范页里没找到「同一会话并发 prompt」的成文规则，§7.2 的处理是 auriga 自己定的。
 - `.agents/skills` 这个技能约定目录没联网复核。
@@ -725,3 +728,4 @@ owner 已拍板公开发布，包名 `@bayjf/auriga`（§16）。
 | 2026-12-05 | draft 首版（AU-52）：需求、规范依据、设计要点、六个里程碑与验收 |
 | 2026-12-05 | 详尽版并改为 active（AU-53）：补讨论脉络、代码事实、每会话装配、ACP 方法与事件映射的精确字段、权限流程、会话语义、hooks 配置、调用方影响、决策登记。更正：① 权限裁决不需要「改成可等待」，接口本来就可等待；② 走 model-hub 时没有文本流，H2 要给 hub 适配器补流式；③ 插件 hooks 从未接到 loop；④ ACP 的 `mcpServers[].env` 是数组；⑤ `session/new` 没有 `models`，模型是配置项；⑥ `usage_update` 需要上下文窗口大小；⑦ 新纳入客户端系统提示与 `session/delete`；⑧ 仓库里没有图标文件；⑨ 无 scope 的 `auriga` 已被占用。落地排期移到 [12 号文档](12-host-integration-rollout.md) |
 | 2026-12-05 | owner 拍板：npm 公开发布，包名 `@bayjf/auriga`；许可证暂不定（§16） |
+| 2026-12-05 | H2-0 技术验证（AU-55）：SDK 2.12.1 在 Node 20.20.2 / 22.23.1 上真实 stdio 握手成功，未实现方法自动回 `-32601`；按排期的决策规则用 SDK 作运行时依赖。补正 §4 的 SDK 事实（可选 peer `@modelcontextprotocol/server`、API 形状）与 §17 的 Node 20 未验证项 |

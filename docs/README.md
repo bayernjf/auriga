@@ -26,6 +26,7 @@
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
 | [`iteration/2026-12-05-au-53.md`](iteration/2026-12-05-au-53.md) | 方案详尽版与落地排期这一轮的过程：读码与联网核对的发现、更正清单、由 agent 定下的决策、待 owner 的两项 |
 | [`iteration/2026-12-05-au-54.md`](iteration/2026-12-05-au-54.md) | 宿主接入 H1 命令行基线的落地过程：8 个提交、9 条验收实测、偏差与未核对项（改命令行契约或包形态之前读） |
+| [`iteration/2026-12-05-au-55.md`](iteration/2026-12-05-au-55.md) | 宿主接入 H2 ACP server 的过程：H2-0 的 SDK 技术验证实测、SDK 事实与设计文档的出入、决策与下一步（动 `src/host/` 之前读） |
 | [`iteration/2026-12-05-host-integration-handoff.md`](iteration/2026-12-05-host-integration-handoff.md) | 接手宿主接入的会话开工前读：仓库与 PR 实测快照、起手命令、本机环境坑、口径与未核对项 |
 
 ## 子目录
@@ -34,7 +35,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 12 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 12 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 13 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
