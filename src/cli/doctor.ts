@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -125,12 +126,115 @@ function sessionDirCheck(opts: DoctorOptions): DoctorCheck {
 }
 
 /**
- * Run every check. The MCP config, settings.json, hooks and ACP self-test
- * checks arrive with H3, H5 and H2, when the flags and files they inspect exist.
+ * Run every check. The MCP config, settings.json and hooks checks arrive with
+ * H3 and H5, when the flags and files they inspect exist.
  */
 export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
   const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts)];
   return { checks, exitCode: checks.some((c) => c.status === "fail") ? 1 : 0 };
+}
+
+export interface AcpSelfCheckOptions {
+  /** CLI entry to spawn; defaults to the entry this process was started with. */
+  entry?: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  /** How long the handshake may take before the check fails. */
+  timeoutMs?: number;
+}
+
+interface InitializeResult {
+  protocolVersion?: number;
+  agentInfo?: { name?: string; version?: string };
+  agentCapabilities?: Record<string, unknown>;
+  authMethods?: Array<{ id?: string }>;
+}
+
+/**
+ * `doctor --acp`: start `auriga acp` as a child process and complete the
+ * handshake, then report the protocol version and the capabilities the agent
+ * declared. The child runs with `--mock` and is never prompted, so the check
+ * needs no credentials and writes nothing.
+ */
+export async function acpSelfCheck(opts: AcpSelfCheckOptions = {}): Promise<DoctorCheck> {
+  const label = "acp";
+  const entry = opts.entry ?? process.argv[1] ?? "";
+  if (!entry) return { status: "fail", label, detail: "cannot find the auriga entry to spawn" };
+
+  return await new Promise<DoctorCheck>((resolveCheck) => {
+    const child = spawn(process.execPath, [entry, "acp", "--mock"], {
+      cwd: opts.cwd ?? process.cwd(),
+      env: opts.env ?? process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let buffer = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (check: DoctorCheck): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill();
+      resolveCheck(check);
+    };
+    const timer = setTimeout(
+      () => finish({ status: "fail", label, detail: `no handshake within ${opts.timeoutMs ?? 10000}ms${stderr ? ` (${stderr.trim().slice(0, 200)})` : ""}` }),
+      opts.timeoutMs ?? 10000,
+    );
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.on("error", (err) => finish({ status: "fail", label, detail: `cannot start ${entry}: ${err.message}` }));
+    child.on("exit", (code) => {
+      finish({ status: "fail", label, detail: `auriga acp exited with code ${code} before the handshake${stderr ? ` (${stderr.trim().slice(0, 200)})` : ""}` });
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.trim().length === 0) continue;
+        let message: { id?: unknown; result?: InitializeResult; error?: { message?: string } };
+        try {
+          message = JSON.parse(line) as typeof message;
+        } catch {
+          finish({ status: "fail", label, detail: `stdout carried a line that is not JSON-RPC: ${line.slice(0, 120)}` });
+          return;
+        }
+        if (message.id !== 1) continue;
+        if (message.error) {
+          finish({ status: "fail", label, detail: `handshake failed: ${message.error.message ?? "unknown error"}` });
+          return;
+        }
+        const result = message.result ?? {};
+        finish({ status: "ok", label, detail: describeHandshake(result) });
+        return;
+      }
+    });
+
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })}\n`,
+    );
+  });
+}
+
+function describeHandshake(result: InitializeResult): string {
+  const agent = result.agentInfo?.name ? `${result.agentInfo.name} ${result.agentInfo.version ?? ""}`.trim() : "unknown agent";
+  const capabilities = result.agentCapabilities ?? {};
+  const declared = Object.entries(capabilities)
+    .map(([key, value]) => `${key}=${describeCapability(value)}`)
+    .join(", ");
+  const auth = (result.authMethods ?? []).map((method) => method.id ?? "?").join(", ") || "none";
+  return `protocolVersion ${result.protocolVersion ?? "?"}; ${agent}; capabilities: ${declared || "none declared"}; authMethods: ${auth}`;
+}
+
+function describeCapability(value: unknown): string {
+  if (value === null || value === undefined) return "unset";
+  if (typeof value !== "object") return String(value);
+  return Object.entries(value as Record<string, unknown>)
+    .map(([key, inner]) => `${key}=${String(inner)}`)
+    .join("/") || "{}";
 }
 
 /** One line per check: `[ok] label: detail`. */

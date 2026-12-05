@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { formatDoctorReport, runDoctor } from "../src/cli/doctor.js";
-import { isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
+import { acpSelfCheck, formatDoctorReport, runDoctor } from "../src/cli/doctor.js";
+import { cliEntry, isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
 
 const temps: string[] = [];
 function tempDir(): string {
@@ -71,6 +71,26 @@ describe("runDoctor", () => {
   });
 });
 
+describe("acpSelfCheck", () => {
+  it("completes a handshake with a spawned auriga acp", async () => {
+    const check = await acpSelfCheck({
+      entry: cliEntry,
+      cwd: tempDir(),
+      env: isolatedEnv(tempDir()),
+      timeoutMs: 20000,
+    });
+    expect(check.status).toBe("ok");
+    expect(check.detail).toContain("protocolVersion 1");
+    expect(check.detail).toContain("loadSession=false");
+    expect(check.detail).toContain("authMethods: model-config");
+  }, 60_000);
+
+  it("fails when the entry cannot serve ACP", async () => {
+    const check = await acpSelfCheck({ entry: join(tempDir(), "missing.js"), timeoutMs: 10000 });
+    expect(check.status).toBe("fail");
+  }, 30_000);
+});
+
 describe("auriga doctor", () => {
   it("exits 0 when every check passes", async () => {
     const home = tempDir();
@@ -89,6 +109,15 @@ describe("auriga doctor", () => {
     const res = await runCli(["doctor", "--model-config", join(home, "nope.json")], isolatedEnv(home, HUB_ENV), ws);
     expect(res.code).toBe(1);
     expect(res.stdout).toContain("[fail] model config:");
+    expect(res.stdout).not.toContain("sekret-token");
+  }, 60_000);
+
+  it("reports the ACP handshake with --acp", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const res = await runCli(["doctor", "--acp"], isolatedEnv(home, HUB_ENV), ws);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("[ok] acp: protocolVersion 1");
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 

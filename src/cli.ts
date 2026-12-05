@@ -43,7 +43,7 @@ import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { buildRegistry, buildRuntime } from "./host/runtime.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
-import { formatDoctorReport, runDoctor } from "./cli/doctor.js";
+import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import type { DangerLevel } from "./types.js";
 
@@ -610,6 +610,11 @@ async function main(): Promise<void> {
       engines: NODE_ENGINES,
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     });
+    if (args.acpCheck) {
+      const check = await acpSelfCheck({ entry: process.argv[1] ?? "" });
+      report.checks.push(check);
+      if (check.status === "fail") report.exitCode = 1;
+    }
     process.stdout.write(formatDoctorReport(report));
     process.exitCode = report.exitCode;
     return;

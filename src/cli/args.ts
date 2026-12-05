@@ -38,6 +38,8 @@ export interface CliArgs {
   logDir?: string;
   cwd?: string;
   modelConfig?: string;
+  /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
+  acpCheck?: boolean;
   mock?: boolean;
   verify?: string;
 }
@@ -140,6 +142,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let logDir: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
+  let acpCheck = false;
   let mock = false;
   let verify: string | undefined;
   const rest: string[] = [];
@@ -193,6 +196,7 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--memory-file") memoryFile = optionArgv[++i];
     else if (a === "--log-dir") logDir = optionArgv[++i];
     else if (a === "--model-config") modelConfig = optionArgv[++i];
+    else if (a === "--acp") acpCheck = true;
     else if (a === "--mock") mock = true;
     else if (a === "--verify") verify = optionArgv[++i];
     else if (a === "-C" || a === "--cwd") cwd = optionArgv[++i];
@@ -226,6 +230,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (logDir !== undefined) args.logDir = logDir;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
+  if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;
   if (verify !== undefined) args.verify = verify;
   return args;
