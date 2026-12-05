@@ -1,7 +1,7 @@
 import { cpSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildCli, isolatedEnv, makeTempDir, repoRoot, runCli } from "./helpers/run-cli.js";
+import { isolatedEnv, makeTempDir, repoRoot, runCli } from "./helpers/run-cli.js";
 
 /**
  * The published package carries `dist/`, `package.json` and `README.md` and
@@ -17,7 +17,6 @@ describe("installed package shape", () => {
   let version = "";
 
   beforeAll(() => {
-    buildCli();
     pkgDir = makeTempDir("auriga-pkg-");
     home = makeTempDir("auriga-home-");
     cpSync(join(repoRoot, "dist"), join(pkgDir, "dist"), { recursive: true });

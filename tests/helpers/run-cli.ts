@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,14 +9,10 @@ export const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", ".."
 export const cliEntry = join(repoRoot, "dist", "cli.js");
 
 /**
- * Build the CLI entry the tests spawn. Exit codes and stdout shape are a
- * contract with whatever spawns auriga, so they are checked against the built
- * artifact rather than the TypeScript sources.
+ * Exit codes and stdout shape are a contract with whatever spawns auriga, so
+ * they are checked against the built artifact rather than the TypeScript
+ * sources. The build itself runs once in `tests/helpers/global-setup.ts`.
  */
-export function buildCli(): void {
-  const tsc = join(repoRoot, "node_modules", "typescript", "bin", "tsc");
-  execFileSync(process.execPath, [tsc, "-p", "tsconfig.build.json"], { cwd: repoRoot, stdio: "pipe" });
-}
 
 /** Fresh temp directory; the caller is responsible for removing it. */
 export function makeTempDir(prefix = "auriga-cli-"): string {

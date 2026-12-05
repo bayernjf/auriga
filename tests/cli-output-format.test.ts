@@ -1,10 +1,6 @@
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { rmSync } from "node:fs";
-import { buildCli, isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
-
-beforeAll(() => {
-  buildCli();
-}, 180_000);
+import { isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
 
 const temps: string[] = [];
 function tempDir(): string {

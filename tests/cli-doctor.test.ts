@@ -1,8 +1,8 @@
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { formatDoctorReport, runDoctor } from "../src/cli/doctor.js";
-import { buildCli, isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
+import { isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
 
 const temps: string[] = [];
 function tempDir(): string {
@@ -72,10 +72,6 @@ describe("runDoctor", () => {
 });
 
 describe("auriga doctor", () => {
-  beforeAll(() => {
-    buildCli();
-  }, 180_000);
-
   it("exits 0 when every check passes", async () => {
     const home = tempDir();
     const ws = tempDir();
