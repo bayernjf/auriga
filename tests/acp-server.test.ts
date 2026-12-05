@@ -427,6 +427,55 @@ describe("ACP tool calls", () => {
   });
 });
 
+describe("ACP cancellation and error mapping", () => {
+  it("fails the prompt when the run loops", async () => {
+    const same = toolCall("read_dir", { path: "." }, "same");
+    const harness = await connect([same, same, same], { dangerLevel: 3 });
+    const sessionId = await newSession(harness, makeDir());
+
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("loop")] }),
+    ).rejects.toMatchObject({ code: -32603, data: { reason: "loop_detected" } });
+    harness.connection.close();
+  });
+
+  it("keeps serving the session after a failed prompt", async () => {
+    const harness = await connect([
+      () => Promise.reject(new Error("upstream refused")),
+      assistant("second try"),
+    ]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("one")] }),
+    ).rejects.toMatchObject({ code: -32603 });
+    const response = await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("two")],
+    });
+
+    expect(response.stopReason).toBe("end_turn");
+    harness.connection.close();
+  });
+
+  it("keeps serving the session after a cancelled prompt", async () => {
+    const harness = await connect([hangUntilAborted, assistant("after the cancel")]);
+    const sessionId = await newSession(harness, makeDir());
+
+    const pending = harness.agent.request("session/prompt", { sessionId, prompt: [text("one")] });
+    await waitFor(() => (harness.models[0]?.seen.length ?? 0) > 0, "the prompt to reach the model");
+    await harness.agent.notify("session/cancel", { sessionId });
+    await expect(pending).resolves.toMatchObject({ stopReason: "cancelled" });
+
+    const response = await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("two")],
+    });
+    expect(response.stopReason).toBe("end_turn");
+    harness.connection.close();
+  });
+});
+
 describe("ACP permission requests", () => {
   const write = (id: string) => toolCall("write_file", { path: `${id}.txt`, content: id }, id);
 
@@ -545,23 +594,20 @@ describe("auriga acp over stdio", () => {
     for (const child of children.splice(0)) child.kill();
   });
 
-  function spawnAcp(cwd: string): ChildProcess {
+  function spawnAcp(cwd: string, extraEnv: Record<string, string> = {}, argv: string[] = []): ChildProcess {
     const home = makeDir();
     mkdirSync(home, { recursive: true });
-    const child = spawn(process.execPath, [cliEntry, "acp", "--mock", "--danger-level", "3"], {
-      cwd,
-      env: isolatedEnv(home),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawn(
+      process.execPath,
+      [cliEntry, "acp", ...argv, "--danger-level", "3"],
+      { cwd, env: isolatedEnv(home, extraEnv), stdio: ["pipe", "pipe", "pipe"] },
+    );
     children.push(child);
     return child;
   }
 
-  it("serves a whole session to the official SDK client", { timeout: 30000 }, async () => {
-    const dir = makeDir();
-    const child = spawnAcp(dir);
-    const updates: SessionNotification[] = [];
-    const connection = client()
+  function clientFor(child: ChildProcess, updates: SessionNotification[] = []) {
+    return client()
       .onNotification("session/update", ({ params }) => {
         updates.push(params);
       })
@@ -571,6 +617,12 @@ describe("auriga acp over stdio", () => {
           Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
         ),
       );
+  }
+
+  it("serves a whole session to the official SDK client", { timeout: 30000 }, async () => {
+    const dir = makeDir();
+    const updates: SessionNotification[] = [];
+    const connection = clientFor(spawnAcp(dir, {}, ["--mock"]), updates);
 
     const initialized = await connection.agent.request("initialize", {
       protocolVersion: 1,
@@ -589,9 +641,28 @@ describe("auriga acp over stdio", () => {
     connection.close();
   });
 
+  it("keeps serving after the model fails", { timeout: 60000 }, async () => {
+    const dir = makeDir();
+    // Port 9 is closed, so the real adapter fails the way a bad endpoint does.
+    const child = spawnAcp(dir, { MODEL_HUB_URL: "http://127.0.0.1:9", MODEL_HUB_TOKEN: "x" });
+    const connection = clientFor(child);
+
+    await connection.agent.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    for (const attempt of [1, 2]) {
+      const { sessionId } = await connection.agent.request("session/new", { cwd: dir, mcpServers: [] });
+      await expect(
+        connection.agent.request("session/prompt", {
+          sessionId,
+          prompt: [text(`attempt ${attempt}`)],
+        }),
+      ).rejects.toMatchObject({ code: -32603, data: { reason: "error" } });
+    }
+    connection.close();
+  });
+
   it("writes nothing but JSON-RPC on stdout", { timeout: 30000 }, async () => {
     const dir = makeDir();
-    const child = spawnAcp(dir);
+    const child = spawnAcp(dir, {}, ["--mock"]);
     const lines: string[] = [];
     let buffer = "";
     child.stdout!.on("data", (chunk: Buffer) => {
