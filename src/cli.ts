@@ -41,6 +41,7 @@ import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { buildRegistry, buildRuntime } from "./host/runtime.js";
+import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
@@ -72,6 +73,7 @@ Run:
   --dangerously-skip-permissions  Same as --danger-level 3
   --permission-mode <mode> default (keep the current level) | bypassPermissions (same as --danger-level 3)
   --resume                 Resume from --log-file
+  --session-id <uuid>      Create the session under this id (default: a random UUID)
   --mock                   Explicitly run the scripted demo without a model
 
 Model:
@@ -92,7 +94,7 @@ Context and improvement:
   --skills <dirs>          Comma-separated skill directories
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
-  --log-file <path>        Event log JSONL
+  --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
@@ -605,6 +607,23 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  if (args.sessionId !== undefined) {
+    if (args.logFile !== undefined) {
+      process.stderr.write("--session-id cannot be combined with --log-file: a session is its own log file.\n");
+      process.exitCode = 2;
+      return;
+    }
+    if (args.resume) {
+      process.stderr.write("--session-id cannot be combined with --resume.\n");
+      process.exitCode = 2;
+      return;
+    }
+    if (!isSessionId(args.sessionId)) {
+      process.stderr.write(`--session-id must be a UUID: ${args.sessionId}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
   if (args.command === "doctor") {
     const report = runDoctor({
       engines: NODE_ENGINES,
@@ -704,6 +723,18 @@ async function main(): Promise<void> {
   };
   if (args.verify) deps.verifyCommand = args.verify;
   if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
+  else if (!args.resume) {
+    // Every run is a session: without --log-file it lands in the session
+    // directory, so `--resume <id>` and an ACP session/load can pick it up.
+    const store = new SessionStore({ cwd: config.cwd });
+    try {
+      deps.log = store.create(args.sessionId).log;
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
 
   const progress = (args.progress || args.verbose) && !args.quiet;
   if (progress) {

@@ -19,6 +19,8 @@ export interface CliArgs {
   maxTurns: number;
   maxOutputTokens: number;
   logFile?: string;
+  /** `--session-id`: create the session under this UUID instead of a random one. */
+  sessionId?: string;
   promptFile: string;
   evalSet?: string;
   eval?: string;
@@ -60,6 +62,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--max-turns",
   "--max-output-tokens",
   "--log-file",
+  "--session-id",
   "--prompt-file",
   "--eval-set",
   "--eval",
@@ -121,6 +124,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let maxTurns = 50;
   let maxOutputTokens = 8000;
   let logFile: string | undefined;
+  let sessionId: string | undefined;
   let promptFile = ".auriga/prompt.json";
   let evalSet: string | undefined;
   let evalPath: string | undefined;
@@ -171,6 +175,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--max-turns") maxTurns = parseIntArg(optionArgv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(optionArgv[++i], 8000);
     else if (a === "--log-file") logFile = optionArgv[++i];
+    else if (a === "--session-id") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--session-id requires a value: a UUID";
+      else sessionId = value;
+    }
     else if (a === "--prompt-file") promptFile = optionArgv[++i] ?? promptFile;
     else if (a === "--eval-set") evalSet = optionArgv[++i];
     else if (a === "--eval") evalPath = optionArgv[++i];
@@ -212,6 +221,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (outputFormat !== undefined) args.outputFormat = outputFormat;
   if (usageError !== undefined) args.usageError = usageError;
   if (logFile !== undefined) args.logFile = logFile;
+  if (sessionId !== undefined) args.sessionId = sessionId;
   if (evalSet !== undefined) args.evalSet = evalSet;
   if (evalPath !== undefined) args.eval = evalPath;
   if (evalRepo !== undefined) args.evalRepo = evalRepo;
