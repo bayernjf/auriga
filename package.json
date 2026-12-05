@@ -1,11 +1,10 @@
 {
   "name": "@bayjf/auriga",
   "version": "0.1.0",
-  "private": true,
   "description": "Self-owned agent harness (Auriga): model + tool loop + terminal/filesystem execution engine.",
   "type": "module",
   "engines": {
-    "node": ">=20.3.0"
+    "node": ">=22.0.0"
   },
   "bin": {
     "auriga": "./dist/cli.js"
@@ -13,6 +12,26 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bayernjf/auriga.git"
+  },
+  "homepage": "https://github.com/bayernjf/auriga#readme",
+  "bugs": {
+    "url": "https://github.com/bayernjf/auriga/issues"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "cli",
+    "harness",
+    "acp",
+    "llm"
+  ],
+  "author": "bayernjf",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",

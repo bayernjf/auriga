@@ -42,7 +42,7 @@ npm i -g ./bayjf-auriga-0.1.0.tgz
 
 ## 开发
 
-需要 Node ≥ 20.3（`engines`；开发与 CI 用 22）。ESM，import 路径带 `.js` 后缀。
+需要 Node ≥ 22（`engines`；开发与 CI 用 22 / 24）。ESM，import 路径带 `.js` 后缀。
 
 ```bash
 npm run typecheck
@@ -50,7 +50,7 @@ npm test
 npm run build
 ```
 
-打包：`npm pack` 只收 `dist/`（外加 npm 必带的 `package.json`、`README.md`），`prepack` 会先构建一次；`private: true` 留到发布里程碑再去掉。
+打包：`npm pack` 只收 `dist/`（外加 npm 必带的 `package.json`、`README.md`），`prepack` 会先构建一次；`private` 已移除，`publishConfig.access` 为 `public`，首发前先跑 `npm publish --dry-run`。
 
 ## 命令行
 
