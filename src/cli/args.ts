@@ -1,4 +1,15 @@
 import { isSessionId } from "../host/session/store.js";
+import type { DangerLevel } from "../types.js";
+
+/** Public default: workspace writes only. Shell and writes outside cwd need an explicit flag. */
+export const DEFAULT_DANGER_LEVEL: DangerLevel = 1;
+
+export function resolveDangerLevel(
+  value: number | undefined,
+  fallback: DangerLevel = DEFAULT_DANGER_LEVEL,
+): DangerLevel {
+  return (value ?? fallback) as DangerLevel;
+}
 
 export interface CliArgs {
   goal: string;

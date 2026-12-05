@@ -66,7 +66,7 @@ npm run build
 - `--output-format text|json|stream-json`：`json` 输出单个 JSON 对象（`reason` / `turns` / `lastOutput` / `logFile` / `sessionId` / `usage`），`text` 输出纯文本，`stream-json` 每行一个 JSON 对象（见下）；`--json` 是 `json` 的别名，两者同时给且不一致时退出 2。
 - `--input-format stream-json`：stdin 每行一条 `{"type":"user","message":{"role":"user","content":"…"}}`，每行在同一会话上起一轮；stdin 关闭且最后一轮结束后退出，退出码按最后一轮的结果。它不与命令行 goal、`--resume`、`--continue` 同用（给了就退出 2）。
 - `--output-format stream-json`：stdout 每行一个 `{sessionId, update}`，`update` 就是 ACP 的 `session/update` 参数（与 `auriga acp` 同一套编码），最后一轮以 `{sessionId, stopReason, usage}` 收尾。两种格式都隐含非交互模式，stdout 只有 JSON。
-- 免确认开关：`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
+- 危险等级：默认 `--danger-level 1`（只写工作区）；要执行 shell 必须显式 `--danger-level 3`。`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
 - `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。

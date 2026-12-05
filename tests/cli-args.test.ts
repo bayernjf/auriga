@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "../src/cli/args.js";
+import { DEFAULT_DANGER_LEVEL, parseArgs, resolveDangerLevel } from "../src/cli/args.js";
+
+describe("danger level default", () => {
+  it("defaults to D1 instead of D3", () => {
+    expect(DEFAULT_DANGER_LEVEL).toBe(1);
+    expect(resolveDangerLevel(undefined)).toBe(1);
+  });
+
+  it("keeps an explicit level, including D0", () => {
+    expect(resolveDangerLevel(0)).toBe(0);
+    expect(resolveDangerLevel(3)).toBe(3);
+  });
+});
 
 describe("parseArgs", () => {
   it("parses -C as the working directory", () => {

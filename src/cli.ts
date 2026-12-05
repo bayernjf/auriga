@@ -48,7 +48,7 @@ import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { buildRegistry, buildRuntime } from "./host/runtime.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
-import { parseArgs, type CliArgs } from "./cli/args.js";
+import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
@@ -75,7 +75,7 @@ Run:
   -C, --cwd <dir>          Working directory (default: current directory)
   --max-turns <n>          Turn cap (default: 50)
   --max-output-tokens <n>  Tool output cap (default: 8000)
-  --danger-level <0-3>     Maximum allowed tool danger (default: 3)
+  --danger-level <0-3>     Maximum allowed tool danger (default: 1)
   --dangerously-skip-permissions  Same as --danger-level 3
   --permission-mode <mode> default (keep the current level) | bypassPermissions (same as --danger-level 3)
   --resume                 Resume from --log-file (re-runs unfinished tool calls)
@@ -539,7 +539,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
     logDir,
     maxTurns: args.maxTurns,
-    dangerLevel: args.dangerLevel ?? 3,
+    dangerLevel: resolveDangerLevel(args.dangerLevel),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
@@ -857,7 +857,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const dangerLevel: DangerLevel = (args.dangerLevel ?? 3) as DangerLevel;
+  const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
