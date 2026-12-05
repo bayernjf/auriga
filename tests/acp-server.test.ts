@@ -94,6 +94,7 @@ async function connect(
   ).connect(
       createAcpApp({
         version: "9.9.9",
+        modelConfigured: true,
         makeModel: () => {
           const model = new ScriptedModel(script);
           models.push(model);
@@ -154,6 +155,47 @@ describe("ACP initialize", () => {
       clientCapabilities: {},
     });
     expect(response.protocolVersion).toBe(1);
+    harness.connection.close();
+  });
+});
+
+describe("ACP authenticate", () => {
+  it("declares the model-config method in the handshake", async () => {
+    const harness = await connect([]);
+    const response = await harness.agent.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: {},
+    });
+    expect(response.authMethods).toHaveLength(1);
+    expect(response.authMethods?.[0]).toMatchObject({ id: "model-config", name: "Model configuration" });
+    expect(response.authMethods?.[0]?.description).toContain("MODEL_HUB_URL");
+    harness.connection.close();
+  });
+
+  it("confirms a usable model configuration", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("authenticate", { methodId: "model-config" }),
+    ).resolves.toEqual({});
+    harness.connection.close();
+  });
+
+  it("repeats the configuration guidance when there is no usable model", async () => {
+    const harness = await connect([], { modelConfigured: false, modelSetupHint: "set MODEL_HUB_URL" });
+    await expect(
+      harness.agent.request("authenticate", { methodId: "model-config" }),
+    ).rejects.toMatchObject({ code: -32603 });
+    await harness.agent.request("authenticate", { methodId: "model-config" }).catch((err: Error) => {
+      expect(err.message).toContain("set MODEL_HUB_URL");
+    });
+    harness.connection.close();
+  });
+
+  it("rejects an unknown method", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("authenticate", { methodId: "oauth" }),
+    ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();
   });
 });

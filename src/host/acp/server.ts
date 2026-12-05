@@ -23,9 +23,19 @@ import type { SemanticMemoryStore } from "../../memory/semantic-store.js";
 import type { Skill } from "../../skill/types.js";
 import type { DangerLevel } from "../../types.js";
 
+/** The one authentication method auriga has: usable model credentials. */
+export const MODEL_CONFIG_AUTH_METHOD = "model-config";
+
 export interface AcpOptions {
   /** Reported as `agentInfo.version`. */
   version: string;
+  /**
+   * Whether usable model credentials were resolved at startup. `authenticate`
+   * can only confirm this; auriga never logs in on the user's behalf.
+   */
+  modelConfigured: boolean;
+  /** Configuration guidance, repeated in the error when there is no usable model. */
+  modelSetupHint?: string;
   /** One adapter per session, so a session never shares model state. */
   makeModel: () => ModelAdapter;
   /** Baseline policy; H2-5 routes D1 and above through the client. */
@@ -65,7 +75,32 @@ export function createAcpApp(options: AcpOptions): AgentApp {
         promptCapabilities: { image: false, audio: false, embeddedContext: false },
         mcpCapabilities: { http: false, sse: false },
       },
+      authMethods: [
+        {
+          id: MODEL_CONFIG_AUTH_METHOD,
+          name: "Model configuration",
+          description:
+            "auriga authenticates with model credentials. Configure hubUrl + hubToken in " +
+            "~/.auriga/model.json, or set MODEL_HUB_URL + MODEL_HUB_TOKEN (or " +
+            "MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME).",
+        },
+      ],
     }))
+    .onRequest("authenticate", ({ params }) => {
+      if (params.methodId !== MODEL_CONFIG_AUTH_METHOD) {
+        throw RequestError.invalidParams(
+          { methodId: params.methodId },
+          `unknown authentication method (auriga supports "${MODEL_CONFIG_AUTH_METHOD}")`,
+        );
+      }
+      if (!options.modelConfigured) {
+        throw RequestError.internalError(
+          { methodId: params.methodId },
+          `no usable model configuration; ${options.modelSetupHint ?? "configure model credentials and restart auriga"}`,
+        );
+      }
+      return {};
+    })
     .onRequest("session/new", ({ params, client }) => {
       const { cwd } = params;
       if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {

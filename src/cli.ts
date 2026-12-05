@@ -556,6 +556,9 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   const connection = serveAcp(
     {
       version: AURIGA_VERSION,
+      // A scripted demo is not a credential, so it does not count as configured.
+      modelConfigured: !usingMock,
+      modelSetupHint: modelSetupHint(),
       makeModel: () => model,
       // The editor is the approval surface (H2-5 asks the client above this
       // level), so the baseline here is read-only.
