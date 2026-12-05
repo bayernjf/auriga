@@ -13,7 +13,32 @@
 - 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）与 H4（上下文与技能）已完成，下一步 H5 hooks。
 - 验证：`npm run typecheck`、`npm test`（67 文件 / 575 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
+- 发布状态：未发布。npm 上查不到 `@bayjf/auriga`（404），git tag 与 GitHub Release 均为 0 个，`package.json` 仍是 `private: true`；安装方式、公开上线清单与 tag 策略见 [`docs/design/13-release-and-distribution.md`](./docs/design/13-release-and-distribution.md)。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
+
+## 安装
+
+截至 2026-12-05 还没有对外发布的版本，所以现在只有两条路，都需要本机有源码与 Node ≥ 20.3：
+
+从源码：
+
+```bash
+git clone https://github.com/bayernjf/auriga
+cd auriga
+npm ci
+npm run build
+npm link          # 或 npm i -g .
+auriga --version
+```
+
+从构建产物（tarball）：
+
+```bash
+npm pack          # prepack 会先构建；产出 bayjf-auriga-0.1.0.tgz
+npm i -g ./bayjf-auriga-0.1.0.tgz
+```
+
+发布之后（尚未发生）会是 `npm i -g @bayjf/auriga` 或 `npx @bayjf/auriga@latest`。首次运行先跑 `auriga doctor`；模型配置见下文「模型配置」，没有配置时 `-p` 会拒绝隐式 mock（退出 2）。平台只在 macOS / Linux 验证过，Windows 未验证。
 
 ## 开发
 
