@@ -172,6 +172,7 @@ describe("ACP initialize", () => {
       resume: {},
       close: {},
       delete: {},
+      systemPrompt: {},
     });
     harness.connection.close();
   });
@@ -1226,6 +1227,109 @@ describe("ACP usage update (H3-9)", () => {
     await harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] });
 
     expect(usageUpdates(harness)).toEqual([]);
+    harness.connection.close();
+  });
+});
+
+describe("ACP workspace context and client system prompt (H4)", () => {
+  it("puts AGENTS.md and the client's prompt above the built-in instructions", async () => {
+    const harness = await connect([assistant("ok")], {
+      context: async () => ({ agentsMd: "AGENTS-RULES" }),
+    });
+    const cwd = makeDir();
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd,
+      mcpServers: [],
+      systemPrompt: { mode: "append", content: [text("CLIENT-RULES")] },
+    });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("hi")] });
+
+    const system = harness.models[0]?.seen[0]?.[0];
+    expect(system?.role).toBe("system");
+    const content = String(system?.content);
+    expect(content).toContain("AGENTS-RULES");
+    expect(content).toContain("CLIENT-RULES");
+    // AGENTS.md first, the host's own prompt last (design §10).
+    expect(content.indexOf("AGENTS-RULES")).toBeLessThan(content.indexOf("CLIENT-RULES"));
+    // The client's prompt must not replace auriga's own instructions.
+    expect(content).toContain("Auriga");
+    harness.connection.close();
+  });
+
+  it("keeps --append-system-prompt below the client's prompt", async () => {
+    const harness = await connect([assistant("ok")], {
+      appendSystemPrompt: "FLAG-RULES",
+      context: async () => ({}),
+    });
+    const cwd = makeDir();
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd,
+      mcpServers: [],
+      systemPrompt: { mode: "append", content: [text("CLIENT-RULES")] },
+    });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("hi")] });
+
+    const content = String(harness.models[0]?.seen[0]?.[0]?.content);
+    expect(content.indexOf("FLAG-RULES")).toBeLessThan(content.indexOf("CLIENT-RULES"));
+    harness.connection.close();
+  });
+
+  it("rejects an unadvertised mode and creates no session", async () => {
+    const harness = await connect([]);
+    const cwd = makeDir();
+    await expect(
+      harness.agent.request("session/new", {
+        cwd,
+        mcpServers: [],
+        systemPrompt: { mode: "override", content: [text("x")] },
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    const listed = await harness.agent.request("session/list", { cwd });
+    expect(listed.sessions).toEqual([]);
+    harness.connection.close();
+  });
+
+  it("rejects content it cannot read and creates no session", async () => {
+    const harness = await connect([]);
+    const cwd = makeDir();
+    await expect(
+      harness.agent.request("session/new", {
+        cwd,
+        mcpServers: [],
+        systemPrompt: {
+          mode: "append",
+          content: [{ type: "resource_link", uri: "file:///tmp/x", name: "x" }],
+        },
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      harness.agent.request("session/new", {
+        cwd,
+        mcpServers: [],
+        systemPrompt: { mode: "append", content: [] },
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    const listed = await harness.agent.request("session/list", { cwd });
+    expect(listed.sessions).toEqual([]);
+    harness.connection.close();
+  });
+
+  it("applies the client's prompt to a loaded session too", async () => {
+    const harness = await connect([assistant("ok")], { context: async () => ({}) });
+    const cwd = makeDir();
+    const { sessionId } = await harness.agent.request("session/new", { cwd, mcpServers: [] });
+    await harness.agent.request("session/close", { sessionId });
+
+    const loaded = await harness.agent.request("session/load", {
+      sessionId,
+      cwd,
+      mcpServers: [],
+      systemPrompt: { mode: "append", content: [text("LOADED-RULES")] },
+    });
+    expect(loaded.configOptions).toBeDefined();
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("hi")] });
+    const content = String(harness.models.at(-1)?.seen[0]?.[0]?.content);
+    expect(content).toContain("LOADED-RULES");
     harness.connection.close();
   });
 });
