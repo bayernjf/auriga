@@ -26,7 +26,7 @@
 | [`ui-ux-review-2026-12-01.md`](ui-ux-review-2026-12-01.md) | auriga CLI/TUI UX 评审（2026-12-01） |
 | [`design/11-host-integration.md`](design/11-host-integration.md) | 宿主接入契约（HR-09）：被多 agent 宿主发现与驱动的方案与规格——讨论脉络、代码事实、ACP 方法与事件映射、权限、会话、hooks、发布；做 ACP / 无头 CLI / hooks / 登记之前读（active） |
 | [`design/12-host-integration-rollout.md`](design/12-host-integration-rollout.md) | 宿主接入落地排期：落地顺序、目标日期、各里程碑任务与验收、决策截止点、发布批次；开工或重排之前读（active） |
-| [`design/13-release-and-distribution.md`](design/13-release-and-distribution.md) | 发布与分发：现在从哪安装、公开上线的 36 项门槛、tag / 版本策略与发布 Runbook、就绪度评估；发布、打 tag、改包元数据之前读（active） |
+| [`design/13-release-and-distribution.md`](design/13-release-and-distribution.md) | 发布与分发：现在从哪安装、公开上线的 36 项门槛、已选 tag 方案 A′ 与发布 Runbook、就绪度评估；发布、打 tag、改包元数据之前读（active） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
 | [`iteration/2026-12-05-au-53.md`](iteration/2026-12-05-au-53.md) | 方案详尽版与落地排期这一轮的过程：读码与联网核对的发现、更正清单、由 agent 定下的决策、待 owner 的两项 |
