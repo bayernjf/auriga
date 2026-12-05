@@ -28,3 +28,4 @@
 | 日期 | 变更 |
 |---|---|
 | 2026-11-30 | Accepted 首版 |
+| 2026-12-05 | ACP 的触发条件由 [ADR-0009](ADR-0009-host-integration-contract.md) 扩展（Proposed，待 owner 拍板）；本 ADR 的方向不变 |
