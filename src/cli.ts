@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
+import { Readable, Writable } from "node:stream";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -511,6 +512,66 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
   }
 }
 
+async function loadConfiguredSkills(args: CliArgs): Promise<Skill[]> {
+  if (!args.skillDirs || args.skillDirs.length === 0) return [];
+  const result = await loadSkills(args.skillDirs);
+  for (const f of result.failures) {
+    process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
+  }
+  return result.skills;
+}
+
+/**
+ * Serve ACP over stdio. Nothing but ACP messages may reach stdout, so every
+ * diagnostic here goes to stderr.
+ */
+async function runAcpCommand(args: CliArgs): Promise<void> {
+  const skills = await loadConfiguredSkills(args);
+  const memory = args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+
+  let model: ModelAdapter;
+  let usingMock: boolean;
+  try {
+    ({ model, usingMock } = makeModel(args));
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  // Same rule as --print: an editor must not receive a scripted demo it did
+  // not ask for, because a demo writes files and reports a finished turn.
+  if (usingMock && !args.mock) {
+    process.stderr.write(
+      "no real model configured; refusing to serve the scripted demo over ACP.\n" +
+        `${modelSetupHint()}\n` +
+        "Or pass --mock to run the demo deliberately.\n",
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  // Loaded here rather than at startup: the SDK is only needed to serve ACP,
+  // and every other command should start without paying for it.
+  const { serveAcp } = await import("./host/acp/server.js");
+  const connection = serveAcp(
+    {
+      version: AURIGA_VERSION,
+      makeModel: () => model,
+      // The editor is the approval surface (H2-5 asks the client above this
+      // level), so the baseline here is read-only.
+      dangerLevel: (args.dangerLevel ?? 0) as DangerLevel,
+      maxTurns: args.maxTurns,
+      maxOutputTokens: args.maxOutputTokens,
+      systemPrompt: loadPromptFile(args.promptFile).current(),
+      ...(skills.length > 0 ? { skills } : {}),
+      ...(memory ? { memory } : {}),
+    },
+    Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
+    Writable.toWeb(process.stdout),
+  );
+  await connection.closed;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.version) {
@@ -550,9 +611,12 @@ async function main(): Promise<void> {
     process.exitCode = report.exitCode;
     return;
   }
-  if (args.command === "acp" || args.command === "update") {
-    const milestone = args.command === "acp" ? "H2" : "H6";
-    process.stderr.write(`auriga ${args.command} is not available yet (it arrives with ${milestone}).\n`);
+  if (args.command === "acp") {
+    await runAcpCommand(args);
+    return;
+  }
+  if (args.command === "update") {
+    process.stderr.write("auriga update is not available yet (it arrives with H6).\n");
     process.exitCode = 2;
     return;
   }
@@ -564,16 +628,7 @@ async function main(): Promise<void> {
   const jsonOutput = args.json || args.outputFormat === "json";
   const isPrint = args.nonInteractive || jsonOutput;
 
-  const skills: Skill[] = [];
-  const skillFailures: { dir: string; error: string }[] = [];
-  if (args.skillDirs && args.skillDirs.length > 0) {
-    const result = await loadSkills(args.skillDirs);
-    skills.push(...result.skills);
-    skillFailures.push(...result.failures);
-  }
-  for (const f of skillFailures) {
-    process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
-  }
+  const skills = await loadConfiguredSkills(args);
 
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
   const registry = buildRegistry({

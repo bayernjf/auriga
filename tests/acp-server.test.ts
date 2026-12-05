@@ -1,0 +1,489 @@
+import { describe, expect, it, afterEach } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { client, ndJsonStream } from "@agentclientprotocol/sdk";
+import type { ClientContext, ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
+import { createAcpApp } from "../src/host/acp/server.js";
+import type { AcpOptions } from "../src/host/acp/server.js";
+import type { ModelAdapter } from "../src/model/adapter.js";
+import type { Message, Tool } from "../src/types.js";
+import { cliEntry, isolatedEnv, makeTempDir } from "./helpers/run-cli.js";
+
+type Step = Message | ((signal?: AbortSignal) => Promise<Message>);
+
+/** Records what the agent sent it, so a test can assert on the prompt the model saw. */
+class ScriptedModel implements ModelAdapter {
+  readonly seen: Message[][] = [];
+
+  constructor(private readonly script: Step[]) {}
+
+  async generate(messages: Message[], _tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    this.seen.push(messages);
+    const next = this.script.shift();
+    if (!next) return { role: "assistant", content: "Done." };
+    return typeof next === "function" ? next(signal) : next;
+  }
+}
+
+/** Stays in flight until the turn is cancelled, then fails the way an aborted call does. */
+const hangUntilAborted = (signal?: AbortSignal): Promise<Message> =>
+  new Promise<Message>((_resolve, reject) => {
+    const fail = (): void => {
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      reject(error);
+    };
+    if (signal?.aborted) return fail();
+    signal?.addEventListener("abort", fail, { once: true });
+  });
+
+const assistant = (content: string): Message => ({ role: "assistant", content });
+const toolCall = (name: string, args: Record<string, unknown>, id = "call-1"): Message => ({
+  role: "assistant",
+  content: "",
+  toolCalls: [{ id, name, arguments: args }],
+});
+
+interface Harness {
+  agent: ClientContext;
+  updates: SessionNotification[];
+  models: ScriptedModel[];
+  connection: { close(): void };
+}
+
+const tmpDirs: string[] = [];
+
+function makeDir(): string {
+  const dir = makeTempDir("auriga-acp-");
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** In-process client against the real agent app, over the real SDK connection. */
+async function connect(script: Step[], overrides: Partial<AcpOptions> = {}): Promise<Harness> {
+  const updates: SessionNotification[] = [];
+  const models: ScriptedModel[] = [];
+  const connection = client()
+    .onNotification("session/update", ({ params }) => {
+      updates.push(params);
+    })
+    .connect(
+      createAcpApp({
+        version: "9.9.9",
+        makeModel: () => {
+          const model = new ScriptedModel(script);
+          models.push(model);
+          return model;
+        },
+        dangerLevel: 3,
+        maxTurns: 4,
+        maxOutputTokens: 4096,
+        ...overrides,
+      }),
+    );
+  // The SDK refuses every other method until the handshake is answered, so a
+  // test that skips it would be testing the SDK, not auriga.
+  await connection.agent.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  return { agent: connection.agent, updates, models, connection };
+}
+
+async function newSession(harness: Harness, cwd: string): Promise<string> {
+  const { sessionId } = await harness.agent.request("session/new", { cwd, mcpServers: [] });
+  return sessionId;
+}
+
+const text = (value: string): ContentBlock => ({ type: "text", text: value });
+
+async function waitFor(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 2000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+const kinds = (updates: SessionNotification[]): string[] =>
+  updates.map((update) => (update.update as { sessionUpdate: string }).sessionUpdate);
+
+describe("ACP initialize", () => {
+  it("declares only what is implemented", async () => {
+    const harness = await connect([]);
+    const response = await harness.agent.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: {},
+    });
+    expect(response.protocolVersion).toBe(1);
+    expect(response.agentInfo).toEqual({ name: "auriga", version: "9.9.9" });
+    expect(response.agentCapabilities?.loadSession).toBe(false);
+    expect(response.agentCapabilities?.promptCapabilities).toEqual({
+      image: false,
+      audio: false,
+      embeddedContext: false,
+    });
+    harness.connection.close();
+  });
+
+  it("answers with its own version when the client asks for a newer one", async () => {
+    const harness = await connect([]);
+    const response = await harness.agent.request("initialize", {
+      protocolVersion: 7,
+      clientCapabilities: {},
+    });
+    expect(response.protocolVersion).toBe(1);
+    harness.connection.close();
+  });
+});
+
+describe("ACP session/new", () => {
+  it("returns a session id for an existing absolute directory", async () => {
+    const harness = await connect([]);
+    const sessionId = await newSession(harness, makeDir());
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    harness.connection.close();
+  });
+
+  it("rejects a relative cwd", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("session/new", { cwd: "relative/dir", mcpServers: [] }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+
+  it("rejects a cwd that does not exist", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("session/new", {
+        cwd: join(tmpdir(), "auriga-acp-missing-dir"),
+        mcpServers: [],
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+
+  it("rejects a cwd that is a file", async () => {
+    const harness = await connect([]);
+    const dir = makeDir();
+    const file = join(dir, "a.txt");
+    writeFileSync(file, "x");
+    await expect(
+      harness.agent.request("session/new", { cwd: file, mcpServers: [] }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+
+  it("refuses MCP servers it cannot connect yet", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("session/new", {
+        cwd: makeDir(),
+        mcpServers: [{ name: "fs", command: "mcp-server-fs", args: [], env: [] }],
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+});
+
+describe("ACP session/prompt", () => {
+  it("streams the answer as agent_message_chunk and ends the turn", async () => {
+    const harness = await connect([assistant("hello there")]);
+    const sessionId = await newSession(harness, makeDir());
+
+    const response = await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("hi")],
+    });
+
+    expect(response.stopReason).toBe("end_turn");
+    expect(kinds(harness.updates)).toEqual(["agent_message_chunk"]);
+    expect(harness.updates[0]?.update).toMatchObject({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "hello there" },
+    });
+    harness.connection.close();
+  });
+
+  it("turns a resource_link into a resource line the model can act on", async () => {
+    const harness = await connect([assistant("ok")]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [
+        text("read this"),
+        {
+          type: "resource_link",
+          name: "notes.md",
+          uri: "file:///tmp/notes.md",
+          description: "release notes",
+        },
+      ],
+    });
+
+    const user = harness.models[0]?.seen[0]?.find((message) => message.role === "user");
+    expect(user?.content).toBe(
+      'read this\n\n<resource name="notes.md" uri="file:///tmp/notes.md">release notes</resource>',
+    );
+    harness.connection.close();
+  });
+
+  it("rejects a content block it does not declare", async () => {
+    const harness = await connect([assistant("ok")]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await expect(
+      harness.agent.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "image", data: "AAAA", mimeType: "image/png" }],
+      }),
+    ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+
+  it("reports an unknown session as not found", async () => {
+    const harness = await connect([]);
+    await expect(
+      harness.agent.request("session/prompt", { sessionId: "nope", prompt: [text("hi")] }),
+    ).rejects.toMatchObject({ code: -32002 });
+    harness.connection.close();
+  });
+
+  it("carries the earlier turns of the session into the next prompt", async () => {
+    const harness = await connect([assistant("first"), assistant("second")]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("one")] });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("two")] });
+
+    const second = JSON.stringify(harness.models[0]?.seen[1] ?? []);
+    expect(second).toContain("one");
+    expect(second).toContain("first");
+    expect(second).toContain("two");
+    harness.connection.close();
+  });
+
+  it("refuses a second prompt while one is running", async () => {
+    const harness = await connect([hangUntilAborted]);
+    const sessionId = await newSession(harness, makeDir());
+
+    const first = harness.agent.request("session/prompt", { sessionId, prompt: [text("one")] });
+    await waitFor(() => (harness.models[0]?.seen.length ?? 0) > 0, "the first prompt to reach the model");
+
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("two")] }),
+    ).rejects.toMatchObject({ code: -32603 });
+
+    await harness.agent.notify("session/cancel", { sessionId });
+    await expect(first).resolves.toMatchObject({ stopReason: "cancelled" });
+    harness.connection.close();
+  });
+
+  it("stops at the turn budget with max_turn_requests", async () => {
+    const harness = await connect(
+      Array.from({ length: 10 }, (_unused, index) =>
+        toolCall("read_dir", { path: "." }, `call-${index}`),
+      ),
+      { maxTurns: 2 },
+    );
+    const sessionId = await newSession(harness, makeDir());
+
+    const response = await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("loop")],
+    });
+    expect(response.stopReason).toBe("max_turn_requests");
+    harness.connection.close();
+  });
+
+  it("fails the prompt when the model call fails", async () => {
+    const harness = await connect([
+      () => Promise.reject(new Error("upstream refused")),
+    ]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("hi")] }),
+    ).rejects.toMatchObject({ code: -32603, data: { reason: "error" } });
+    harness.connection.close();
+  });
+});
+
+describe("ACP session/cancel", () => {
+  it("cancels the running prompt", async () => {
+    const harness = await connect([hangUntilAborted]);
+    const sessionId = await newSession(harness, makeDir());
+
+    const pending = harness.agent.request("session/prompt", { sessionId, prompt: [text("hi")] });
+    await waitFor(() => (harness.models[0]?.seen.length ?? 0) > 0, "the prompt to reach the model");
+    await harness.agent.notify("session/cancel", { sessionId });
+
+    await expect(pending).resolves.toMatchObject({ stopReason: "cancelled" });
+    harness.connection.close();
+  });
+
+  it("ignores a cancel for an unknown session", async () => {
+    const harness = await connect([]);
+    await expect(harness.agent.notify("session/cancel", { sessionId: "nope" })).resolves.toBeUndefined();
+    harness.connection.close();
+  });
+});
+
+describe("ACP tool calls", () => {
+  it("reports a write as a diff against the content before the call", async () => {
+    const dir = makeDir();
+    writeFileSync(join(dir, "a.txt"), "old\n");
+    const harness = await connect([
+      toolCall("write_file", { path: "a.txt", content: "new\n" }),
+      assistant("written"),
+    ]);
+    const sessionId = await newSession(harness, dir);
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("write")] });
+
+    expect(kinds(harness.updates)).toEqual(["tool_call", "tool_call_update", "agent_message_chunk"]);
+    expect(harness.updates[0]?.update).toMatchObject({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-1",
+      name: "write_file",
+      kind: "edit",
+      title: "a.txt",
+      status: "in_progress",
+      locations: [{ path: "a.txt" }],
+      rawInput: { path: "a.txt", content: "new\n" },
+    });
+    expect(harness.updates[1]?.update).toMatchObject({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-1",
+      status: "completed",
+      content: [{ type: "diff", path: "a.txt", oldText: "old\n", newText: "new\n" }],
+    });
+    expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("new\n");
+    harness.connection.close();
+  });
+
+  it("reports shell output as tool content", async () => {
+    const harness = await connect([
+      toolCall("run_shell", { command: "echo ok" }),
+      assistant("ran"),
+    ]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("run")] });
+
+    expect(harness.updates[0]?.update).toMatchObject({
+      sessionUpdate: "tool_call",
+      name: "run_shell",
+      kind: "execute",
+      title: "echo ok",
+    });
+    expect(harness.updates[1]?.update).toMatchObject({
+      sessionUpdate: "tool_call_update",
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: expect.stringContaining("ok") } }],
+    });
+    harness.connection.close();
+  });
+
+  it("reports a failed tool with its error text", async () => {
+    const harness = await connect([
+      toolCall("read_file", { path: "missing.txt" }),
+      assistant("could not read it"),
+    ]);
+    const sessionId = await newSession(harness, makeDir());
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("read")] });
+
+    expect(harness.updates[0]?.update).toMatchObject({ kind: "read", status: "in_progress" });
+    expect(harness.updates[1]?.update).toMatchObject({
+      sessionUpdate: "tool_call_update",
+      status: "failed",
+      content: [{ type: "content", content: { type: "text", text: expect.stringContaining("missing.txt") } }],
+    });
+    harness.connection.close();
+  });
+});
+
+describe("auriga acp over stdio", () => {
+  const children: ChildProcess[] = [];
+  afterEach(() => {
+    for (const child of children.splice(0)) child.kill();
+  });
+
+  function spawnAcp(cwd: string): ChildProcess {
+    const home = makeDir();
+    mkdirSync(home, { recursive: true });
+    const child = spawn(process.execPath, [cliEntry, "acp", "--mock", "--danger-level", "3"], {
+      cwd,
+      env: isolatedEnv(home),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    children.push(child);
+    return child;
+  }
+
+  it("serves a whole session to the official SDK client", { timeout: 30000 }, async () => {
+    const dir = makeDir();
+    const child = spawnAcp(dir);
+    const updates: SessionNotification[] = [];
+    const connection = client()
+      .onNotification("session/update", ({ params }) => {
+        updates.push(params);
+      })
+      .connect(
+        ndJsonStream(
+          Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>,
+          Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
+        ),
+      );
+
+    const initialized = await connection.agent.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: {},
+    });
+    expect(initialized.agentInfo?.name).toBe("auriga");
+
+    const { sessionId } = await connection.agent.request("session/new", { cwd: dir, mcpServers: [] });
+    const response = await connection.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("run the demo")],
+    });
+
+    expect(response.stopReason).toBe("end_turn");
+    expect(kinds(updates)).toContain("agent_message_chunk");
+    connection.close();
+  });
+
+  it("writes nothing but JSON-RPC on stdout", { timeout: 30000 }, async () => {
+    const dir = makeDir();
+    const child = spawnAcp(dir);
+    const lines: string[] = [];
+    let buffer = "";
+    child.stdout!.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const parts = buffer.split("\n");
+      buffer = parts.pop() ?? "";
+      lines.push(...parts.filter((line) => line.trim().length > 0));
+    });
+    child.stdin!.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: 1, clientCapabilities: {} },
+      })}\n`,
+    );
+
+    await waitFor(() => lines.length > 0, "the initialize response");
+    for (const line of lines) {
+      expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
+    }
+    child.stdin!.end();
+  });
+});

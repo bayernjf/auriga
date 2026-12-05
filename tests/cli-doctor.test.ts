@@ -92,13 +92,30 @@ describe("auriga doctor", () => {
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 
-  it("does not treat acp or update as a goal", async () => {
+  it("does not treat update as a goal", async () => {
     const home = tempDir();
     const ws = tempDir();
-    for (const command of ["acp", "update"]) {
-      const res = await runCli([command], isolatedEnv(home, HUB_ENV), ws);
-      expect(res.code).toBe(2);
-      expect(res.stderr).toContain(`auriga ${command} is not available yet`);
-    }
+    const res = await runCli(["update"], isolatedEnv(home, HUB_ENV), ws);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("auriga update is not available yet");
+  }, 60_000);
+
+  it("serves acp over stdio instead of treating it as a goal", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    // runCli gives the child no stdin, so the server sees end of input at once
+    // and exits; what matters is that it started serving and wrote no output
+    // that was not an ACP message.
+    const res = await runCli(["acp"], isolatedEnv(home, HUB_ENV), ws);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toBe("");
+  }, 60_000);
+
+  it("refuses to serve the scripted demo over acp without --mock", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const res = await runCli(["acp"], isolatedEnv(home), ws);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("refusing to serve the scripted demo over ACP");
   }, 60_000);
 });
