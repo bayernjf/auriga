@@ -16,6 +16,7 @@
 | [`handoff-archive-2026-12-05.md`](handoff-archive-2026-12-05.md) | handoff 滚出的较早变更记录（2026-11-30 ～ 2026-12-05 AU-46，冻结只读） |
 | [`handoff-archive-2026-12-05-b.md`](handoff-archive-2026-12-05-b.md) | handoff 滚出的变更记录，同日第二次（AU-46 已知限制补记，冻结只读） |
 | [`handoff-archive-2026-12-05-c.md`](handoff-archive-2026-12-05-c.md) | handoff 滚出的变更记录，同日第三次（AU-47 成本第二判据，冻结只读） |
+| [`handoff-archive-2026-12-05-d.md`](handoff-archive-2026-12-05-d.md) | handoff 滚出的变更记录，同日第四次（AU-48 真实代码库级 eval 集，冻结只读） |
 | [`ui-ux-review-2026-12-01.md`](ui-ux-review-2026-12-01.md) | auriga CLI/TUI UX 评审（2026-12-01） |
 | [`design/11-host-integration.md`](design/11-host-integration.md) | 宿主接入契约（HR-09）：被多 agent 宿主发现与驱动的方案与规格——讨论脉络、代码事实、ACP 方法与事件映射、权限、会话、hooks、发布；做 ACP / 无头 CLI / hooks / 登记之前读（active） |
 | [`design/12-host-integration-rollout.md`](design/12-host-integration-rollout.md) | 宿主接入落地排期：落地顺序、目标日期、各里程碑任务与验收、决策截止点、发布批次；开工或重排之前读（active） |
