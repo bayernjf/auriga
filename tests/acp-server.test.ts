@@ -97,10 +97,19 @@ async function connect(
       createAcpApp({
         version: "9.9.9",
         modelConfigured: true,
-        makeModel: () => {
-          const model = new ScriptedModel(script);
-          models.push(model);
-          return model;
+        modelCatalog: {
+          load: async () => ({
+            current: "scripted",
+            options: [
+              { value: "scripted", name: "scripted" },
+              { value: "other", name: "other" },
+            ],
+          }),
+          make: () => {
+            const model = new ScriptedModel(script);
+            models.push(model);
+            return model;
+          },
         },
         dangerLevel: 3,
         maxTurns: 4,
@@ -785,7 +794,9 @@ describe("ACP session lifecycle (H3-3)", () => {
     first.connection.close();
 
     const second = await connect([assistant("second answer")], { sessionRoot: root });
-    await expect(second.agent.request("session/load", { sessionId, cwd, mcpServers: [] })).resolves.toEqual({});
+    await expect(
+      second.agent.request("session/load", { sessionId, cwd, mcpServers: [] }),
+    ).resolves.toMatchObject({ configOptions: [{ id: "model", currentValue: "scripted" }] });
 
     expect(kinds(second.updates)).toEqual([
       "user_message_chunk",
@@ -840,7 +851,9 @@ describe("ACP session lifecycle (H3-3)", () => {
     first.connection.close();
 
     const second = await connect([assistant("second")], { sessionRoot: root });
-    await expect(second.agent.request("session/resume", { sessionId, cwd })).resolves.toEqual({});
+    await expect(
+      second.agent.request("session/resume", { sessionId, cwd }),
+    ).resolves.toMatchObject({ configOptions: [{ id: "model", currentValue: "scripted" }] });
     expect(second.updates).toHaveLength(0);
 
     await second.agent.request("session/prompt", { sessionId, prompt: [text("second goal")] });
@@ -922,6 +935,129 @@ describe("ACP session lifecycle (H3-3)", () => {
     await expect(
       harness.agent.request("session/delete", { sessionId: "../../escape" }),
     ).rejects.toMatchObject({ code: -32602 });
+    harness.connection.close();
+  });
+});
+
+describe("ACP model configuration (H3-4)", () => {
+  /** A catalog whose adapters remember which value built them. */
+  function recordingCatalog(script: Step[]): {
+    made: Array<{ value: string; model: ScriptedModel }>;
+    catalog: AcpOptions["modelCatalog"];
+  } {
+    const made: Array<{ value: string; model: ScriptedModel }> = [];
+    return {
+      made,
+      catalog: {
+        load: async () => ({
+          current: "fast",
+          options: [
+            { value: "fast", name: "Fast" },
+            { value: "smart", name: "Smart" },
+          ],
+        }),
+        make: (value: string) => {
+          const model = new ScriptedModel(script);
+          made.push({ value, model });
+          return model;
+        },
+      },
+    };
+  }
+
+  it("offers the model option on a new session and switches it for the next prompt", async () => {
+    const { made, catalog } = recordingCatalog([assistant("one"), assistant("two")]);
+    const harness = await connect([], { modelCatalog: catalog });
+    const created = await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] });
+
+    expect(created.configOptions).toEqual([
+      {
+        id: "model",
+        name: "Model",
+        type: "select",
+        category: "model",
+        currentValue: "fast",
+        options: [
+          { value: "fast", name: "Fast" },
+          { value: "smart", name: "Smart" },
+        ],
+      },
+    ]);
+    expect(made.map((entry) => entry.value)).toEqual(["fast"]);
+
+    const switched = await harness.agent.request("session/set_config_option", {
+      sessionId: created.sessionId,
+      configId: "model",
+      value: "smart",
+    });
+    expect(switched.configOptions[0]).toMatchObject({ id: "model", currentValue: "smart" });
+
+    await harness.agent.request("session/prompt", {
+      sessionId: created.sessionId,
+      prompt: [text("go")],
+    });
+    expect(made.map((entry) => entry.value)).toEqual(["fast", "smart"]);
+    expect(made[1]?.model.seen).toHaveLength(1);
+    harness.connection.close();
+  });
+
+  it("refuses a model that is not on offer, an option it does not have, and an unknown session", async () => {
+    const { catalog } = recordingCatalog([]);
+    const harness = await connect([], { modelCatalog: catalog });
+    const { sessionId } = await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] });
+
+    await expect(
+      harness.agent.request("session/set_config_option", { sessionId, configId: "model", value: "nope" }),
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      harness.agent.request("session/set_config_option", { sessionId, configId: "mode", value: "fast" }),
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      harness.agent.request("session/set_config_option", {
+        sessionId: randomUUID(),
+        configId: "model",
+        value: "fast",
+      }),
+    ).rejects.toMatchObject({ code: -32002 });
+    harness.connection.close();
+  });
+
+  it("gives every session its own adapter and switches only the one asked", async () => {
+    const { made, catalog } = recordingCatalog([assistant("a"), assistant("b")]);
+    const harness = await connect([], { modelCatalog: catalog });
+    const first = (await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] })).sessionId;
+    const second = (await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] })).sessionId;
+    expect(made).toHaveLength(2);
+    expect(made[0]?.model).not.toBe(made[1]?.model);
+
+    await harness.agent.request("session/set_config_option", {
+      sessionId: first,
+      configId: "model",
+      value: "smart",
+    });
+    await harness.agent.request("session/prompt", { sessionId: second, prompt: [text("go")] });
+
+    // One adapter for the switch, and the untouched session kept its own.
+    expect(made).toHaveLength(3);
+    expect(made[2]?.value).toBe("smart");
+    expect(made[1]?.model.seen).toHaveLength(1);
+    harness.connection.close();
+  });
+
+  it("reads the catalog once per connection", async () => {
+    let loads = 0;
+    const { catalog } = recordingCatalog([]);
+    const counting = {
+      load: async (): Promise<{ current: string; options: Array<{ value: string; name: string }> }> => {
+        loads += 1;
+        return catalog.load();
+      },
+      make: catalog.make,
+    };
+    const harness = await connect([], { modelCatalog: counting });
+    await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] });
+    await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] });
+    expect(loads).toBe(1);
     harness.connection.close();
   });
 });

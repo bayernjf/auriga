@@ -23,6 +23,29 @@ interface ProjectedModel {
   endpoints: { chat?: string };
 }
 
+/** One entry of the hub catalog; `alias` is the name a client picks a model by. */
+export type HubModel = ProjectedModel;
+
+/**
+ * The catalog behind `GET /pub/v1/models`. The adapter resolves a model through
+ * it, and the ACP `model` config option lists it, so both read one source.
+ */
+export async function fetchHubCatalog(
+  config: Pick<ModelHubConfig, "hubUrl" | "hubToken">,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<HubModel[]> {
+  const res = await fetchImpl(`${config.hubUrl}/pub/v1/models`, {
+    headers: { Authorization: `Bearer ${config.hubToken}` },
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) {
+    throw new Error(`model hub catalog failed: ${res.status} ${await res.text()}`);
+  }
+  const data = (await res.json()) as { models?: ProjectedModel[] };
+  return data.models ?? [];
+}
+
 interface ResolvedModel {
   baseUrl: string;
   apiKey: string;
@@ -49,15 +72,7 @@ export class ModelHubAdapter implements ModelAdapter {
   private async resolve(signal?: AbortSignal): Promise<ResolvedModel> {
     if (this.resolved) return this.resolved;
 
-    const res = await this.fetchImpl(`${this.config.hubUrl}/pub/v1/models`, {
-      headers: { Authorization: `Bearer ${this.config.hubToken}` },
-      ...(signal ? { signal } : {}),
-    });
-    if (!res.ok) {
-      throw new Error(`model hub catalog failed: ${res.status} ${await res.text()}`);
-    }
-    const data = (await res.json()) as { models?: ProjectedModel[] };
-    const models = data.models ?? [];
+    const models = await fetchHubCatalog(this.config, this.fetchImpl, signal);
     if (models.length === 0) throw new Error("model hub returned no models");
 
     const target = this.config.model

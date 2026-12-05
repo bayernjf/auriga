@@ -11,8 +11,9 @@ import { MapToolRegistry } from "./tools/registry.js";
 import { DefaultToolExecutor } from "./tools/executor.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
-import { ModelHubAdapter, type ModelHubConfig } from "./model/hub.js";
-import { resolveModel } from "./model/config.js";
+import { ModelHubAdapter, fetchHubCatalog, type ModelHubConfig } from "./model/hub.js";
+import { resolveModel, type ModelResolution } from "./model/config.js";
+import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import { InMemoryEventLog } from "./log/event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
@@ -169,30 +170,78 @@ function demoScript(): Message[] {
   ];
 }
 
-function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
-  const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
+function modelSource(args: CliArgs): ModelResolution {
+  return resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
+}
 
+/** One adapter for one session; `value` overrides the configured model. */
+function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   if (resolved.kind === "hub") {
     const hubConfig: ModelHubConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
-    if (resolved.model !== undefined) hubConfig.model = resolved.model;
+    const model = value ?? resolved.model;
+    if (model !== undefined) hubConfig.model = model;
     if (resolved.requestTimeoutMs !== undefined) hubConfig.requestTimeoutMs = resolved.requestTimeoutMs;
-    return { model: new ModelHubAdapter(hubConfig), usingMock: false };
+    return new ModelHubAdapter(hubConfig);
   }
 
   if (resolved.kind === "openai") {
     const timeout = resolved.requestTimeoutMs;
+    return new OpenAIAdapter({
+      baseUrl: resolved.baseUrl,
+      apiKey: resolved.apiKey,
+      model: value ?? resolved.model,
+      ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+    });
+  }
+
+  return new MockAdapter(demoScript());
+}
+
+function makeModel(args: CliArgs): { model: ModelAdapter; usingMock: boolean } {
+  const resolved = modelSource(args);
+  return { model: adapterFor(resolved), usingMock: resolved.kind === "mock" };
+}
+
+/**
+ * The `model` config option an ACP session offers (design §7.9): the hub
+ * catalog when it answers, the configured model alone when it does not.
+ */
+function modelCatalog(resolved: ModelResolution): ModelCatalog {
+  const only = (value: string): { current: string; options: ModelOption[] } => ({
+    current: value,
+    options: [{ value, name: value }],
+  });
+
+  if (resolved.kind === "hub") {
+    const base = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     return {
-      model: new OpenAIAdapter({
-        baseUrl: resolved.baseUrl,
-        apiKey: resolved.apiKey,
-        model: resolved.model,
-        ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
-      }),
-      usingMock: false,
+      load: async () => {
+        try {
+          const models = await fetchHubCatalog(base);
+          const primary = models.find((entry) => entry.role === "primary") ?? models[0];
+          if (!primary) return only(resolved.model ?? "default");
+          const options = models.map((entry) => {
+            const value = entry.alias ?? entry.model;
+            return { value, name: value };
+          });
+          const current = resolved.model ?? primary.alias ?? primary.model;
+          // A configured model the catalog does not list stays selectable, or
+          // the client would be stuck with a value it cannot see.
+          const known = options.some((option) => option.value === current);
+          return { current, options: known ? options : [{ value: current, name: current }, ...options] };
+        } catch {
+          return only(resolved.model ?? "default");
+        }
+      },
+      make: (value) => adapterFor(resolved, value),
     };
   }
 
-  return { model: new MockAdapter(demoScript()), usingMock: true };
+  if (resolved.kind === "openai") {
+    return { load: async () => only(resolved.model), make: (value) => adapterFor(resolved, value) };
+  }
+
+  return { load: async () => only("mock"), make: () => adapterFor(resolved) };
 }
 
 /**
@@ -533,15 +582,15 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   const skills = await loadConfiguredSkills(args);
   const memory = args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
 
-  let model: ModelAdapter;
-  let usingMock: boolean;
+  let resolved: ModelResolution;
   try {
-    ({ model, usingMock } = makeModel(args));
+    resolved = modelSource(args);
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
     return;
   }
+  const usingMock = resolved.kind === "mock";
   // Same rule as --print: an editor must not receive a scripted demo it did
   // not ask for, because a demo writes files and reports a finished turn.
   if (usingMock && !args.mock) {
@@ -563,7 +612,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       // A scripted demo is not a credential, so it does not count as configured.
       modelConfigured: !usingMock,
       modelSetupHint: modelSetupHint(),
-      makeModel: () => model,
+      modelCatalog: modelCatalog(resolved),
       // The editor is the approval surface (H2-5 asks the client above this
       // level), so the baseline here is read-only.
       dangerLevel: (args.dangerLevel ?? 0) as DangerLevel,

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { PROTOCOL_VERSION, RequestError, agent, ndJsonStream } from "@agentclientprotocol/sdk";
-import type { AgentApp, AgentContext } from "@agentclientprotocol/sdk";
+import type { AgentApp, AgentContext, SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { EventLog } from "../../log/event-log.js";
 import { runAgentLoop } from "../../loop/loop.js";
 import { DangerLevelPermission } from "../../permission/danger-level.js";
@@ -18,13 +18,16 @@ import {
   toolCallFor,
   toolCallUpdateFor,
 } from "./map.js";
-import type { ModelAdapter } from "../../model/adapter.js";
+import type { ModelCatalog, ModelOption } from "../../model/catalog.js";
 import type { SemanticMemoryStore } from "../../memory/semantic-store.js";
 import type { Skill } from "../../skill/types.js";
 import type { DangerLevel } from "../../types.js";
 
 /** The one authentication method auriga has: usable model credentials. */
 export const MODEL_CONFIG_AUTH_METHOD = "model-config";
+
+/** The one configuration option auriga offers; it selects the session's model. */
+export const MODEL_CONFIG_ID = "model";
 
 export interface AcpOptions {
   /** Reported as `agentInfo.version`. */
@@ -36,8 +39,8 @@ export interface AcpOptions {
   modelConfigured: boolean;
   /** Configuration guidance, repeated in the error when there is no usable model. */
   modelSetupHint?: string;
-  /** One adapter per session, so a session never shares model state. */
-  makeModel: () => ModelAdapter;
+  /** Where a session's model comes from, and what the client may switch it to. */
+  modelCatalog: ModelCatalog;
   /** Baseline policy; H2-5 routes D1 and above through the client. */
   dangerLevel: DangerLevel;
   /** Turn budget of a single prompt, counted from where the session already is. */
@@ -54,6 +57,8 @@ interface AcpSession {
   id: string;
   cwd: string;
   runtime: Runtime;
+  /** The `model` config option this session currently holds. */
+  modelValue: string;
   /** Shared by every prompt of the session, so a later prompt sees the earlier turns. */
   log: EventLog;
   /** Set while a prompt is running; a second prompt is refused rather than queued. */
@@ -68,8 +73,13 @@ interface AcpSession {
 export function createAcpApp(options: AcpOptions): AgentApp {
   const sessions = new Map<string, AcpSession>();
 
+  /** The model choices, read once per connection: one hub round trip is enough. */
+  let choices: Promise<{ current: string; options: ModelOption[] }> | undefined;
+  const modelChoices = (): Promise<{ current: string; options: ModelOption[] }> =>
+    (choices ??= options.modelCatalog.load());
+
   /** Open a stored session for this connection; an open one is reused as is. */
-  const openStored = (sessionId: string, cwd: string, client: AgentContext): AcpSession => {
+  const openStored = async (sessionId: string, cwd: string, client: AgentContext): Promise<AcpSession> => {
     requireWorkspace(cwd);
     const existing = sessions.get(sessionId);
     if (existing) return existing;
@@ -87,10 +97,12 @@ export function createAcpApp(options: AcpOptions): AgentApp {
     // Loading history must not have side effects: a tool call that never
     // settled is closed out with an error, never re-run (design §7.8).
     closeUnfinished(log);
+    const model = await modelChoices();
     const session: AcpSession = {
       id: sessionId,
       cwd: store.cwd,
-      runtime: sessionRuntime(options, store.cwd, sessionId, client),
+      modelValue: model.current,
+      runtime: sessionRuntime(options, store.cwd, sessionId, client, model.current),
       log,
       abort: undefined,
     };
@@ -135,7 +147,7 @@ export function createAcpApp(options: AcpOptions): AgentApp {
       }
       return {};
     })
-    .onRequest("session/new", ({ params, client }) => {
+    .onRequest("session/new", async ({ params, client }) => {
       requireWorkspace(params.cwd);
       rejectMcpServers(params.mcpServers);
       const store = new SessionStore({
@@ -143,14 +155,16 @@ export function createAcpApp(options: AcpOptions): AgentApp {
         ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
       });
       const created = store.create();
+      const model = await modelChoices();
       sessions.set(created.id, {
         id: created.id,
         cwd: store.cwd,
-        runtime: sessionRuntime(options, store.cwd, created.id, client),
+        modelValue: model.current,
+        runtime: sessionRuntime(options, store.cwd, created.id, client, model.current),
         log: created.log,
         abort: undefined,
       });
-      return { sessionId: created.id };
+      return { sessionId: created.id, configOptions: configOptionsFor(model, model.current) };
     })
     .onRequest("session/prompt", async ({ params, client }) => {
       const session = sessions.get(params.sessionId);
@@ -222,16 +236,39 @@ export function createAcpApp(options: AcpOptions): AgentApp {
     })
     .onRequest("session/load", async ({ params, client }) => {
       rejectMcpServers(params.mcpServers);
-      const session = openStored(params.sessionId, params.cwd, client);
+      const session = await openStored(params.sessionId, params.cwd, client);
       for (const update of replayUpdates(session.log, session.cwd)) {
         await client.notify("session/update", { sessionId: session.id, update });
       }
-      return {};
+      return { configOptions: configOptionsFor(await modelChoices(), session.modelValue) };
     })
-    .onRequest("session/resume", ({ params, client }) => {
+    .onRequest("session/resume", async ({ params, client }) => {
       rejectMcpServers(params.mcpServers);
-      openStored(params.sessionId, params.cwd, client);
-      return {};
+      const session = await openStored(params.sessionId, params.cwd, client);
+      return { configOptions: configOptionsFor(await modelChoices(), session.modelValue) };
+    })
+    .onRequest("session/set_config_option", async ({ params }) => {
+      const session = sessions.get(params.sessionId);
+      if (!session) throw RequestError.sessionNotFound(params.sessionId);
+      if (params.configId !== MODEL_CONFIG_ID) {
+        throw RequestError.invalidParams(
+          { configId: params.configId },
+          `unknown configuration option (auriga supports "${MODEL_CONFIG_ID}")`,
+        );
+      }
+      const value = params.value;
+      if (typeof value !== "string") {
+        throw RequestError.invalidParams({ value }, "the model option takes a value id");
+      }
+      const model = await modelChoices();
+      if (!model.options.some((option) => option.value === value)) {
+        throw RequestError.invalidParams({ value }, `unknown model "${value}"`);
+      }
+      // The running prompt keeps the adapter it started with; the next one
+      // gets the new model (design §7.9).
+      session.modelValue = value;
+      session.runtime.model = options.modelCatalog.make(value);
+      return { configOptions: configOptionsFor(model, value) };
     })
     .onRequest("session/close", ({ params }) => {
       // Idempotent: closing a session that is not open releases nothing and
@@ -265,6 +302,23 @@ export function createAcpApp(options: AcpOptions): AgentApp {
     });
 }
 
+/** The `model` config option as the client sees it, with the session's value. */
+function configOptionsFor(
+  model: { current: string; options: ModelOption[] },
+  current: string,
+): SessionConfigOption[] {
+  return [
+    {
+      id: MODEL_CONFIG_ID,
+      name: "Model",
+      type: "select",
+      category: "model",
+      currentValue: current,
+      options: model.options.map((option) => ({ value: option.value, name: option.name })),
+    },
+  ];
+}
+
 function requireWorkspace(cwd: string): void {
   if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
     throw RequestError.invalidParams({ cwd }, "cwd must be an absolute path to an existing directory");
@@ -279,7 +333,13 @@ function rejectMcpServers(servers: Array<{ name: string }> | undefined): void {
   );
 }
 
-function sessionRuntime(options: AcpOptions, cwd: string, sessionId: string, client: AgentContext): Runtime {
+function sessionRuntime(
+  options: AcpOptions,
+  cwd: string,
+  sessionId: string,
+  client: AgentContext,
+  modelValue: string,
+): Runtime {
   return buildRuntime({
     cwd,
     maxTurns: options.maxTurns,
@@ -288,7 +348,7 @@ function sessionRuntime(options: AcpOptions, cwd: string, sessionId: string, cli
     // What the danger level allows runs silently; everything above it is put to
     // the client as a permission request.
     permission: new ClientPermission(client, sessionId, new DangerLevelPermission(options.dangerLevel)),
-    model: options.makeModel(),
+    model: options.modelCatalog.make(modelValue),
     ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
     ...(options.skills ? { skills: options.skills } : {}),
     ...(options.memory ? { memory: options.memory } : {}),
