@@ -24,28 +24,37 @@ export interface EvalRun {
  */
 export type RunCase = (goal: string, workspace: string, signal?: AbortSignal) => Promise<EvalRun>;
 
+/** One execution of a case: what that single sample recorded and cost. */
+export type EvalSample = Omit<EvalResult, "caseName" | "passRate" | "samples">;
+
 export interface EvalResult {
   caseName: string;
+  /** True only when every sample passed; with one sample that is the sample's own verdict. */
   passed: boolean;
+  /** Mean over the samples. */
   turns: number;
   elapsedMs: number;
-  /** Attempts spent on this case (1 unless a retryable error was retried). */
+  /** Attempts spent across all samples of the case. */
   attempts: number;
   /** True when the case hit `caseTimeoutMs` and never produced a verdict. */
   timedOut: boolean;
-  /** Token usage for the recorded attempt, when reported. */
+  /** Mean token usage, when every sample reported it; one silent sample makes the mean unknown. */
   usage?: TokenUsage;
   /** Termination reason of the recorded attempt, when there was one. */
   reason?: string;
   /** Tail of the run's final output; the first thing worth reading on a FAIL. */
   lastOutput?: string;
+  /** Share of samples that passed; present only when the case was sampled more than once. */
+  passRate?: number;
+  /** The samples behind the aggregates above; present only when the case was sampled more than once. */
+  samples?: EvalSample[];
 }
 
 export interface EvalSummary {
   passRate: number;
   totalTurns: number;
   totalElapsedMs: number;
-  /** Summed tokens across cases that reported usage; absent when none did. */
+  /** Mean tokens per run across the cases that reported usage; absent when none did. */
   totalUsage?: TokenUsage;
   results: EvalResult[];
 }
@@ -67,8 +76,15 @@ export interface EvalSuiteOptions {
   retries?: number;
   /** Decides whether a failed run is worth retrying; defaults to network errors. */
   retryable?: (term: Termination) => boolean;
+  /**
+   * How many times each case is run (default 1). A sample gets its own
+   * workspace, timeout and retries; more than one measures run-to-run noise.
+   */
+  runs?: number;
   /** Called once per case with the recorded result (CLI progress lines). */
   onResult?: (result: EvalResult) => void;
+  /** Called as each sample of a sampled case lands, so a long run still shows progress. */
+  onSample?: (sample: EvalSample & { caseName: string; run: number; runs: number }) => void;
   /** Create the isolated workspace for one case (defaults to a temp directory). */
   makeWorkspace?: (caseName: string) => string;
   /** Remove a case workspace afterwards (defaults to recursive removal). */
@@ -153,10 +169,164 @@ async function runWithTimeout(
   }
 }
 
+/** Everything one sample of a case needs; resolved once per suite. */
+interface CaseRunner {
+  run: RunCase;
+  tracker: BudgetTracker | undefined;
+  make: (caseName: string) => string;
+  cleanup: (dir: string) => void;
+  caseTimeoutMs: number | undefined;
+  retries: number;
+  retryable: (term: Termination) => boolean;
+}
+
+/** One sample of a case: attempt it until a verdict is recorded. */
+async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
+  let attempts = 0;
+  for (;;) {
+    attempts += 1;
+    // A retry gets a fresh workspace: the previous attempt may have left
+    // half-written files behind, and a retry must not inherit them.
+    const workspace = r.make(c.name);
+    try {
+      c.setup?.(workspace);
+      const outcome = await runWithTimeout(c.goal, workspace, r.run, r.caseTimeoutMs);
+      if (outcome.timedOut || !outcome.run) {
+        return { passed: false, turns: 0, elapsedMs: r.caseTimeoutMs ?? 0, attempts, timedOut: true, reason: "timeout" };
+      }
+      const run = outcome.run;
+      r.tracker?.consume(run.term.turns, run.elapsedMs);
+      const passed = await c.check({ term: run.term, events: run.events, workspace });
+      const usage = run.usage ?? run.term.usage;
+      const sample: EvalSample = {
+        passed,
+        turns: run.term.turns,
+        elapsedMs: run.elapsedMs,
+        attempts,
+        timedOut: false,
+        reason: run.term.reason,
+        lastOutput: run.term.lastOutput.slice(-500),
+        ...(usage !== undefined ? { usage } : {}),
+      };
+      // A real failure is never retried: that would just buy the same answer twice.
+      if (!r.retryable(run.term) || attempts > r.retries) return sample;
+    } finally {
+      r.cleanup(workspace);
+    }
+  }
+}
+
+/** `runs` is a number of samples; anything but a positive integer is a caller bug, not a request to run once. */
+function resolveRuns(runs: number | undefined): number {
+  if (runs === undefined) return 1;
+  if (!Number.isInteger(runs) || runs < 1) throw new Error(`runs must be a positive integer, got ${runs}`);
+  return runs;
+}
+
+const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+/** One decimal is as precise as a mean of small counts needs to be. */
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** Mean token usage, rounded; honest only when every sample reported, else unknown. */
+function meanUsage(samples: readonly EvalSample[]): TokenUsage | undefined {
+  let sum: TokenUsage | undefined;
+  for (const s of samples) {
+    if (!s.usage) return undefined;
+    sum = sum ? addUsage(sum, s.usage) : s.usage;
+  }
+  if (!sum) return undefined;
+  const n = samples.length;
+  return {
+    promptTokens: Math.round(sum.promptTokens / n),
+    completionTokens: Math.round(sum.completionTokens / n),
+    totalTokens: Math.round(sum.totalTokens / n),
+  };
+}
+
+/**
+ * Fold the samples of one case into the result that reports and verdicts
+ * read: means for cost, and "passed" only when nothing failed. The first
+ * failed sample explains a failure; the samples stay on the result for anyone
+ * who wants the spread.
+ */
+export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalResult {
+  const failed = samples.find((s) => !s.passed);
+  const explain = failed ?? samples[samples.length - 1];
+  const usage = meanUsage(samples);
+  return {
+    caseName,
+    passed: samples.length > 0 && failed === undefined,
+    passRate: samples.length === 0 ? 0 : samples.filter((s) => s.passed).length / samples.length,
+    turns: samples.length === 0 ? 0 : round1(mean(samples.map((s) => s.turns))),
+    elapsedMs: samples.length === 0 ? 0 : Math.round(mean(samples.map((s) => s.elapsedMs))),
+    attempts: samples.reduce((a, s) => a + s.attempts, 0),
+    timedOut: samples.some((s) => s.timedOut),
+    ...(usage !== undefined ? { usage } : {}),
+    ...(explain?.reason !== undefined ? { reason: explain.reason } : {}),
+    ...(explain?.lastOutput !== undefined ? { lastOutput: explain.lastOutput } : {}),
+    samples,
+  };
+}
+
+export interface EvalNoise {
+  /** Samples per case that were compared. */
+  runs: number;
+  /** Run-to-run range of the set's total turns. */
+  turns: number;
+  /** Run-to-run range of the set's total elapsed time, in ms. */
+  elapsedMs: number;
+  /** Run-to-run range of total tokens; absent unless every sample reported usage. */
+  tokens?: number;
+}
+
+/**
+ * Natural run-to-run variation of a set's totals, measured by sampling each
+ * case more than once. Sample i of every case forms one "virtual run"; the
+ * range of those totals is how far identical code moves on its own. Anything
+ * the size of that range or smaller is not evidence of anything.
+ *
+ * Undefined unless every case has at least two samples: one unsampled case
+ * would make the virtual runs incomparable.
+ */
+export function estimateNoise(summary: EvalSummary): EvalNoise | undefined {
+  if (summary.results.length === 0) return undefined;
+  const runs = Math.min(...summary.results.map((r) => r.samples?.length ?? 0));
+  if (runs < 2) return undefined;
+
+  // Totals of the i-th virtual run; undefined when a sample has no value for the metric.
+  const totals = (pick: (s: EvalSample) => number | undefined): number[] | undefined => {
+    const perRun: number[] = [];
+    for (let i = 0; i < runs; i++) {
+      let total = 0;
+      for (const r of summary.results) {
+        const value = pick(r.samples![i]!);
+        if (value === undefined) return undefined;
+        total += value;
+      }
+      perRun.push(total);
+    }
+    return perRun;
+  };
+  const range = (xs: number[]): number => Math.max(...xs) - Math.min(...xs);
+
+  const tokenTotals = totals((s) => s.usage?.totalTokens);
+  return {
+    runs,
+    turns: round1(range(totals((s) => s.turns)!)),
+    elapsedMs: Math.round(range(totals((s) => s.elapsedMs)!)),
+    ...(tokenTotals !== undefined ? { tokens: Math.round(range(tokenTotals)) } : {}),
+  };
+}
+
 /**
  * Run every case in its own workspace and aggregate pass rate + turn/time/token
  * cost (rsi.md §5). Each `check` sees that workspace, so a case asserts real
  * side effects instead of trusting the model's self-report.
+ *
+ * With `runs` above one, every case is sampled that many times and its result
+ * carries the means plus the samples themselves; a single sample keeps the
+ * result shape it always had.
  */
 export async function runEvalSet(
   cases: EvalCase[],
@@ -166,66 +336,40 @@ export async function runEvalSet(
   const tracker = options.budget ? new BudgetTracker(options.budget) : undefined;
   const make = options.makeWorkspace ?? (options.repo ? (n: string) => makeGitWorkspace(options.repo!, n) : defaultMakeWorkspace);
   const cleanup = options.cleanupWorkspace ?? (options.repo ? cleanupGitWorkspace(options.repo) : defaultCleanupWorkspace);
+  const runs = resolveRuns(options.runs);
+  const runner: CaseRunner = {
+    run,
+    tracker,
+    make,
+    cleanup,
+    caseTimeoutMs: options.caseTimeoutMs,
+    retries: options.retries ?? 0,
+    retryable: options.retryable ?? isRetryableError,
+  };
   const results: EvalResult[] = [];
 
-  const retries = options.retries ?? 0;
-  const retryable = options.retryable ?? isRetryableError;
-
   for (const c of cases) {
-    let attempts = 0;
-    let recorded: EvalResult | undefined;
-    while (recorded === undefined) {
-      attempts += 1;
-      // A retry gets a fresh workspace: the previous attempt may have left
-      // half-written files behind, and a retry must not inherit them.
-      const workspace = make(c.name);
-      try {
-        c.setup?.(workspace);
-        const outcome = await runWithTimeout(c.goal, workspace, run, options.caseTimeoutMs);
-        if (outcome.timedOut || !outcome.run) {
-          recorded = {
-            caseName: c.name,
-            passed: false,
-            turns: 0,
-            elapsedMs: options.caseTimeoutMs ?? 0,
-            attempts,
-            timedOut: true,
-            reason: "timeout",
-          };
-          break;
-        }
-        const r = outcome.run;
-        tracker?.consume(r.term.turns, r.elapsedMs);
-        const passed = await c.check({ term: r.term, events: r.events, workspace });
-        const usage = r.usage ?? r.term.usage;
-        recorded = {
-          caseName: c.name,
-          passed,
-          turns: r.term.turns,
-          elapsedMs: r.elapsedMs,
-          attempts,
-          timedOut: false,
-          reason: r.term.reason,
-          lastOutput: r.term.lastOutput.slice(-500),
-          ...(usage !== undefined ? { usage } : {}),
-        };
-        if (!retryable(r.term) || attempts > retries) break;
-        recorded = undefined; // retryable infrastructure error: run it again
-      } finally {
-        cleanup(workspace);
-      }
+    const samples: EvalSample[] = [];
+    for (let i = 1; i <= runs; i++) {
+      const sample = await sampleCase(c, runner);
+      samples.push(sample);
+      if (runs > 1) options.onSample?.({ ...sample, caseName: c.name, run: i, runs });
     }
+    const recorded = runs === 1 ? { caseName: c.name, ...samples[0]! } : aggregateSamples(c.name, samples);
     results.push(recorded);
     options.onResult?.(recorded);
   }
 
-  const passed = results.filter((r) => r.passed).length;
+  // A case's share of passes is its own pass rate (all of it with one sample);
+  // the set's is the average over its cases, so a 4-of-5 case counts as 0.8.
+  const passRate =
+    cases.length === 0 ? 0 : results.reduce((a, r) => a + (r.passRate ?? (r.passed ? 1 : 0)), 0) / cases.length;
   const withUsage = results.flatMap((r) => (r.usage ? [r.usage] : []));
   const totalUsage = withUsage.length > 0 ? withUsage.reduce(addUsage) : undefined;
   return {
-    passRate: cases.length === 0 ? 0 : passed / cases.length,
-    totalTurns: results.reduce((a, r) => a + r.turns, 0),
-    totalElapsedMs: results.reduce((a, r) => a + r.elapsedMs, 0),
+    passRate,
+    totalTurns: round1(results.reduce((a, r) => a + r.turns, 0)),
+    totalElapsedMs: Math.round(results.reduce((a, r) => a + r.elapsedMs, 0)),
     ...(totalUsage !== undefined ? { totalUsage } : {}),
     results,
   };
