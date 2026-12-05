@@ -10,7 +10,10 @@
     "auriga": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "SECURITY.md",
+    "README.en.md",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"

@@ -11,14 +11,14 @@
 ## 状态
 
 - 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）与 H4（上下文与技能）已完成，下一步 H5 hooks。
-- 验证：`npm run typecheck`、`npm test`（67 文件 / 575 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
+- 验证：`npm run typecheck`、`npm test`（67 文件 / 577 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
-- 发布状态：未发布。npm 上查不到 `@bayjf/auriga`（404），git tag 与 GitHub Release 均为 0 个，`package.json` 仍是 `private: true`；安装方式、公开上线清单与 tag 策略见 [`docs/design/13-release-and-distribution.md`](./docs/design/13-release-and-distribution.md)。
+- 发布状态：尚未公开发布。npm 上查不到 `@bayjf/auriga`（404），git tag 与 GitHub Release 均为 0 个；`private` 已移除、`publishConfig.access` 为 `public`，首个 tag / Release 与发布清单见 [`docs/design/13-release-and-distribution.md`](./docs/design/13-release-and-distribution.md)。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-截至 2026-12-05 还没有对外发布的版本，所以现在只有两条路，都需要本机有源码与 Node ≥ 20.3：
+截至 2026-12-06 还没有对外发布的版本，所以现在只有两条路，都需要本机有源码与 Node ≥ 22：
 
 从源码：
 
@@ -39,6 +39,30 @@ npm i -g ./bayjf-auriga-0.1.0.tgz
 ```
 
 发布之后（尚未发生）会是 `npm i -g @bayjf/auriga` 或 `npx @bayjf/auriga@latest`。首次运行先跑 `auriga doctor`；模型配置见下文「模型配置」，没有配置时 `-p` 会拒绝隐式 mock（退出 2）。平台只在 macOS / Linux 验证过，Windows 未验证。
+
+### 用自己的模型端点（BYO key）
+
+外部用户不需要本机的 model-hub。任选一种方式配置，然后先跑 `auriga doctor`：
+
+```bash
+# 方式一：配置文件（建议 chmod 600）
+mkdir -p ~/.auriga
+cat > ~/.auriga/model.json <<'JSON'
+{
+  "baseUrl": "https://api.openai.com/v1",
+  "apiKey": "sk-...",
+  "model": "gpt-4.1"
+}
+JSON
+chmod 600 ~/.auriga/model.json
+
+# 方式二：环境变量
+export MODEL_HUB_BASE_URL=https://api.openai.com/v1
+export MODEL_HUB_API_KEY=sk-...
+export MODEL_NAME=gpt-4.1
+```
+
+任何 OpenAI 兼容端点都可以，`baseUrl` 要带 `/v1`。没有配置时 `-p` 会拒绝隐式 mock（退出 2）；`--mock` 只用于演示。
 
 ## 开发
 
@@ -88,11 +112,21 @@ prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool
 
 解析顺序：`MODEL_HUB_URL` + `MODEL_HUB_TOKEN` → `MODEL_HUB_BASE_URL` + `MODEL_HUB_API_KEY` + `MODEL_NAME` → `--model-config` → `~/.auriga/model.json` → mock（`-p` 模式拒绝隐式 mock，演示需显式 `--mock`）。
 
-本地默认走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`），当前 alias `code` 投影到 Ark Plan 的 `ark-code-latest`，`evolving` 为 `doubao-seed-evolving`（fallback）。
+开发机可以走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`）。外部用户按上面的 BYO-key 配直连端点即可，不需要这个服务。
 
 可选字段 `contextWindowTokens`（正整数）：模型的上下文窗口；配了才会发 `usage_update`（`used` / `size`），不配不发。
 
 可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+
+## 安全与隐私
+
+- **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。
+- **没有 OS 沙箱**：D0–D3 是进程内权限门，`run_shell` 仍以你的用户权限执行。不要在不信任的仓库或提示词上放开 D3。
+- **会话落盘**：`~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 保存完整对话与工具输出（可能包含代码片段）；不需要时直接删除对应文件。
+- **模型密钥**：`~/.auriga/model.json` 是明文，建议 `chmod 600`；不要把密钥写进仓库或 `AGENTS.md`。
+- **无遥测**：当前不采集任何遥测。
+- **平台**：只在 macOS / Linux 验证过，Windows 未验证。
+- 漏洞报告方式见 [`SECURITY.md`](./SECURITY.md)。
 
 ## 评估（eval）
 
