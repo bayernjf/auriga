@@ -1,6 +1,6 @@
 # Auriga PRD
 
-> 状态：**v0.2（正式 PRD，随代码走）**。决策基线 HR-01～HR-09（HR-09 为 2026-12-05 新增，方案待拍板）。
+> 状态：**v0.2（正式 PRD，随代码走）**。决策基线 HR-01～HR-09（HR-09 于 2026-12-05 新增并拍板）。
 > 讨论底稿：bayjf [`Tier0-auriga-PRD-初稿-2026-11-30.md`](../../../bayjf/docs/tier0/Tier0-auriga-PRD-初稿-2026-11-30.md)；决策寄存器：bayjf [`DISCUSSIONS.md`](../../../bayjf/docs/tier0/DISCUSSIONS.md) §10。
 
 ## 1. 一句话定位
@@ -48,7 +48,7 @@ auriga 的长期目标是成为一个 **RSI AI Agent**——递归自我改进�
 | HR-06 | 命名 Auriga（npm `@bayjf/auriga`） |
 | HR-07 | 已建仓 `bayernjf/auriga` |
 | HR-08 | **长期定位 = RSI AI Agent（递归自我改进），最重要** |
-| HR-09 | **可被多 agent 宿主发现与驱动**（owner 于 2026-12-05 提出诉求；方案 draft，拍板后生效），见 §8 |
+| HR-09 | **可被多 agent 宿主发现与驱动**（owner 于 2026-12-05 提出诉求并拍板；方案见 ADR-0009），见 §8 |
 
 ## 4. 架构分层与扩展点
 
@@ -116,7 +116,11 @@ CLI 层     auriga "<目标>"（交互）/ auriga -p "<目标>"（非交互）
 | H-4 | 自动读取工作区约定（`AGENTS.md`、`SKILL.md`），提供生命周期 hooks | H4、H5 |
 | H-5 | 可安装、可登记：npm 包、ACP Registry 条目 | H1、H6 |
 
-**验收**：见 [`docs/design/11-host-integration.md`](../design/11-host-integration.md) §1 的三条产品级验收。
+**验收**：见 [`docs/design/11-host-integration.md`](../design/11-host-integration.md) §2 的三条产品级验收。
+
+**落地排期**：见 [`docs/design/12-host-integration-rollout.md`](../design/12-host-integration-rollout.md)。
+顺序是 H1 命令行基线 → H2 ACP server → H3 会话与注入 →（H4 上下文 ∥ H5 hooks）→ H6 登记与上游；
+RSI 主线的 `--improve` 接运行器与 H2 并行。许可证与 npm 发布两项待 owner 拍板，只影响 H6。
 
 **边界**：不因此吸收编排能力（HR-03 不变）；RSI 仍是长期定位（HR-08 不变）；MCP 仍然只做 client。
 
@@ -126,3 +130,4 @@ CLI 层     auriga "<目标>"（交互）/ auriga -p "<目标>"（非交互）
 |---|---|
 | 2026-11-30 | v0.1 初版：定位 + HR-01～08 决策基线；**HR-08 确立 RSI AI Agent 为最重要长期定位**；架构分层与扩展点；M1 范围与 ADR；里程碑含 RSI 视角 |
 | 2026-12-05 | v0.2：**新增 HR-09 可被多 agent 宿主发现与驱动**（诉求登记 + §8 需求分解）；ACP 入口移出非目标；方案 draft，决策见 ADR-0009（Proposed） |
+| 2026-12-05 | HR-09 拍板：owner 确认方案并授权排期。设计文档改为详尽版（active），ADR-0009 改 Accepted，新增落地排期文档；许可证与 npm 发布两项仍待 owner 拍板 |

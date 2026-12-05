@@ -30,4 +30,4 @@ auriga 的架构决策记录（Architecture Decision Records）。
 | ADR-0006 | 协议栈定位：MCP 向下、ACP 向上、A2A 不做 | Accepted | 2026-11-30 |
 | ADR-0007 | 记忆与 Dream 分层：Working/Episodic/Semantic/Procedural + Dream 后置 | Accepted | 2026-11-30 |
 | ADR-0008 | RSI 自优化闭环与四门槛（eval 独立/回滚/审批/预算硬停） | Accepted | 2026-11-30 |
-| ADR-0009 | 宿主接入契约：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记 | Proposed | 2026-12-05 |
+| ADR-0009 | 宿主接入契约：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记 | Accepted | 2026-12-05 |
