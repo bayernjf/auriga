@@ -72,7 +72,9 @@ Run:
   --danger-level <0-3>     Maximum allowed tool danger (default: 3)
   --dangerously-skip-permissions  Same as --danger-level 3
   --permission-mode <mode> default (keep the current level) | bypassPermissions (same as --danger-level 3)
-  --resume                 Resume from --log-file
+  --resume                 Resume from --log-file (re-runs unfinished tool calls)
+  --resume <uuid>          Continue a stored session with a new goal
+  --continue               Continue the most recent session of this directory
   --session-id <uuid>      Create the session under this id (default: a random UUID)
   --mock                   Explicitly run the scripted demo without a model
 
@@ -613,8 +615,8 @@ async function main(): Promise<void> {
       process.exitCode = 2;
       return;
     }
-    if (args.resume) {
-      process.stderr.write("--session-id cannot be combined with --resume.\n");
+    if (args.resume || args.resumeId !== undefined || args.continueLast) {
+      process.stderr.write("--session-id cannot be combined with --resume or --continue: it names a new session.\n");
       process.exitCode = 2;
       return;
     }
@@ -623,6 +625,31 @@ async function main(): Promise<void> {
       process.exitCode = 2;
       return;
     }
+  }
+  if (args.resumeId !== undefined && args.logFile !== undefined) {
+    process.stderr.write("--resume <uuid> cannot be combined with --log-file: the session file is the log.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.continueLast && args.logFile !== undefined) {
+    process.stderr.write("--continue cannot be combined with --log-file: it continues a stored session.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.continueLast && (args.resume || args.resumeId !== undefined)) {
+    process.stderr.write("--continue cannot be combined with --resume: pick one session to continue.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.resume && args.logFile === undefined) {
+    process.stderr.write("--resume requires --log-file PATH; to continue a stored session use --resume <uuid> or --continue.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if ((args.resumeId !== undefined || args.continueLast) && !args.goal) {
+    process.stderr.write("--resume <uuid> and --continue need a goal to run on the session.\n");
+    process.exitCode = 2;
+    return;
   }
   if (args.command === "doctor") {
     const report = runDoctor({
@@ -722,13 +749,38 @@ async function main(): Promise<void> {
     config,
   };
   if (args.verify) deps.verifyCommand = args.verify;
-  if (args.logFile) deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
-  else if (!args.resume) {
+  // One source for the event log: --log-file, a stored session, or a new one.
+  let sessionId: string | undefined;
+  if (args.logFile) {
+    deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
+  } else if (args.resumeId !== undefined || args.continueLast) {
+    const store = new SessionStore({ cwd: config.cwd });
+    const id = args.resumeId ?? store.latest()?.sessionId;
+    if (id === undefined) {
+      process.stderr.write(`--continue: no session to continue in ${store.cwd}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      deps.log = store.load(id);
+    } catch (err) {
+      // A session of another workspace is not resumed here: its tools would
+      // run in the wrong directory. Say where it lives instead.
+      const elsewhere = store.listAll().find((entry) => entry.sessionId === id);
+      const hint = elsewhere?.cwd ? ` (it belongs to ${elsewhere.cwd}; rerun with -C ${elsewhere.cwd})` : "";
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}${hint}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    sessionId = id;
+  } else {
     // Every run is a session: without --log-file it lands in the session
     // directory, so `--resume <id>` and an ACP session/load can pick it up.
     const store = new SessionStore({ cwd: config.cwd });
     try {
-      deps.log = store.create(args.sessionId).log;
+      const created = store.create(args.sessionId);
+      deps.log = created.log;
+      sessionId = created.id;
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 2;
@@ -757,13 +809,19 @@ async function main(): Promise<void> {
   }
 
   if (isPrint) {
-    const term = args.resume ? await resumeAgentLoop(deps) : await runAgentLoop(args.goal, deps);
+    const term = args.resume
+      ? await resumeAgentLoop(deps)
+      : args.resumeId !== undefined || args.continueLast
+        ? await resumeAgentLoop(deps, args.goal)
+        : await runAgentLoop(args.goal, deps);
     if (jsonOutput) {
       process.stdout.write(`${JSON.stringify({
         reason: term.reason,
         turns: term.turns,
         lastOutput: term.lastOutput,
         logFile: args.logFile ?? null,
+        sessionId: sessionId ?? null,
+        usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
       })}\n`);
     } else {
       process.stdout.write(`${term.lastOutput}\n`);

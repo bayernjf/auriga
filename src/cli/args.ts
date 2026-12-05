@@ -1,3 +1,5 @@
+import { isSessionId } from "../host/session/store.js";
+
 export interface CliArgs {
   goal: string;
   nonInteractive: boolean;
@@ -34,6 +36,10 @@ export interface CliArgs {
   strategy?: string;
   compress?: number;
   resume?: boolean;
+  /** `--resume <uuid>`: continue that stored session with a new goal. */
+  resumeId?: string;
+  /** `--continue`: continue the most recent session of this directory. */
+  continueLast?: boolean;
   skillDirs?: string[];
   dangerLevel?: number;
   memoryFile?: string;
@@ -138,6 +144,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let strategy: string | undefined;
   let compress: number | undefined;
   let resume = false;
+  let resumeId: string | undefined;
+  let continueLast = false;
   let skillDirs: string[] | undefined;
   let dangerLevel: number | undefined;
   let skipPermissions = false;
@@ -192,7 +200,16 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-compare") evalCompare = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
-    else if (a === "--resume") resume = true;
+    else if (a === "--resume") {
+      // A UUID right after --resume is a session id; any other token keeps the
+      // old valueless form and stays part of the goal.
+      const next = optionArgv[i + 1];
+      if (next !== undefined && isSessionId(next)) {
+        resumeId = next;
+        i++;
+      } else resume = true;
+    }
+    else if (a === "--continue") continueLast = true;
     else if (a === "--skills") skillDirs = (optionArgv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--danger-level") { const v = parseIntArg(optionArgv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
     else if (a === "--dangerously-skip-permissions") skipPermissions = true;
@@ -234,6 +251,8 @@ export function parseArgs(argv: string[]): CliArgs {
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
   if (resume) args.resume = true;
+  if (resumeId !== undefined) args.resumeId = resumeId;
+  if (continueLast) args.continueLast = true;
   if (skillDirs !== undefined) args.skillDirs = skillDirs;
   if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
   if (memoryFile !== undefined) args.memoryFile = memoryFile;

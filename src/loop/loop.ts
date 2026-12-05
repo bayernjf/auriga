@@ -46,12 +46,15 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 }
 
 /** Resume an interrupted session: reconcile unsettled effects, then drive on. */
-export async function resumeAgentLoop(deps: LoopDeps): Promise<Termination> {
+export async function resumeAgentLoop(deps: LoopDeps, goal?: string): Promise<Termination> {
   const log = deps.log ?? new InMemoryEventLog();
   const ctx: ToolContext = deps.signal
     ? { cwd: deps.config.cwd, signal: deps.signal }
     : { cwd: deps.config.cwd };
   await reconcilePending(log, deps, ctx);
+  // A resumed session may also carry a new goal (H3-2): the unfinished tool
+  // calls settle first, then the new request joins the same conversation.
+  if (goal !== undefined) log.append({ type: "goal", message: { role: "user", content: goal } });
   return driveLoop(log, deps);
 }
 
