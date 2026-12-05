@@ -269,27 +269,21 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
   };
 }
 
-export interface EvalNoise {
-  /** Samples per case that were compared. */
+/** What one full pass over the set cost in each sample: the i-th sample of every case, summed. */
+interface VirtualRuns {
   runs: number;
-  /** Run-to-run range of the set's total turns. */
-  turns: number;
-  /** Run-to-run range of the set's total elapsed time, in ms. */
-  elapsedMs: number;
-  /** Run-to-run range of total tokens; absent unless every sample reported usage. */
-  tokens?: number;
+  turns: number[];
+  elapsedMs: number[];
+  tokens?: number[];
 }
 
 /**
- * Natural run-to-run variation of a set's totals, measured by sampling each
- * case more than once. Sample i of every case forms one "virtual run"; the
- * range of those totals is how far identical code moves on its own. Anything
- * the size of that range or smaller is not evidence of anything.
- *
- * Undefined unless every case has at least two samples: one unsampled case
- * would make the virtual runs incomparable.
+ * Sample i of every case forms one "virtual run" of the whole set. Undefined
+ * unless every case has at least two samples: one unsampled case would leave
+ * the virtual runs incomparable. Tokens are absent when any sample did not
+ * report usage.
  */
-export function estimateNoise(summary: EvalSummary): EvalNoise | undefined {
+function virtualRuns(summary: EvalSummary): VirtualRuns | undefined {
   if (summary.results.length === 0) return undefined;
   const runs = Math.min(...summary.results.map((r) => r.samples?.length ?? 0));
   if (runs < 2) return undefined;
@@ -308,14 +302,110 @@ export function estimateNoise(summary: EvalSummary): EvalNoise | undefined {
     }
     return perRun;
   };
-  const range = (xs: number[]): number => Math.max(...xs) - Math.min(...xs);
 
-  const tokenTotals = totals((s) => s.usage?.totalTokens);
+  const tokens = totals((s) => s.usage?.totalTokens);
   return {
     runs,
-    turns: round1(range(totals((s) => s.turns)!)),
-    elapsedMs: Math.round(range(totals((s) => s.elapsedMs)!)),
-    ...(tokenTotals !== undefined ? { tokens: Math.round(range(tokenTotals)) } : {}),
+    turns: totals((s) => s.turns)!,
+    elapsedMs: totals((s) => s.elapsedMs)!,
+    ...(tokens !== undefined ? { tokens } : {}),
+  };
+}
+
+/** How far the set's totals moved between identical runs. */
+export interface EvalSpread {
+  /** Samples per case. */
+  runs: number;
+  /** Range (max minus min) of the virtual runs' total turns. */
+  turns: number;
+  /** Range of the virtual runs' total elapsed time, in ms. */
+  elapsedMs: number;
+  /** Range of total tokens; absent unless every sample reported usage. */
+  tokens?: number;
+}
+
+/** The observed swing between identical runs: the range of the virtual runs' totals. */
+export function estimateSpread(summary: EvalSummary): EvalSpread | undefined {
+  const v = virtualRuns(summary);
+  if (!v) return undefined;
+  const range = (xs: number[]): number => Math.max(...xs) - Math.min(...xs);
+  return {
+    runs: v.runs,
+    turns: round1(range(v.turns)),
+    elapsedMs: Math.round(range(v.elapsedMs)),
+    ...(v.tokens !== undefined ? { tokens: Math.round(range(v.tokens)) } : {}),
+  };
+}
+
+/** A difference of means this small or smaller is not evidence of a change. */
+export interface EvalNoiseBand {
+  /** Samples per case behind each side; 1 means that side's own noise went unmeasured. */
+  runs: { baseline: number; candidate: number };
+  turns: number;
+  elapsedMs: number;
+  /** Absent unless every sample on both sides reported usage. */
+  tokens?: number;
+}
+
+/** Two-sided 95% critical values of t, indexed by degrees of freedom 1..30. */
+const T95 = [
+  12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101,
+  2.093, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042,
+];
+
+function criticalT(degreesOfFreedom: number): number {
+  if (degreesOfFreedom <= T95.length) return T95[degreesOfFreedom - 1]!;
+  // Beyond the table, t approaches the normal value from above.
+  return 1.96 + 2.4 / degreesOfFreedom;
+}
+
+/** Sample standard deviation (n − 1 in the denominator). */
+function deviation(xs: number[]): number {
+  const m = mean(xs);
+  return Math.sqrt(xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1));
+}
+
+/**
+ * The band a difference of means has to clear to count as a change: the
+ * critical value of a two-sided 95% t-test times the standard error of that
+ * difference, each side contributing its own spread and sample count.
+ *
+ * Three samples per side give a wide band, so little is concluded from little;
+ * the band narrows as samples add up, so a real change becomes visible once
+ * enough of them are in; and one slow outlier only inflates the variance,
+ * instead of setting the bar for good the way a range would.
+ *
+ * A side with one sample still moves like the other side does, so it gets that
+ * side's spread behind a sample count of one. That keeps a sampled baseline
+ * compared against a single-shot candidate from falling back to the bare
+ * tolerance, which would read one lucky run as a change.
+ */
+export function noiseBand(baseline: EvalSummary, candidate: EvalSummary): EvalNoiseBand | undefined {
+  const sampled = { baseline: virtualRuns(baseline), candidate: virtualRuns(candidate) };
+  if (!sampled.baseline && !sampled.candidate) return undefined;
+
+  // Each side's samples per case when it was sampled, else a single draw.
+  const runs = { baseline: sampled.baseline?.runs ?? 1, candidate: sampled.candidate?.runs ?? 1 };
+  const band = (metric: "turns" | "elapsedMs" | "tokens"): number | undefined => {
+    // A side's own spread when it was sampled; the other side's when it was not.
+    // A sampled side without the metric has no spread to borrow.
+    const spread = (side: VirtualRuns | undefined, other: VirtualRuns | undefined): number | undefined => {
+      const values = side?.[metric] ?? (side === undefined ? other?.[metric] : undefined);
+      return values === undefined ? undefined : deviation(values);
+    };
+    const b = spread(sampled.baseline, sampled.candidate);
+    const c = spread(sampled.candidate, sampled.baseline);
+    if (b === undefined || c === undefined) return undefined;
+    return criticalT(runs.baseline + runs.candidate - 2) * Math.sqrt(b ** 2 / runs.baseline + c ** 2 / runs.candidate);
+  };
+
+  // Tokens are only ever judged when both sides reported them at all.
+  const tokens = baseline.totalUsage && candidate.totalUsage ? band("tokens") : undefined;
+  return {
+    runs,
+    turns: round1(band("turns")!),
+    elapsedMs: Math.round(band("elapsedMs")!),
+    ...(tokens !== undefined ? { tokens: Math.round(tokens) } : {}),
   };
 }
 

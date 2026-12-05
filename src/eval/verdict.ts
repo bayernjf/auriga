@@ -1,4 +1,4 @@
-import { estimateNoise, type EvalDiff, type EvalNoise, type EvalSummary } from "./runner.js";
+import { noiseBand, type EvalDiff, type EvalNoiseBand } from "./runner.js";
 
 /**
  * Cost as the second criterion (handoff P0 remainder).
@@ -9,9 +9,9 @@ import { estimateNoise, type EvalDiff, type EvalNoise, type EvalSummary } from "
  * `judgeEvalDiff` turns an A/B diff into a verdict that keeps pass rate
  * authoritative and uses turns, wall-clock and tokens as the tie-breaker.
  *
- * Cost numbers move on their own from run to run. When both sides were
- * sampled, the verdict measures that movement first and refuses to read a
- * change the size of it as a change at all.
+ * Cost numbers move on their own from run to run. When a side was sampled,
+ * the verdict measures that movement first and refuses to read a change the
+ * size of it as a change at all.
  */
 
 export type EvalVerdict = "better" | "equal" | "mixed" | "worse";
@@ -27,8 +27,8 @@ export interface CostPolicy {
 
 /**
  * Slack below which a cost move is not worth a human decision. It applies to
- * runs that were not sampled; a sampled comparison widens it to the measured
- * run-to-run noise whenever that is larger.
+ * runs that were not sampled; a sampled comparison adds the measured
+ * run-to-run noise as a second bar whenever that is larger.
  */
 export const DEFAULT_COST_POLICY: CostPolicy = {
   maxTurnsRegression: 0.1,
@@ -47,10 +47,11 @@ export interface EvalJudgement {
   tokensDelta?: number;
   costRegressed: boolean;
   /**
-   * Run-to-run spread measured on both sides, present when each was sampled at
-   * least twice. Cost moves no larger than this were not counted.
+   * The run-to-run noise band the verdict worked with, present when at least
+   * one side was sampled at least twice. Cost moves no larger than it were
+   * not counted.
    */
-  noise?: EvalNoise;
+  noise?: EvalNoiseBand;
 }
 
 /** An increase counts as a regression only when it exceeds the tolerance. */
@@ -66,28 +67,14 @@ function regressed(delta: number, base: number, tolerance: number): boolean {
  */
 const shown = (n: number): number => Number(n.toFixed(4));
 
-/** The wider of the two sides' measured spread, metric by metric. */
-function jointNoise(baseline: EvalSummary, candidate: EvalSummary): EvalNoise | undefined {
-  const b = estimateNoise(baseline);
-  const c = estimateNoise(candidate);
-  if (!b || !c) return undefined;
-  const tokens = b.tokens !== undefined && c.tokens !== undefined ? Math.max(b.tokens, c.tokens) : undefined;
-  return {
-    runs: Math.min(b.runs, c.runs),
-    turns: Math.max(b.turns, c.turns),
-    elapsedMs: Math.max(b.elapsedMs, c.elapsedMs),
-    ...(tokens !== undefined ? { tokens } : {}),
-  };
-}
-
 /**
  * Rank a candidate against its baseline. Pass rate decides first; cost only
  * breaks ties, except that a candidate which buys pass rate with a large cost
  * increase is reported as `mixed` so a human makes that trade-off explicitly.
  *
  * A cost move counts only when it is both beyond the tolerance and larger than
- * the run-to-run noise the two sides showed. With one sample per side there is
- * no noise to measure and the tolerance alone decides, as before.
+ * the run-to-run noise the two sides showed. With one sample on each side
+ * there is no noise to measure and the tolerance alone decides, as before.
  */
 export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_POLICY): EvalJudgement {
   const { passRateDelta, turnsDelta, elapsedMsDelta } = diff;
@@ -104,27 +91,27 @@ export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_
     };
   }
 
-  const noise = jointNoise(diff.baseline, diff.candidate);
-  const spread = { turns: noise?.turns ?? 0, elapsedMs: noise?.elapsedMs ?? 0, tokens: noise?.tokens ?? 0 };
+  const noise = noiseBand(diff.baseline, diff.candidate);
+  const limit = { turns: noise?.turns ?? 0, elapsedMs: noise?.elapsedMs ?? 0, tokens: noise?.tokens ?? 0 };
   const beyondNoise = (delta: number, seen: number): boolean => Math.abs(delta) > seen;
 
   const tokensTolerance = policy.maxTokensRegression ?? DEFAULT_COST_POLICY.maxTokensRegression ?? 0.1;
   const turnsRegressed =
-    beyondNoise(turnsDelta, spread.turns) && regressed(turnsDelta, diff.baseline.totalTurns, policy.maxTurnsRegression);
+    beyondNoise(turnsDelta, limit.turns) && regressed(turnsDelta, diff.baseline.totalTurns, policy.maxTurnsRegression);
   const elapsedRegressed =
-    beyondNoise(elapsedMsDelta, spread.elapsedMs) &&
+    beyondNoise(elapsedMsDelta, limit.elapsedMs) &&
     regressed(elapsedMsDelta, diff.baseline.totalElapsedMs, policy.maxElapsedRegression);
   // Tokens only count when both sides reported usage: a missing number must
   // never read as "cheaper".
   const tokensRegressed =
     tokensDelta !== undefined &&
-    beyondNoise(tokensDelta, spread.tokens) &&
+    beyondNoise(tokensDelta, limit.tokens) &&
     regressed(tokensDelta, diff.baseline.totalUsage?.totalTokens ?? 0, tokensTolerance);
   const costRegressed = turnsRegressed || elapsedRegressed || tokensRegressed;
   // Cheaper means cheaper beyond the noise, on the two dimensions that can make
   // an equal-pass-rate candidate better.
-  const cheaper = turnsDelta < -spread.turns || elapsedMsDelta < -spread.elapsedMs;
-  const moved = turnsDelta !== 0 || elapsedMsDelta !== 0 || tokensDelta !== 0;
+  const cheaper = turnsDelta < -limit.turns || elapsedMsDelta < -limit.elapsedMs;
+  const moved = turnsDelta !== 0 || elapsedMsDelta !== 0 || (tokensDelta !== undefined && tokensDelta !== 0);
   const reasons: string[] = [];
 
   let verdict: EvalVerdict;
@@ -150,24 +137,34 @@ export function judgeEvalDiff(diff: EvalDiff, policy: CostPolicy = DEFAULT_COST_
     reasons.push("same pass rate at lower cost");
   } else {
     verdict = "equal";
-    reasons.push(
-      noise && moved ? "same pass rate; the cost differences are within run-to-run noise" : "no change in pass rate or cost",
-    );
+    reasons.push(noise && moved ? "same pass rate; the cost differences are within run-to-run noise" : "no change in pass rate or cost");
   }
   // A sampled pass rate is a count in disguise: 3 of 3 against 2 of 3 is one run.
   if (noise && passRateDelta !== 0) {
-    reasons.push(`pass rate is a share of ${noise.runs} sample(s) per case; read it as a count, not a rate`);
+    const { baseline, candidate } = noise.runs;
+    reasons.push(`pass rate is a share of samples per case (baseline ${baseline}, candidate ${candidate}); read it as a count, not a rate`);
   }
 
   if (turnsRegressed) reasons.push(`turns +${turnsDelta} on ${diff.baseline.totalTurns}`);
   if (elapsedRegressed) reasons.push(`elapsed +${elapsedMsDelta}ms on ${diff.baseline.totalElapsedMs}ms`);
   if (tokensRegressed) reasons.push(`tokens +${tokensDelta} on ${diff.baseline.totalUsage?.totalTokens ?? 0}`);
   if (noise) {
+    const { baseline, candidate } = noise.runs;
+    const samples =
+      baseline === candidate ? `${baseline} samples per case on each side` : `${baseline} baseline and ${candidate} candidate samples per case`;
     reasons.push(
-      `run-to-run noise over ${noise.runs} sample(s) per case: turns ±${noise.turns}, time ±${noise.elapsedMs}ms${
+      `run-to-run noise (${samples}): turns ±${noise.turns}, time ±${noise.elapsedMs}ms${
         noise.tokens !== undefined ? `, tokens ±${noise.tokens}` : ""
       }`,
     );
+    // One sample is no measurement: say which side's noise was only assumed.
+    const unsampled = (["baseline", "candidate"] as const).filter((side) => noise.runs[side] === 1);
+    if (unsampled.length > 0) {
+      const sides = unsampled.join(" and the ");
+      reasons.push(
+        `the ${sides} ${unsampled.length === 1 ? "was" : "were"} not sampled, so ${unsampled.length === 1 ? "its" : "their"} noise is taken to equal the sampled side's; sample it with --eval-runs before trusting a cost verdict`,
+      );
+    }
   }
 
   return {

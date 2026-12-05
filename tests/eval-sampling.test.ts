@@ -2,9 +2,18 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregateSamples, estimateNoise, runEvalSet, type EvalResult, type EvalSample, type RunCase } from "../src/eval/runner.js";
+import {
+  aggregateSamples,
+  estimateSpread,
+  noiseBand,
+  runEvalSet,
+  type EvalResult,
+  type EvalSample,
+  type EvalSummary,
+  type RunCase,
+} from "../src/eval/runner.js";
 import type { EvalCase } from "../src/eval/eval-set.js";
-import type { Termination } from "../src/types.js";
+import type { Termination, TokenUsage } from "../src/types.js";
 
 /** Workspaces that are really created and removed, so leaks and reuse show up. */
 function workspaces(): { make: (name: string) => string; cleanup: (dir: string) => void; made: string[]; removed: string[] } {
@@ -230,9 +239,9 @@ describe("aggregateSamples", () => {
   });
 });
 
-describe("estimateNoise", () => {
+describe("estimateSpread", () => {
   const withSamples = (name: string, samples: EvalSample[]): EvalResult => aggregateSamples(name, samples);
-  const summaryOf = (results: ReturnType<typeof withSamples>[]): Parameters<typeof estimateNoise>[0] => ({
+  const summaryOf = (results: ReturnType<typeof withSamples>[]): Parameters<typeof estimateSpread>[0] => ({
     passRate: 1,
     totalTurns: 0,
     totalElapsedMs: 0,
@@ -244,27 +253,106 @@ describe("estimateNoise", () => {
     const a = withSamples("a", [sample({ turns: 3, elapsedMs: 300, usage: { promptTokens: 40, completionTokens: 10, totalTokens: 50 } }), sample({ turns: 2, elapsedMs: 200, usage: { promptTokens: 30, completionTokens: 10, totalTokens: 40 } }), sample({ turns: 2, elapsedMs: 300, usage: { promptTokens: 40, completionTokens: 10, totalTokens: 50 } })]);
     const b = withSamples("b", [sample({ turns: 2, elapsedMs: 200, usage: { promptTokens: 15, completionTokens: 5, totalTokens: 20 } }), sample({ turns: 2, elapsedMs: 200, usage: { promptTokens: 15, completionTokens: 5, totalTokens: 20 } }), sample({ turns: 3, elapsedMs: 200, usage: { promptTokens: 25, completionTokens: 5, totalTokens: 30 } })]);
 
-    expect(estimateNoise(summaryOf([a, b]))).toEqual({ runs: 3, turns: 1, elapsedMs: 100, tokens: 20 });
+    expect(estimateSpread(summaryOf([a, b]))).toEqual({ runs: 3, turns: 1, elapsedMs: 100, tokens: 20 });
   });
 
   it("leaves tokens out when one sample did not report them", () => {
     const a = withSamples("a", [sample({ usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } }), sample({})]);
-    expect(estimateNoise(summaryOf([a]))).toEqual({ runs: 2, turns: 0, elapsedMs: 0 });
+    expect(estimateSpread(summaryOf([a]))).toEqual({ runs: 2, turns: 0, elapsedMs: 0 });
   });
 
   it("is undefined unless every case was sampled at least twice", () => {
-    expect(estimateNoise(summaryOf([]))).toBeUndefined();
+    expect(estimateSpread(summaryOf([]))).toBeUndefined();
     const single = { caseName: "s", passed: true, turns: 1, elapsedMs: 1, attempts: 1, timedOut: false };
-    expect(estimateNoise(summaryOf([single]))).toBeUndefined();
+    expect(estimateSpread(summaryOf([single]))).toBeUndefined();
     const sampled = withSamples("m", [sample(), sample()]);
-    expect(estimateNoise(summaryOf([single, sampled]))).toBeUndefined();
-    expect(estimateNoise(summaryOf([withSamples("one", [sample()]), sampled]))).toBeUndefined();
+    expect(estimateSpread(summaryOf([single, sampled]))).toBeUndefined();
+    expect(estimateSpread(summaryOf([withSamples("one", [sample()]), sampled]))).toBeUndefined();
   });
 
   it("uses the smallest sample count so every virtual run is complete", () => {
     const two = withSamples("two", [sample({ turns: 1 }), sample({ turns: 3 })]);
     const three = withSamples("three", [sample({ turns: 5 }), sample({ turns: 5 }), sample({ turns: 9 })]);
     // Only the first two virtual runs count: turns 6, 8 → range 2.
-    expect(estimateNoise(summaryOf([two, three]))?.turns).toBe(2);
+    expect(estimateSpread(summaryOf([two, three]))?.turns).toBe(2);
+  });
+});
+
+describe("noiseBand", () => {
+  const usage = (totalTokens: number): TokenUsage => ({ promptTokens: totalTokens - 1, completionTokens: 1, totalTokens });
+  /** One case whose samples are the given turns, times and tokens. */
+  const sampled = (turns: number[], elapsedMs: number[] = turns.map(() => 1000), tokens?: number[]): EvalSummary => {
+    const result = aggregateSamples(
+      "only",
+      turns.map((t, i) => {
+        const total = tokens?.[i];
+        return sample({ turns: t, elapsedMs: elapsedMs[i] ?? 1000, ...(total !== undefined ? { usage: usage(total) } : {}) });
+      }),
+    );
+    const mean = result.usage;
+    return {
+      passRate: 1,
+      totalTurns: result.turns,
+      totalElapsedMs: result.elapsedMs,
+      ...(mean !== undefined ? { totalUsage: mean } : {}),
+      results: [result],
+    };
+  };
+  const single = (turns: number): EvalSummary => ({
+    passRate: 1,
+    totalTurns: turns,
+    totalElapsedMs: 1000,
+    results: [{ caseName: "only", passed: true, turns, elapsedMs: 1000, attempts: 1, timedOut: false }],
+  });
+  const repeat = (pattern: number[], times: number): number[] => Array.from({ length: times }, () => pattern).flat();
+
+  it("is the 95% t band on a difference of means", () => {
+    // Turns: sd 0.58 against 0 → se 0.33; four degrees of freedom put t at 2.776.
+    const b = sampled([5, 4, 5], [9000, 6000, 8000], [50, 40, 50]);
+    const c = sampled([4, 4, 4], [6000, 5500, 5800], [20, 20, 30]);
+
+    expect(noiseBand(b, c)).toEqual({ runs: { baseline: 3, candidate: 3 }, turns: 0.9, elapsedMs: 2481, tokens: 13 });
+  });
+
+  it("narrows as samples add up", () => {
+    const few = noiseBand(sampled([5, 4, 5]), sampled([4, 4, 4]))!;
+    const many = noiseBand(sampled(repeat([5, 4, 5], 3)), sampled(repeat([4, 4, 4], 3)))!;
+
+    expect(few.turns).toBe(0.9);
+    expect(many.turns).toBe(0.4);
+  });
+
+  it("does not let one slow outlier set the bar for good", () => {
+    // Nineteen ordinary runs and one at nine seconds, on both sides.
+    const side = sampled(repeat([1], 20), [...repeat([1000], 19), 9000]);
+
+    // The range sits at the outlier's size; the band does not.
+    expect(estimateSpread(side)?.elapsedMs).toBe(8000);
+    expect(noiseBand(side, side)?.elapsedMs).toBe(1144);
+  });
+
+  it("lends the sampled side's spread to a side that was not sampled", () => {
+    // One draw against three: se grows by sqrt(1 + 1/3) and two degrees of freedom put t at 4.303.
+    expect(noiseBand(sampled([5, 4, 5]), single(4))).toEqual({
+      runs: { baseline: 3, candidate: 1 },
+      turns: 2.9,
+      elapsedMs: 0,
+    });
+    expect(noiseBand(single(5), sampled([4, 4, 4]))?.runs).toEqual({ baseline: 1, candidate: 3 });
+  });
+
+  it("leaves tokens out unless every sample on both sides reported them", () => {
+    const reported = sampled([2, 2, 2], undefined, [100, 90, 100]);
+    expect(noiseBand(reported, reported)?.tokens).toBe(13);
+    expect(noiseBand(reported, sampled([2, 2]))?.tokens).toBeUndefined();
+    expect(noiseBand(single(2), reported)?.tokens).toBeUndefined();
+  });
+
+  it("is undefined when neither side was sampled twice", () => {
+    const once: EvalSummary = { ...single(5), results: [{ ...single(5).results[0]!, samples: [sample({ turns: 5 })] }] };
+
+    expect(noiseBand(single(5), single(4))).toBeUndefined();
+    expect(noiseBand(once, single(4))).toBeUndefined();
+    expect(noiseBand(single(5), sampled([4, 4]))).toBeDefined();
   });
 });

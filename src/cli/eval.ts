@@ -5,7 +5,7 @@ import { FileEventLog } from "../log/file-event-log.js";
 import { loadEvalSet } from "../eval/load.js";
 import {
   compareEval,
-  estimateNoise,
+  estimateSpread,
   runEvalSet,
   type EvalResult,
   type EvalRun,
@@ -209,7 +209,7 @@ function resultFields(r: EvalResult): Record<string, unknown> {
 
 /**
  * Machine-readable report; stable field order so diffs between runs are
- * readable. `noise`, `settings` and `compare` are written only when there is
+ * readable. `spread`, `settings` and `compare` are written only when there is
  * something to say, so a plain run keeps the shape it had before they existed.
  * A sampled case also carries its pass rate and its samples.
  */
@@ -218,7 +218,7 @@ export function formatEvalReport(
   summary: EvalSummary,
   extra: { settings?: EvalRunSettings; compare?: EvalComparison } = {},
 ): string {
-  const noise = estimateNoise(summary);
+  const spread = estimateSpread(summary);
   return `${JSON.stringify(
     {
       set: setPath,
@@ -227,7 +227,7 @@ export function formatEvalReport(
       totalElapsedMs: summary.totalElapsedMs,
       ...(summary.totalUsage !== undefined ? { totalUsage: summary.totalUsage } : {}),
       results: summary.results.map(resultFields),
-      ...(noise !== undefined ? { noise } : {}),
+      ...(spread !== undefined ? { spread } : {}),
       ...(extra.settings !== undefined ? { settings: extra.settings } : {}),
       ...(extra.compare !== undefined ? { compare: extra.compare } : {}),
     },

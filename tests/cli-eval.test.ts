@@ -391,7 +391,7 @@ const pass = (turns: number, elapsedMs: number, tokens: number): EvalSample => (
 describe("sampled reports", () => {
   const sampled = sampledCase("c0", [pass(3, 9000, 1300), pass(2, 6000, 1200), pass(3, 8000, 1250)]);
 
-  it("writes a sampled case with its samples and the measured noise", () => {
+  it("writes a sampled case with its samples and the observed spread", () => {
     const report = JSON.parse(formatEvalReport("s.json", sampled, { settings: evalRunSettings(base, { runs: 3 }) }));
 
     expect(Object.keys(report)).toEqual([
@@ -401,11 +401,11 @@ describe("sampled reports", () => {
       "totalElapsedMs",
       "totalUsage",
       "results",
-      "noise",
+      "spread",
       "settings",
     ]);
     expect(report.settings.runs).toBe(3);
-    expect(report.noise).toEqual({ runs: 3, turns: 1, elapsedMs: 3000, tokens: 100 });
+    expect(report.spread).toEqual({ runs: 3, turns: 1, elapsedMs: 3000, tokens: 100 });
     expect(report.results[0]).toMatchObject({ caseName: "c0", passed: true, passRate: 1, turns: 2.7, elapsedMs: 7667, attempts: 3 });
     expect(report.results[0].samples.map((s: { turns: number }) => s.turns)).toEqual([3, 2, 3]);
     expect(report.results[0].samples[0]).toMatchObject({ passed: true, attempts: 1, timedOut: false, usage: { totalTokens: 1300 } });
@@ -469,11 +469,13 @@ describe("sampled reports", () => {
       candidate: { passed: true, passRate: 1, runs: 3, turns: 2 },
       turnsDelta: -0.7,
     });
-    expect(comparison.judgement.noise).toEqual({ runs: 3, turns: 1, elapsedMs: 3000, tokens: 100 });
+    expect(comparison.judgement.noise).toEqual({ runs: { baseline: 3, candidate: 3 }, turns: 0.9, elapsedMs: 2481, tokens: 90 });
     const lines = formatEvalComparison(comparison).split("\n");
     expect(lines[1]).toBe("Verdict: better");
     expect(lines[2]).toBe("  - pass rate up by 0.3333 with no cost regression");
-    expect(lines).toContain("  - pass rate is a share of 3 sample(s) per case; read it as a count, not a rate");
+    expect(lines).toContain(
+      "  - pass rate is a share of samples per case (baseline 3, candidate 3); read it as a count, not a rate",
+    );
     expect(lines).toContain("  c0: 2/3 pass→3/3 pass  turns 2.7→2 (-0.7)  time 7667ms→5767ms (-1900ms)  tokens 1250→1123 (-127)");
   });
 
@@ -487,8 +489,28 @@ describe("sampled reports", () => {
     const lines = formatEvalComparison(comparison).split("\n");
     expect(lines[1]).toBe("Verdict: equal");
     expect(lines).toContain("  - same pass rate; the cost differences are within run-to-run noise");
-    expect(lines).toContain("  - run-to-run noise over 3 sample(s) per case: turns ±1, time ±3000ms, tokens ±100");
+    expect(lines).toContain("  - run-to-run noise (3 samples per case on each side): turns ±0.9, time ±2481ms, tokens ±90");
     // The per-case line still shows the raw numbers, so a reader can see what was dismissed.
     expect(lines.at(-1)).toBe("  c0: 3/3 pass→3/3 pass  turns 2.7→2 (-0.7)  time 7667ms→5767ms (-1900ms)  tokens 1250→1123 (-127)");
+  });
+
+  it("flags a side that was not sampled instead of trusting one run", () => {
+    // The same saving that reads as noise above, now from a candidate that ran once.
+    const once: EvalSummary = {
+      passRate: 1,
+      totalTurns: 2,
+      totalElapsedMs: 5767,
+      results: [{ caseName: "c0", passed: true, turns: 2, elapsedMs: 5767, attempts: 1, timedOut: false }],
+    };
+
+    const comparison = compareEvalRuns("s.json", sampled, once);
+
+    expect(comparison.judgement.verdict).toBe("equal");
+    expect(comparison.judgement.noise?.runs).toEqual({ baseline: 3, candidate: 1 });
+    const lines = formatEvalComparison(comparison).split("\n");
+    expect(lines).toContain("  - run-to-run noise (3 baseline and 1 candidate samples per case): turns ±2.9, time ±7590ms");
+    expect(lines).toContain(
+      "  - the candidate was not sampled, so its noise is taken to equal the sampled side's; sample it with --eval-runs before trusting a cost verdict",
+    );
   });
 });
