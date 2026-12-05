@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareEval, type EvalDiff, type EvalSummary } from "../src/eval/runner.js";
+import { aggregateSamples, compareEval, type EvalDiff, type EvalSample, type EvalSummary } from "../src/eval/runner.js";
 import { DEFAULT_COST_POLICY, formatJudgement, judgeEvalDiff } from "../src/eval/verdict.js";
 
 function summary(passRate: number, totalTurns: number, totalElapsedMs: number): EvalSummary {
@@ -137,5 +137,117 @@ describe("token cost in the A/B verdict", () => {
     const diff = compareEval(noUsage, withUsage(5000, 10, 1));
     expect(diff.tokensDelta).toBeUndefined();
     expect(judgeEvalDiff(diff).costRegressed).toBe(false);
+  });
+});
+
+describe("run-to-run noise", () => {
+  /** A sampled set of one case: the given turns, times and tokens are its samples. */
+  function sampled(turns: number[], elapsedMs: number[], tokens?: number[], passRate = 1): EvalSummary {
+    const samples: EvalSample[] = turns.map((t, i) => ({
+      passed: i < Math.round(passRate * turns.length),
+      turns: t,
+      elapsedMs: elapsedMs[i]!,
+      attempts: 1,
+      timedOut: false,
+      ...(tokens !== undefined
+        ? { usage: { promptTokens: tokens[i]! - 1, completionTokens: 1, totalTokens: tokens[i]! } }
+        : {}),
+    }));
+    const result = aggregateSamples("only", samples);
+    const usage = result.usage;
+    return {
+      passRate,
+      totalTurns: result.turns,
+      totalElapsedMs: result.elapsedMs,
+      ...(usage !== undefined ? { totalUsage: usage } : {}),
+      results: [result],
+    };
+  }
+  const judge = (b: EvalSummary, c: EvalSummary): ReturnType<typeof judgeEvalDiff> => judgeEvalDiff(compareEval(b, c));
+
+  it("does not call a cost move within the noise an improvement", () => {
+    // The AU-50 observation: same code, one run looks far cheaper than the other.
+    const base = sampled([3, 2, 3], [9000, 6000, 8000]);
+    const same = sampled([2, 2, 2], [6000, 5500, 5800]);
+
+    const j = judge(base, same);
+
+    expect(j.verdict).toBe("equal");
+    expect(j.reasons.join(" ")).toContain("within run-to-run noise");
+    expect(j.noise).toEqual({ runs: 3, turns: 1, elapsedMs: 3000 });
+  });
+
+  it("would still call those same means better on one sample each", () => {
+    // Without samples there is no noise to measure, so the tolerance alone decides.
+    const single = (turns: number, elapsedMs: number): EvalSummary => ({
+      passRate: 1,
+      totalTurns: turns,
+      totalElapsedMs: elapsedMs,
+      results: [{ caseName: "only", passed: true, turns, elapsedMs, attempts: 1, timedOut: false }],
+    });
+    expect(judge(single(2.7, 7667), single(2, 5767)).verdict).toBe("better");
+  });
+
+  it("does not call a cost move within the noise a regression", () => {
+    // +1.3 turns on 12 is past the 10% tolerance, but identical runs swing by 4.
+    const j = judge(sampled([10, 14, 12], [1000, 1000, 1000]), sampled([14, 13, 13], [1000, 1000, 1000]));
+
+    expect(j.verdict).toBe("equal");
+    expect(j.costRegressed).toBe(false);
+  });
+
+  it("still counts a move that exceeds the noise", () => {
+    const base = sampled([10, 11, 10], [1000, 1000, 1000]);
+
+    const costlier = judge(base, sampled([13, 13, 13], [1000, 1000, 1000]));
+    expect(costlier.verdict).toBe("worse");
+    expect(costlier.costRegressed).toBe(true);
+
+    const cheaper = judge(base, sampled([8, 8, 8], [1000, 1000, 1000]));
+    expect(cheaper.verdict).toBe("better");
+  });
+
+  it("keeps tokens out of a verdict when their move is within the noise", () => {
+    // +107 tokens on 933 is past the 10% tolerance; the baseline alone swings by 200.
+    const j = judge(sampled([2, 2, 2], [1000, 1000, 1000], [1000, 800, 1000]), sampled([2, 2, 2], [1000, 1000, 1000], [1040, 1040, 1040]));
+
+    expect(j.tokensDelta).toBe(107);
+    expect(j.verdict).toBe("equal");
+    expect(j.costRegressed).toBe(false);
+    expect(j.noise?.tokens).toBe(200);
+  });
+
+  it("prints a turn delta as a number, not a float tail", () => {
+    const j = judge(sampled([10, 11, 10], [1000, 1000, 1000]), sampled([13, 13, 13], [1000, 1000, 1000]));
+    expect(j.turnsDelta).toBe(2.7);
+    expect(j.reasons.join(" ")).toContain("turns +2.7 on 10.3");
+  });
+
+  it("uses the wider of the two sides' spread", () => {
+    const j = judge(sampled([5, 5, 5], [1000, 1000, 1000]), sampled([4, 7, 5], [1000, 1000, 1000]));
+    expect(j.noise?.turns).toBe(3);
+    expect(j.verdict).toBe("equal");
+  });
+
+  it("falls back to the tolerance when a side was not sampled", () => {
+    const single: EvalSummary = {
+      passRate: 1,
+      totalTurns: 14,
+      totalElapsedMs: 1000,
+      results: [{ caseName: "only", passed: true, turns: 14, elapsedMs: 1000, attempts: 1, timedOut: false }],
+    };
+
+    const j = judge(sampled([10, 10, 10], [1000, 1000, 1000]), single);
+
+    expect(j.verdict).toBe("worse");
+    expect(j.noise).toBeUndefined();
+  });
+
+  it("says that a sampled pass-rate move is a count over few samples", () => {
+    const j = judge(sampled([2, 2, 2], [1000, 1000, 1000], undefined, 2 / 3), sampled([2, 2, 2], [1000, 1000, 1000]));
+
+    expect(j.verdict).toBe("better");
+    expect(j.passRateDelta).toBeCloseTo(1 / 3, 10);
+    expect(j.reasons.join(" ")).toContain("read it as a count, not a rate");
   });
 });

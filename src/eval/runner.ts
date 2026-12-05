@@ -393,7 +393,8 @@ export function compareEval(baseline: EvalSummary, candidate: EvalSummary): Eval
     baseline,
     candidate,
     passRateDelta: candidate.passRate - baseline.passRate,
-    turnsDelta: candidate.totalTurns - baseline.totalTurns,
+    // Means carry one decimal; subtracting them must not grow float tails.
+    turnsDelta: round1(candidate.totalTurns - baseline.totalTurns),
     elapsedMsDelta: candidate.totalElapsedMs - baseline.totalElapsedMs,
     ...(baseTokens !== undefined && candTokens !== undefined ? { tokensDelta: candTokens - baseTokens } : {}),
   };
