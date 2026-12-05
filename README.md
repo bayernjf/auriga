@@ -11,8 +11,8 @@
 ## 状态
 
 - 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地。
-- 验证：`npm run typecheck`、`npm test`（47 文件 / 323 项）、`npm run build` 全绿。
-- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比，当前主线是成本判据的方差校准与让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
+- 验证：`npm run typecheck`、`npm test`（48 文件 / 363 项）、`npm run build` 全绿。
+- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 开发
@@ -39,9 +39,10 @@ npm run build
 auriga --eval evals/hard.json --eval-timeout 1800000 --eval-retries 1 \
   --eval-out .auriga/baseline.json          # 同时落盘，报告带 settings
 auriga --eval evals/hard.json --eval-compare .auriga/baseline.json   # 对照基线：verdict + 逐例 delta
+auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json   # 每个用例采样 5 次
 ```
 
 - 真实仓库集加 `--eval-repo . --eval-link node_modules`：每个用例在独立的 git worktree 里以子进程运行，超时会真的杀掉。
 - `--eval-compare` 用的是 `--improve` 同一套成本判据。退出码只反映用例是否通过，成本回归不改变退出码，要看 `compare.judgement`。
 - 失败时先看报告里的 `reason` / `lastOutput`：模型请求失败会带完整原因链、耗时与请求体积。用例的事件日志（`--log-dir`，缺省 `.auriga/eval-logs`）里每次模型调用都有一条带时间戳的 `model_call`。
-- 单次采样波动很大：同一份代码连跑两次就可能被判 `better`，verdict 不能单独当结论，见 [`docs/iteration/2026-12-05-au-50.md`](./docs/iteration/2026-12-05-au-50.md)。
+- **单次采样的成本数字不可信**：同一份代码连跑两次就可能相差两三成，hard 集 5 次采样里耗时的波动达到均值的四成。要下结论就两侧都加 `--eval-runs n`：每个用例采样 n 次，报告带 `spread`（实测的运行间波动），判据只认超出噪声带的成本差异。噪声带由两侧各自的波动和样本数算出，样本越多越窄。只采样一侧时，未采样那一侧按对侧的波动估计，门槛会很宽，结论里会点明。采样数很少时通过率要当「次数」读（`2/5 pass`），不要当比率读，见 [`docs/iteration/2026-12-05-au-51.md`](./docs/iteration/2026-12-05-au-51.md)。
