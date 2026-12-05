@@ -17,7 +17,8 @@
 | [`handoff-archive-2026-12-05-b.md`](handoff-archive-2026-12-05-b.md) | handoff 滚出的变更记录，同日第二次（AU-46 已知限制补记，冻结只读） |
 | [`handoff-archive-2026-12-05-c.md`](handoff-archive-2026-12-05-c.md) | handoff 滚出的变更记录，同日第三次（AU-47 成本第二判据，冻结只读） |
 | [`ui-ux-review-2026-12-01.md`](ui-ux-review-2026-12-01.md) | auriga CLI/TUI UX 评审（2026-12-01） |
-| [`design/11-host-integration.md`](design/11-host-integration.md) | 宿主接入契约（HR-09）：被多 agent 宿主发现与驱动的设计与落地计划；做 ACP / 无头 CLI / hooks / 发布登记之前读（draft，待拍板） |
+| [`design/11-host-integration.md`](design/11-host-integration.md) | 宿主接入契约（HR-09）：被多 agent 宿主发现与驱动的方案与规格——讨论脉络、代码事实、ACP 方法与事件映射、权限、会话、hooks、发布；做 ACP / 无头 CLI / hooks / 登记之前读（active） |
+| [`design/12-host-integration-rollout.md`](design/12-host-integration-rollout.md) | 宿主接入落地排期：落地顺序、目标日期、各里程碑任务与验收、决策截止点、发布批次；开工或重排之前读（active） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Proposed） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
 
@@ -26,7 +27,7 @@
 | 目录 | 说明 |
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
-| [`design/`](design/) | 子目录；共 11 个 Markdown 文件 |
+| [`design/`](design/) | 子目录；共 12 个 Markdown 文件 |
 | [`iteration/`](iteration/) | 子目录；共 9 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |

@@ -24,7 +24,7 @@
 | 6 | 工具调用 | 串行 + JSON Schema + 白名单 fail-closed；协议预留并行 | M1 | decided（ADR-0002） |
 | 7 | 沙箱机制 | M1 白名单最小 fail-closed；M4 分级 D0-D3 + 沙箱 | M4 | deferred（接口预留） |
 | 8 | MCP | 工具协议对齐 JSON Schema；MCP client 作为工具总线后置 | M2+ | decided（ADR-0006） |
-| 9 | ACP（编辑器↔agent / 宿主↔agent） | 后置（HR-05 已定 M1 只 CLI）；2026-12-05 起由 HR-09 提前，待拍板 | 宿主接入 H2 | deferred（HR-05）→ planned（[ADR-0009](../decisions/ADR-0009-host-integration-contract.md)） |
+| 9 | ACP（编辑器↔agent / 宿主↔agent） | 2026-12-05 起由 HR-09 提前（原为 HR-05 的「M1 只 CLI」后置）；已拍板 | 宿主接入 H2（AU-55） | deferred（HR-05）→ planned（[ADR-0009](../decisions/ADR-0009-host-integration-contract.md) 已 Accepted）；排期见 [12 号文档](12-host-integration-rollout.md) |
 | 10 | A2A（agent↔agent） | **不做**，是 zeus/agent-ops 职责 | — | decided（ADR-0006） |
 | 11 | Skill（Agent Skills） | 后置；Tool + ContextAssembler 接口承载 | M2+ | deferred |
 | 12 | 证据/可审计 | M1 埋点，M3 落地 append-only 可 replay | M3 | decided（HR-08 + 埋点） |
@@ -98,7 +98,7 @@
 ### 2.9 ACP / A2A
 
 - **ACP（编辑器↔agent）**：后置（HR-05 已定 M1 只 CLI）；M2+ 若接 IDE 再实现，auriga 是 ACP server（向上）。
-  - 2026-12-05 更新：触发条件扩展为「被任何宿主驱动」（Orca、Multica 这类多 agent 宿主也经 ACP 驱动运行时），方案已设计、待拍板，见 [ADR-0009](../decisions/ADR-0009-host-integration-contract.md) 与 [宿主接入契约](11-host-integration.md)。
+  - 2026-12-05 更新：触发条件扩展为「被任何宿主驱动」（Orca、Multica 这类多 agent 宿主也经 ACP 驱动运行时），已拍板并排期（H2，AU-55），见 [ADR-0009](../decisions/ADR-0009-host-integration-contract.md) 与 [宿主接入契约](11-host-integration.md)。
 - **A2A（agent↔agent）**：**不做**。多 agent 协作是 zeus/agent-ops 的职责（HR-03 不越界），auriga 定位单 agent 执行引擎。
 
 ### 2.10 Skill（Agent Skills）
