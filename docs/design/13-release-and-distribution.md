@@ -7,7 +7,7 @@
 ## 1. 结论先行
 
 1. **现在没有任何对外安装渠道**：npm 上没有 `@bayjf/auriga`（404），GitHub 上 0 个 tag、0 个 Release，`package.json` 仍是 `private: true`。今天能装的只有「源码 + 本机构建」和「本机构建出的 tarball」两条路。
-2. **公开上线还差六项硬前置**：LICENSE、包元数据（去 `private` 等）、安装与首跑文档、发布流水线与 CHANGELOG、首个 tag / Release、npm 登录与发布演练。前五项都能在本仓完成，最后一项需要 owner 在本机 `npm login`。
+2. **公开上线还差六项硬前置**：LICENSE、包元数据（去 `private` 等）、安装与首跑文档、发布流水线与 CHANGELOG、首个 tag / Release、npm 登录与发布演练。前五项都能在本仓完成，最后一项需要 owner 在本机 `npm login`（用 `bayjf` 账号，不是 work-learn 用的 `bayernjf`）。
 3. **建议打 tag，但不要补打历史**：`v0.2.0` 打在当前 `main`（`67bee68`，实际包含 H1–H3），H4 + H5 合并后 `v0.3.0`，H6 完成后 `v0.4.0`。排期文档里的航班 A（H1）与 B（H2+H3）已经被 PR #29 合成一批，硬拆成两个 tag 只会制造「从未发布过的 Release」。三种方案见 §5.3，需 owner 拍板。
 4. **两个产品级默认值要先改，再谈公开**：CLI 默认 `--danger-level 3`（`src/cli.ts` 的 `args.dangerLevel ?? 3`），等于默认可以执行任意 shell、写任意文件；模型配置默认指向本机 `127.0.0.1:8791` 的 model-hub，外部用户没有这个服务。前者是安全默认，后者是首次运行体验，都属于「公开即暴露」的问题。
 
@@ -26,6 +26,7 @@
 | GitHub Release | 0 个（没有 release 页面） | `gh release list` |
 | npm 上是否存在 | 不存在（404） | `npm view @bayjf/auriga version` |
 | 本机 npm 登录 | 失效（`ENEEDAUTH`） | `npm whoami` |
+| npm 账号 | owner 持有两个：`bayjf`、`bayernjf`。work-learn 的 `@work-learn/setup@0.1.0` 由 `bayernjf` 于 2026-08-22 发布；auriga 的 `@bayjf/auriga` 必须用 `bayjf` 登录后发布 | `npm view @work-learn/setup maintainers` + owner 确认（2026-12-05） |
 | CI | push `dev` / `main` 与 PR 跑 typecheck + test + build，矩阵 Node 20 / 22 / 24；无发布任务 | `.github/workflows/ci.yml` |
 | `npm pack` | 成功；`bayjf-auriga-0.1.0.tgz`，160.2 KB，248 个文件（246 个 `dist/` + `README.md` + `package.json`），解压 635.4 KB | `npm pack --dry-run --json` |
 | 本机已有安装 | `~/.local/bin/auriga -> /Users/jiangfeng/000mycodes/auriga/dist/cli.js`，`--version` 输出 `0.1.0` | `ls -l ~/.local/bin/auriga` |
@@ -93,7 +94,7 @@ auriga --version
 |---|---|---|---|---|
 | R-01 | LICENSE | ❌ 不存在 | owner 在 MIT / Apache-2.0 / 其他之间拍板（AU-61，截止 2026-12-12）；加 `LICENSE` 文件与 `package.json` 的 `license` | P0 |
 | R-02 | 依赖许可核对 | ⬜ 未做 | 核对 `@agentclientprotocol/sdk`、`zod` 及其传递依赖的许可，确认可再分发；把结果记进本文档 | P0 |
-| R-03 | 名称与 scope | ✅ 部分 | `@bayjf/auriga` 在 npm 上 404（未被占用）；发布时确认 `@bayjf` scope 可公开；GitHub 仓库已存在 | P1 |
+| R-03 | 名称与 scope | ✅ | `@bayjf/auriga` 在 npm 上 404（未被占用）；owner 确认持有 `bayjf` 账号（2026-12-05），`@bayjf` scope 归该账号；发布时必须登录 `bayjf`，用 `bayernjf` 会没权限；GitHub 仓库已存在 | P1 |
 | R-04 | SECURITY.md | ❌ 不存在 | 公开一个会执行 shell 的工具，应给出漏洞报告渠道与支持范围 | P1 |
 
 ### 4.2 包元数据
@@ -213,7 +214,7 @@ auriga --version
 2. 开 `dev → main` PR，等 CI，合并；确认 `main` 的 CI 也绿。
 3. `git checkout main && git pull`，改 `package.json` 的 `version`，写 CHANGELOG 条目，提交 `chore: release vX.Y.Z`。
 4. `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin main --follow-tags`。
-5. release workflow：三版本验证 → `npm publish --access public`（NPM_TOKEN 或 Trusted Publishing）。
+5. release workflow：三版本验证 → 确认 `npm whoami` 是 `bayjf`（scoped 包要求发布者是 scope 所有者；`bayernjf` 会 403）→ `npm publish --access public`（NPM_TOKEN 或 Trusted Publishing；若账号开了 2FA，需要 OTP）。
 6. `gh release create vX.Y.Z bayjf-auriga-X.Y.Z.tgz --title "vX.Y.Z" --notes-file …`，再上传 `.sha256`。
 7. 冒烟：`npx @bayjf/auriga@X.Y.Z --version`、`doctor`、`acp` 握手各一次。
 8. H6 之后：更新 ACP Registry 条目里的 `version` 与 `distribution.npx`。
@@ -256,3 +257,4 @@ auriga --version
 ## 10. 变更记录
 
 - 2026-12-05：首版。实测安装现状与发布状态，列 36 项门槛、三套 tag 方案与发布 Runbook，登记 AU-63～AU-68。
+- 2026-12-05：补记 owner 确认的两个 npm 账号（`bayjf` / `bayernjf`）与发布账号归属：auriga 用 `bayjf`，work-learn 用 `bayernjf`。
