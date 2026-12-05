@@ -48,6 +48,7 @@ import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { makeMemoryPlugin } from "./memory/plugin.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
+import { exitCodeForReason } from "./cli/exit.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import type { DangerLevel } from "./types.js";
 
@@ -122,7 +123,7 @@ Examples:
   auriga --eval evals/hard.json --eval-compare .auriga/baseline.json
   auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json
 
-Docs: README.md  ·  Exit 0 success, 2 invalid usage or configuration.
+Docs: README.md  ·  Exit 0 success, 1 run did not finish normally, 2 invalid usage or configuration.
 `;
 }
 
@@ -644,6 +645,8 @@ async function main(): Promise<void> {
       process.stdout.write(`${term.lastOutput}\n`);
     }
     if (!args.quiet && !args.json) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
+    // A supervising process decides success from the exit code, not from stdout.
+    process.exitCode = exitCodeForReason(term.reason);
     return;
   }
 
