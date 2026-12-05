@@ -14,6 +14,7 @@
 | 文档 | 标题 |
 |---|---|
 | [`handoff-archive-2026-12-05.md`](handoff-archive-2026-12-05.md) | handoff 滚出的较早变更记录（2026-11-30 ～ 2026-12-05 AU-46，冻结只读） |
+| [`handoff-archive-2026-12-05-b.md`](handoff-archive-2026-12-05-b.md) | handoff 滚出的变更记录，同日第二次（AU-46 已知限制补记，冻结只读） |
 | [`ui-ux-review-2026-12-01.md`](ui-ux-review-2026-12-01.md) | auriga CLI/TUI UX 评审（2026-12-01） |
 
 ## 子目录

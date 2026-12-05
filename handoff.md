@@ -70,7 +70,7 @@
 
 - 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
 - 归档文件冻结只读，不再追加新决策。
-- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）。
+- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）。
 
 ## 当前状态（2026-12-05 复核：主线闭环完成，稳定待下一阶段）
 
@@ -131,4 +131,3 @@
 - 2026-12-05（AU-49）：eval 运行器产品化 + token 成本——`auriga --eval` 正式入口（子进程跑用例、单例超时可杀、基础设施型错误可重试、报告带 `reason`/`lastOutput`/token），token usage 全链路接入并进成本判据；真实模型端到端三场景（普通 / repo 模式 / 超时）全通。详见 `docs/iteration/2026-12-05-au-49.md`。
 - 2026-12-05（AU-48）：真实代码库级 eval 集落地——3 例跨模块用例（2 例是 HEAD 上真实存在的潜伏 bug），三向验证 no-op/golden/trap = 3/3 FAIL / 3/3 PASS / 3/3 FAIL；真实基线因 `fetch failed` 不可用，并发现 agent 越界找判分器、repo-based hidden_test 可被读到两个隔离问题。详见 `docs/iteration/2026-12-05-au-48.md`。
 - 2026-12-05（AU-47）：成本第二判据落地——`judgeEvalDiff` 让「同分」可排序、成本退化有门槛（默认 10% 容忍），并透传到人审界面；详见 `docs/iteration/2026-12-05-au-47.md`。
-- 2026-12-05（补）：`docs/iteration/2026-12-05.md` 新增「已知限制」——`hidden_test` 依赖 workspace 自带 vitest（无 runner 时静默判 FAIL，属假阴性）、基线仅单次采样、`git_unchanged` 只钉路径不校验 workspace 外副作用；提交 `deb1830` 并推送 `dev`（`38edc58..deb1830`，共 7 个提交）。
