@@ -1,6 +1,6 @@
 {
   "name": "@bayjf/auriga",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Self-owned agent harness (Auriga): model + tool loop + terminal/filesystem execution engine.",
   "type": "module",
   "engines": {

@@ -16,7 +16,7 @@
 
 | 项 | 实测结果 | 命令 |
 |---|---|---|
-| 包名 / 版本 | `@bayjf/auriga` / `0.1.0` | `package.json` |
+| 包名 / 版本 | `@bayjf/auriga` / `0.2.0` | `package.json` |
 | `private` | `true`（阻止 `npm publish`） | `package.json` |
 | `files` / `prepack` | `["dist"]` / `npm run build` | `package.json` |
 | `engines` | `>=20.3.0` | `package.json` |
@@ -29,8 +29,8 @@
 | 本机 npm 登录 | 失效（`ENEEDAUTH`；2026-12-06 复核仍未登录） | `npm whoami` |
 | npm 账号 | owner 持有两个：`bayjf`、`bayernjf`。work-learn 的 `@work-learn/setup@0.1.0` 由 `bayernjf` 于 2026-08-22 发布；auriga 的 `@bayjf/auriga` 必须用 `bayjf` 登录后发布 | `npm view @work-learn/setup maintainers` + owner 确认（2026-12-05） |
 | CI | push `dev` / `main` 与 PR 跑 typecheck + test + build，矩阵 Node 20 / 22 / 24；无发布任务 | `.github/workflows/ci.yml` |
-| `npm pack` | 成功；`bayjf-auriga-0.1.0.tgz`，160.2 KB，248 个文件（246 个 `dist/` + `README.md` + `package.json`），解压 635.4 KB | `npm pack --dry-run --json` |
-| 本机已有安装 | `~/.local/bin/auriga -> /Users/jiangfeng/000mycodes/auriga/dist/cli.js`，`--version` 输出 `0.1.0` | `ls -l ~/.local/bin/auriga` |
+| `npm pack` | 成功；`bayjf-auriga-0.2.0.tgz`，160.2 KB，248 个文件（246 个 `dist/` + `README.md` + `package.json`），解压 635.4 KB | `npm pack --dry-run --json` |
+| 本机已有安装 | `~/.local/bin/auriga -> /Users/jiangfeng/000mycodes/auriga/dist/cli.js`，`--version` 输出 `0.2.0` | `ls -l ~/.local/bin/auriga` |
 | 分支 | `origin/main` = `67bee68`（PR #29，H1–H3）；`origin/dev` = `e957bd8`（H4 + 发布梳理文档，领先 6 个提交） | `git log --oneline` |
 
 补充：`dist/` 在 `.gitignore` 里，不入库；新克隆必须 `npm run build` 才有可执行文件。`materials/` 同样不入库，只存在本机。
@@ -57,8 +57,8 @@ auriga --version
 ### 3.3 从 tarball 装
 
 ```bash
-npm pack                                  # prepack 会先构建；产出 bayjf-auriga-0.1.0.tgz
-npm i -g ./bayjf-auriga-0.1.0.tgz
+npm pack                                  # prepack 会先构建；产出 bayjf-auriga-0.2.0.tgz
+npm i -g ./bayjf-auriga-0.2.0.tgz
 auriga --version
 ```
 
@@ -232,7 +232,7 @@ auriga --version
 | 安装与首跑文档 | README 有 BYO-key、安全隐私、平台说明；英文 README 已加 | 90% | 发布后补 `npx` 实测 |
 | 安全默认 | CLI 默认 D1、ACP 默认 D0；无 OS 沙箱与隐私说明已写明 | 80% | 可选：`doctor` 检查 `model.json` 权限 |
 | 分发渠道 | 仅源码与本机 tarball | 10% | R-28～R-30 |
-| 版本治理 | 0 tag、0 Release、版本号 0.1.0 | 0% | R-12～R-14 |
+| 版本治理 | 0 tag、0 Release、版本号 0.2.0 | 0% | R-12～R-14 |
 
 **结论**：距「能公开下载」还差 2 组：npm 登录（`bayjf`）与首个 tag / Release / 正式 `npm publish`。包元数据、安装文档、安全默认、CHANGELOG 与 `npm publish --dry-run` 已完成。LICENSE 已由 owner 延后，单列为「对外宣布前」缺口；英文 README 已完成。
 

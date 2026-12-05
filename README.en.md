@@ -9,7 +9,7 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.1.0; the first public release is planned as 0.2.0.
+- Version 0.2.0, the first public release.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -38,7 +38,7 @@ From a tarball:
 
 ```bash
 npm pack          # prepack builds first
-npm i -g ./bayjf-auriga-0.1.0.tgz
+npm i -g ./bayjf-auriga-0.2.0.tgz
 auriga --version
 ```
 

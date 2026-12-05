@@ -4,9 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-06
 
-Target: `0.2.0`, the first public release. Version `0.1.0` was never published.
+The first public release. Version `0.1.0` was never published.
 
 ### Added
 
