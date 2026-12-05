@@ -206,11 +206,12 @@ function updateFor(
       return messageChunkFor(event.text, event.messageId);
     case "tool_start":
       capturePreviousText(event.call.name, event.call.id, event.call.arguments.path, cwd, previousText);
-      return { sessionUpdate: "tool_call", ...toolCallFor(event.call) };
+      return { sessionUpdate: "tool_call", ...toolCallFor(event.call, cwd) };
     case "tool_end":
       return {
         sessionUpdate: "tool_call_update",
         ...toolCallUpdateFor(event.call, event.result, {
+          cwd,
           ...(previousText.has(event.call.id) ? { previousText: previousText.get(event.call.id) } : {}),
         }),
       };

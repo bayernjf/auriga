@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type {
   ContentBlock,
@@ -50,13 +51,23 @@ export function toolTitleFor(call: ToolCall): string {
   return `${call.name}(${JSON.stringify(call.arguments)})`;
 }
 
-export function toolLocationsFor(call: ToolCall): Array<{ path: string }> | undefined {
+/**
+ * Paths the client is told about are absolute: the editor resolves a location
+ * against the session `cwd` only when it is the agent that says so, and a
+ * relative path is ambiguous once the file is opened from somewhere else.
+ * `title` and `rawInput` stay as the model wrote them.
+ */
+export function toolLocationsFor(call: ToolCall, cwd?: string): Array<{ path: string }> | undefined {
   const path = call.arguments.path;
-  return typeof path === "string" ? [{ path }] : undefined;
+  return typeof path === "string" ? [{ path: absolutePath(path, cwd) }] : undefined;
 }
 
-export function toolCallFor(call: ToolCall): AcpToolCall {
-  const locations = toolLocationsFor(call);
+function absolutePath(path: string, cwd: string | undefined): string {
+  return cwd === undefined ? path : resolve(cwd, path);
+}
+
+export function toolCallFor(call: ToolCall, cwd?: string): AcpToolCall {
+  const locations = toolLocationsFor(call, cwd);
   return {
     toolCallId: call.id,
     title: toolTitleFor(call),
@@ -78,7 +89,7 @@ export function toolCallFor(call: ToolCall): AcpToolCall {
 export function toolCallUpdateFor(
   call: ToolCall,
   result: ToolResult,
-  options: { previousText?: string | undefined } = {},
+  options: { previousText?: string | undefined; cwd?: string | undefined } = {},
 ): ToolCallUpdate {
   if (!result.ok) {
     return {
@@ -88,7 +99,7 @@ export function toolCallUpdateFor(
     };
   }
 
-  const content = successContentFor(call, result, options.previousText);
+  const content = successContentFor(call, result, options.previousText, options.cwd);
   return {
     toolCallId: call.id,
     status: "completed",
@@ -100,10 +111,18 @@ function successContentFor(
   call: ToolCall,
   result: ToolResult,
   previousText: string | undefined,
+  cwd: string | undefined,
 ): ToolCallContent[] | undefined {
   if (call.name === "write_file" && typeof call.arguments.path === "string") {
     const newText = typeof call.arguments.content === "string" ? call.arguments.content : "";
-    return [{ type: "diff", path: call.arguments.path, oldText: previousText ?? "", newText }];
+    return [
+      {
+        type: "diff",
+        path: absolutePath(call.arguments.path, cwd),
+        oldText: previousText ?? "",
+        newText,
+      },
+    ];
   }
   if (call.name === "run_shell") {
     return [{ type: "content", content: { type: "text", text: truncateOutput(result.output) } }];

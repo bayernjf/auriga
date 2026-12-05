@@ -414,14 +414,14 @@ describe("ACP tool calls", () => {
       kind: "edit",
       title: "a.txt",
       status: "in_progress",
-      locations: [{ path: "a.txt" }],
+      locations: [{ path: join(dir, "a.txt") }],
       rawInput: { path: "a.txt", content: "new\n" },
     });
     expect(harness.updates[1]?.update).toMatchObject({
       sessionUpdate: "tool_call_update",
       toolCallId: "call-1",
       status: "completed",
-      content: [{ type: "diff", path: "a.txt", oldText: "old\n", newText: "new\n" }],
+      content: [{ type: "diff", path: join(dir, "a.txt"), oldText: "old\n", newText: "new\n" }],
     });
     expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("new\n");
     harness.connection.close();
