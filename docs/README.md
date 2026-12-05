@@ -35,6 +35,7 @@
 | [`iteration/2026-12-05-au-56.md`](iteration/2026-12-05-au-56.md) | 宿主接入 H3（会话、注入、多轮）的落地过程：11 个任务与 8 个提交、实现事实、与设计的出入与待确认项（改 `src/host/`、`src/mcp/`、`src/cli.ts` 的会话 / 模型 / MCP / 输出格式之前读） |
 | [`iteration/2026-12-05-au-57.md`](iteration/2026-12-05-au-57.md) | 宿主接入 H4（上下文与技能）的落地过程：AGENTS.md 收集与 32 KB 上限、`.agents/skills` 发现、系统提示合成顺序、ACP 客户端 `systemPrompt`，以及一处被 TS 放过的字段名坑（改 `src/context/` 或系统提示之前读） |
 | [`iteration/2026-12-05-host-integration-handoff.md`](iteration/2026-12-05-host-integration-handoff.md) | 接手宿主接入的会话开工前读：仓库与 PR 实测快照、起手命令、本机环境坑、口径与未核对项 |
+| [`iteration/2026-12-06-release-prep.md`](iteration/2026-12-06-release-prep.md) | 首次公开发布的工程准备：包元数据与 Node 22、CLI 默认 D1、BYO-key / 安全 / 英文 README / CHANGELOG，以及验证与未做项 |
 
 ## 子目录
 
@@ -42,7 +43,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 13 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 15 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 16 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

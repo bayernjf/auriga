@@ -96,25 +96,25 @@ auriga --version
 | R-01 | LICENSE | ⏸ 不存在 | owner 2026-12-06 决定先不做（AU-61 延后）；不阻塞技术发布，但 public 仓库无 LICENSE = 默认保留所有权利，README 不得宣称 open source；ACP Registry 登记前必须补 | P1（对外宣布前） |
 | R-02 | 依赖许可核对 | ⬜ 未做 | 核对 `@agentclientprotocol/sdk`、`zod` 及其传递依赖的许可，确认可再分发；把结果记进本文档 | P0 |
 | R-03 | 名称与 scope | ✅ | `@bayjf/auriga` 在 npm 上 404（未被占用）；owner 确认持有 `bayjf` 账号（2026-12-05），`@bayjf` scope 归该账号；发布时必须登录 `bayjf`，用 `bayernjf` 会没权限；GitHub 仓库已存在 | P1 |
-| R-04 | SECURITY.md | ❌ 不存在 | 公开一个会执行 shell 的工具，应给出漏洞报告渠道与支持范围 | P1 |
+| R-04 | SECURITY.md | ✅ 已有 | 记录支持范围、私密报告入口与威胁模型 | P1 |
 
 ### 4.2 包元数据
 
 | 编号 | 事项 | 现状 | 动作 | 优先级 |
 |---|---|---|---|---|
-| R-05 | 去掉 `private: true` | ❌ 仍为 true | 删掉该字段 | P0 |
-| R-06 | `publishConfig` | ❌ 缺失 | `{ "access": "public" }`（scoped 包必须） | P0 |
-| R-07 | 仓库元数据 | ❌ 缺失 | 补 `repository` / `homepage` / `bugs` / `keywords` / `author`，让 npm 页面可跳转 | P1 |
+| R-05 | 去掉 `private: true` | ✅ 已删 | — | P0 |
+| R-06 | `publishConfig` | ✅ 已加 | `{ "access": "public" }` | P0 |
+| R-07 | 仓库元数据 | ✅ 已补 | `repository` / `homepage` / `bugs` / `keywords` / `author` 均已加 | P1 |
 | R-08 | `license` 字段 | ⏸ 缺失 | 随 R-01 延后；补 LICENSE 时一起加 SPDX 标识 | P1（对外宣布前） |
-| R-09 | `engines` 复核 | ⚠️ `>=20.3.0` | 已拍板：公开版改 `>=22.0.0`，CI 矩阵改 22 / 24（Node 20 已于 2026-04-30 EOL，[nodejs/Release](https://github.com/nodejs/Release)） | P0 |
+| R-09 | `engines` 复核 | ✅ `>=22.0.0` | CI 矩阵已改 22 / 24（Node 20 已于 2026-04-30 EOL，[nodejs/Release](https://github.com/nodejs/Release)） | P0 |
 | R-10 | 打包体积 | ⚠️ 246 个 dist 文件 | 可选：发布构建关掉 source map；不影响正确性 | P2 |
-| R-11 | `npm publish --dry-run` | ⬜ 未做 | AU-62 已要求的发布演练；确认无密钥、无多余文件、`bin` 指向正确 | P0 |
+| R-11 | `npm publish --dry-run` | ✅ 已过 | 251 个条目，无密钥、无多余文件，`bin` 指向 `dist/cli.js` | P0 |
 
 ### 4.3 发布流水线
 
 | 编号 | 事项 | 现状 | 动作 | 优先级 |
 |---|---|---|---|---|
-| R-12 | CHANGELOG | ❌ 无 | 新建 `CHANGELOG.md`，Keep a Changelog 风格、英文；按 tag 维护 | P0 |
+| R-12 | CHANGELOG | ✅ 已有 | Keep a Changelog 风格；`[Unreleased]` 目标 `0.2.0` | P0 |
 | R-13 | tag 规范 | ❌ 0 个 | 见 §5.3 方案 A′；annotated tag `vX.Y.Z`，打在发布准备合并后的 `main` 上 | P0 |
 | R-14 | GitHub Release | ❌ 0 个 | 英文标题与说明（GitHub 元数据用英文，见 AGENTS.md）；附 `bayjf-auriga-X.Y.Z.tgz` 与 `.sha256` | P0 |
 | R-15 | npm 发布工作流 | ❌ 无 | 首发由 owner 本机手动 `npm publish --access public`（2026-12-06 拍板）；`on: push: tags: v*` 的自动化（`NPM_TOKEN` 或 Trusted Publishing）随后再做 | P1 |
@@ -126,8 +126,8 @@ auriga --version
 | 编号 | 事项 | 现状 | 动作 | 优先级 |
 |---|---|---|---|---|
 | R-18 | README 安装段 | ✅ 本轮已加 | 源码 / tarball 两条路 + 发布后的 `npx` | P0 |
-| R-19 | BYO-key 快速开始 | ⬜ 未写 | 外部用户没有本机 model-hub；要给出 direct OpenAI 兼容端点的完整示例与 `doctor` 排错 | P0 |
-| R-20 | 英文 README | ❌ 全中文 | 已拍板作为首发门槛（2026-12-06）：至少 `README.en.md` 或英文首屏，公开受众与 ACP Registry 都是英文 | P0 |
+| R-19 | BYO-key 快速开始 | ✅ 已有 | README 给出配置文件与环境变量两种形态 + `doctor` | P0 |
+| R-20 | 英文 README | ✅ 已有 | `README.en.md` 覆盖安装、模型配置、命令、安全与许可证现状 | P0 |
 | R-21 | `auriga update` 占位 | ⚠️ 退出 2 | 公开前要么实现，要么在 README 明说「暂不支持自更新」 | P1 |
 | R-22 | 平台支持说明 | ⬜ 未写 | 明确「只在 macOS / Linux 验证，Windows 未验证」 | P1 |
 
@@ -135,10 +135,10 @@ auriga --version
 
 | 编号 | 事项 | 现状 | 动作 | 优先级 |
 |---|---|---|---|---|
-| R-23 | CLI 默认危险等级 | ⚠️ 默认 3 | 已拍板改为默认 D1（工作区可写）：`src/cli.ts` 的 `args.dangerLevel ?? 3` 改为 `?? 1`；要执行 shell 必须显式 `--danger-level 3` / `--dangerously-skip-permissions` | P0 |
-| R-24 | 无 OS 沙箱 | ⚠️ 已知 | D0–D3 是进程内权限门，`run_shell` 仍以宿主用户权限执行；README 要显著警告 | P0 |
-| R-25 | 会话与日志隐私 | ⚠️ 未说明 | `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 存完整对话与工具输出；文档说明位置、内容与清理方式 | P1 |
-| R-26 | 密钥存放 | ⚠️ 明文 JSON | `~/.auriga/model.json` 明文；要求 `0600`；后续可让 `doctor` 检查权限 | P1 |
+| R-23 | CLI 默认危险等级 | ✅ 默认 D1 | `DEFAULT_DANGER_LEVEL=1`；shell 需显式 `--danger-level 3`；ACP 仍默认 D0 | P0 |
+| R-24 | 无 OS 沙箱 | ✅ 已写明 | README 与 SECURITY.md 均警告 D0–D3 不是 OS 沙箱 | P0 |
+| R-25 | 会话与日志隐私 | ✅ 已写明 | README 说明路径、内容与删除方式 | P1 |
+| R-26 | 密钥存放 | ✅ 已写明 | README 要求 `chmod 600`；`doctor` 权限检查仍可选 | P1 |
 | R-27 | 遥测 | ✅ 无 | 当前不采集任何遥测——这是隐私卖点，写进 README | P2 |
 
 ### 4.6 分发渠道
@@ -155,8 +155,8 @@ auriga --version
 
 | 编号 | 事项 | 现状 | 动作 | 优先级 |
 |---|---|---|---|---|
-| R-33 | CI 覆盖 | ✅ 三版本 | 发布前改为 22 / 24（Node 20 已 EOL） | P1 |
-| R-34 | 验证门 | ✅ 67 文件 / 575 项 | 发布提交必须全绿；tag 前再跑一次 | P0 |
+| R-33 | CI 覆盖 | ✅ 22 / 24 | 已从 20 / 22 / 24 改为 22 / 24 | P1 |
+| R-34 | 验证门 | ✅ 67 文件 / 577 项 | 发布提交必须全绿；tag 前再跑一次 | P0 |
 | R-35 | issue 模板 / Discussions | ❌ 无 | 可选；公开后至少给一个 bug 模板 | P2 |
 | R-36 | 支持政策 | ❌ 无 | 只支持最近两个 LTS；写进 README 或 Release 说明 | P2 |
 
@@ -227,14 +227,14 @@ auriga --version
 | 维度 | 现状 | 就绪度 | 主要缺口 |
 |---|---|---|---|
 | 法务与许可 | 无 LICENSE、`license` 字段缺失 | 0%（owner 延后） | R-01 / R-08；不阻塞技术发布，挡对外宣布与 ACP Registry |
-| 包元数据 | 有 bin / files / engines / prepack；缺 6 项元数据，`private: true` | 40% | R-05～R-09 |
-| 发布流水线 | CI 三版本验证齐全；无 tag / Release / CHANGELOG / 发布 job | 20% | R-12～R-16 |
-| 安装与首跑文档 | README 有命令与模型配置；本轮补了安装段；无 BYO-key 与英文版 | 40% | R-19、R-20 |
-| 安全默认 | ACP 默认 D0（好）；CLI 默认 D3；无 OS 沙箱；无隐私说明 | 25% | R-23～R-26 |
+| 包元数据 | 去 `private`、`publishConfig`、仓库元数据、`engines` 22 已完成 | 90% | 仅 `license` 随 R-01 延后 |
+| 发布流水线 | CHANGELOG 与 `npm publish --dry-run` 已过；无 tag / Release / 自动发布 job | 50% | R-13～R-16 |
+| 安装与首跑文档 | README 有 BYO-key、安全隐私、平台说明；英文 README 已加 | 90% | 发布后补 `npx` 实测 |
+| 安全默认 | CLI 默认 D1、ACP 默认 D0；无 OS 沙箱与隐私说明已写明 | 80% | 可选：`doctor` 检查 `model.json` 权限 |
 | 分发渠道 | 仅源码与本机 tarball | 10% | R-28～R-30 |
 | 版本治理 | 0 tag、0 Release、版本号 0.1.0 | 0% | R-12～R-14 |
 
-**结论**：距「能公开下载」还差 5 组 P0（包元数据、发布流水线、安装文档、安全默认、首个 tag/Release + npm 登录）。LICENSE 已由 owner 延后，单列为「对外宣布前」缺口；距「能公开宣布」再加许可证与英文 README（已定为首发门槛）。
+**结论**：距「能公开下载」还差 2 组：npm 登录（`bayjf`）与首个 tag / Release / 正式 `npm publish`。包元数据、安装文档、安全默认、CHANGELOG 与 `npm publish --dry-run` 已完成。LICENSE 已由 owner 延后，单列为「对外宣布前」缺口；英文 README 已完成。
 
 ## 8. 待办登记
 
