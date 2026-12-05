@@ -58,7 +58,8 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
-  argv.push(goal);
+  // A goal may start with a dash; the separator keeps it out of option parsing.
+  argv.push("--", goal);
   return argv;
 }
 

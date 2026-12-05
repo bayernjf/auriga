@@ -54,4 +54,23 @@ describe("parseArgs", () => {
     expect(parseArgs(["--unknown", "goal"]).unknownOption).toBe("--unknown");
     expect(parseArgs(["goal"]).unknownOption).toBeUndefined();
   });
+
+  it("treats every token after -- as prompt text", () => {
+    const args = parseArgs(["-p", "--", "say --hi"]);
+    expect(args.goal).toBe("say --hi");
+    expect(args.unknownOption).toBeUndefined();
+    expect(args.nonInteractive).toBe(true);
+  });
+
+  it("keeps positionals before -- and appends the ones after it", () => {
+    const args = parseArgs(["-p", "first", "--", "--second", "-x"]);
+    expect(args.goal).toBe("first --second -x");
+    expect(args.unknownOption).toBeUndefined();
+  });
+
+  it("leaves the goal empty when -- is the last token", () => {
+    const args = parseArgs(["-p", "--"]);
+    expect(args.goal).toBe("");
+    expect(args.unknownOption).toBeUndefined();
+  });
 });

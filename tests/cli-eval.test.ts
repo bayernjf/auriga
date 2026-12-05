@@ -44,6 +44,7 @@ describe("evalChildArgv", () => {
       "40",
       "--log-file",
       "/logs/case-1.jsonl",
+      "--",
       "fix the bug",
     ]);
   });
@@ -60,6 +61,12 @@ describe("evalChildArgv", () => {
     expect(argv).toContain("--max-output-tokens");
     expect(argv[argv.indexOf("--model-config") + 1]).toBe("/tmp/model.json");
     expect(argv[argv.length - 1]).toBe("go");
+  });
+
+  it("separates the goal so a goal starting with a dash stays a goal", () => {
+    const argv = evalChildArgv(base, "--fix the bug", "/ws", "/logs/x.jsonl");
+    expect(argv[argv.length - 2]).toBe("--");
+    expect(argv[argv.length - 1]).toBe("--fix the bug");
   });
 });
 

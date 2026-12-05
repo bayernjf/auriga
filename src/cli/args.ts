@@ -80,6 +80,11 @@ export function parseArgs(argv: string[]): CliArgs {
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
+    if (a === "--") {
+      // Everything after the separator is prompt text, never an option.
+      rest.push(...argv.slice(i + 1));
+      break;
+    }
     if (a === "-p" || a === "--print") nonInteractive = true;
     else if (a === "--improve") improve = true;
     else if (a === "--dream") dream = true;
