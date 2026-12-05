@@ -65,6 +65,23 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).usageError).toBeUndefined();
   });
 
+  it("maps the permission aliases onto --danger-level 3", () => {
+    expect(parseArgs(["--dangerously-skip-permissions", "goal"]).dangerLevel).toBe(3);
+    expect(parseArgs(["--permission-mode", "bypassPermissions", "goal"]).dangerLevel).toBe(3);
+    expect(parseArgs(["--permission-mode", "bypassPermissions", "--danger-level", "0", "goal"]).dangerLevel).toBe(3);
+  });
+
+  it("keeps the current level for --permission-mode default", () => {
+    expect(parseArgs(["--permission-mode", "default", "goal"]).dangerLevel).toBeUndefined();
+    expect(parseArgs(["--permission-mode", "default", "--danger-level", "1", "goal"]).dangerLevel).toBe(1);
+    expect(parseArgs(["--danger-level", "1", "--permission-mode", "default", "goal"]).dangerLevel).toBe(1);
+  });
+
+  it("records a usage error for a bad or missing --permission-mode value", () => {
+    expect(parseArgs(["--permission-mode", "yolo", "goal"]).usageError).toContain('unknown value "yolo"');
+    expect(parseArgs(["--permission-mode"]).usageError).toContain("requires a value");
+  });
+
   it("records unknown dash options", () => {
     expect(parseArgs(["--unknown", "goal"]).unknownOption).toBe("--unknown");
     expect(parseArgs(["goal"]).unknownOption).toBeUndefined();

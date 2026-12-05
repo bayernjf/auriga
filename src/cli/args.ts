@@ -80,6 +80,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let resume = false;
   let skillDirs: string[] | undefined;
   let dangerLevel: number | undefined;
+  let skipPermissions = false;
+  let permissionMode: "default" | "bypassPermissions" | undefined;
   let memoryFile: string | undefined;
   let logDir: string | undefined;
   let cwd: string | undefined;
@@ -102,9 +104,9 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--json") json = true;
     else if (a === "--output-format") {
       const value = argv[++i];
-      if (value === undefined) usageError = "--output-format requires a value: text | json | stream-json";
+      if (value === undefined) usageError ??= "--output-format requires a value: text | json | stream-json";
       else if ((OUTPUT_FORMATS as readonly string[]).includes(value)) outputFormat = value as OutputFormat;
-      else usageError = `--output-format: unknown value "${value}" (expected text | json | stream-json)`;
+      else usageError ??= `--output-format: unknown value "${value}" (expected text | json | stream-json)`;
     }
     else if (a === "--progress") progress = true;
     else if (a === "--quiet") quiet = true;
@@ -127,6 +129,13 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--resume") resume = true;
     else if (a === "--skills") skillDirs = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--danger-level") { const v = parseIntArg(argv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
+    else if (a === "--dangerously-skip-permissions") skipPermissions = true;
+    else if (a === "--permission-mode") {
+      const value = argv[++i];
+      if (value === undefined) usageError ??= "--permission-mode requires a value: default | bypassPermissions";
+      else if (value === "default" || value === "bypassPermissions") permissionMode = value;
+      else usageError ??= `--permission-mode: unknown value "${value}" (expected default | bypassPermissions)`;
+    }
     else if (a === "--memory-file") memoryFile = argv[++i];
     else if (a === "--log-dir") logDir = argv[++i];
     else if (a === "--model-config") modelConfig = argv[++i];
@@ -136,6 +145,9 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a.startsWith("-")) unknownOption = a;
     else rest.push(a);
   }
+  // Bypassing confirmations always means D3, whatever --danger-level said.
+  if (skipPermissions || permissionMode === "bypassPermissions") dangerLevel = 3;
+
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
   if (outputFormat !== undefined) args.outputFormat = outputFormat;

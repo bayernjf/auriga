@@ -71,6 +71,8 @@ Run:
   --max-turns <n>          Turn cap (default: 50)
   --max-output-tokens <n>  Tool output cap (default: 8000)
   --danger-level <0-3>     Maximum allowed tool danger (default: 3)
+  --dangerously-skip-permissions  Same as --danger-level 3
+  --permission-mode <mode> default (keep the current level) | bypassPermissions (same as --danger-level 3)
   --resume                 Resume from --log-file
   --mock                   Explicitly run the scripted demo without a model
 
