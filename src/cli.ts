@@ -42,6 +42,7 @@ import {
   writeEvalReport,
 } from "./cli/eval.js";
 import { loadSkills } from "./skill/load.js";
+import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
@@ -98,7 +99,8 @@ Output:
 Context and improvement:
   --prompt-file <path>     Versioned prompt JSON (default: .auriga/prompt.json)
   --memory-file <path>     Semantic memory JSONL
-  --skills <dirs>          Comma-separated skill directories
+  --skills <dirs>          Comma-separated skill directories (plus .agents/skills)
+  --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
@@ -571,13 +573,24 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
   }
 }
 
-async function loadConfiguredSkills(args: CliArgs): Promise<Skill[]> {
-  if (!args.skillDirs || args.skillDirs.length === 0) return [];
-  const result = await loadSkills(args.skillDirs);
+/**
+ * Skills for a run: the explicit `--skills` directories first, then the
+ * conventional `<git root>/.agents/skills`, then `~/.agents/skills`. A name
+ * already taken is not shadowed, so an explicit skill wins over a project one,
+ * and a project one over the user's (design §10). A broken skill is reported
+ * and skipped; the others still load.
+ */
+async function loadConfiguredSkills(args: CliArgs, cwd: string): Promise<Skill[]> {
+  const discovered = await discoverSkillDirs(cwd);
+  const dirs = [...(args.skillDirs ?? []), ...discovered.project, ...discovered.user];
+  if (dirs.length === 0) return [];
+  const result = await loadSkills(dirs);
   for (const f of result.failures) {
     process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
   }
-  return result.skills;
+  const byName = new Map<string, Skill>();
+  for (const skill of result.skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
+  return [...byName.values()];
 }
 
 /** One goal per stdin line: `{"type":"user","message":{"role":"user","content":"…"}}`. */
@@ -619,7 +632,7 @@ function mcpEntriesFor(args: CliArgs): McpServerEntry[] | null {
  * diagnostic here goes to stderr.
  */
 async function runAcpCommand(args: CliArgs): Promise<void> {
-  const skills = await loadConfiguredSkills(args);
+  const skills = await loadConfiguredSkills(args, args.cwd ?? process.cwd());
   const memory = args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
@@ -661,6 +674,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       maxTurns: args.maxTurns,
       maxOutputTokens: args.maxOutputTokens,
       systemPrompt: loadPromptFile(args.promptFile).current(),
+      ...(args.appendSystemPrompt !== undefined ? { appendSystemPrompt: args.appendSystemPrompt } : {}),
       ...(skills.length > 0 ? { skills } : {}),
       ...(memory ? { memory } : {}),
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
@@ -792,7 +806,9 @@ async function main(): Promise<void> {
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
 
-  const skills = await loadConfiguredSkills(args);
+  const workspaceCwd = args.cwd ?? process.cwd();
+  const skills = await loadConfiguredSkills(args, workspaceCwd);
+  const agentsMd = (await collectAgentsMd(workspaceCwd)).text;
 
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
   const registry = buildRegistry({
@@ -849,6 +865,8 @@ async function main(): Promise<void> {
     dangerLevel,
     model,
     systemPrompt: loadPromptFile(args.promptFile).current(),
+    ...(agentsMd ? { agentsMd } : {}),
+    ...(args.appendSystemPrompt !== undefined ? { appendSystemPrompt: args.appendSystemPrompt } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(memory ? { memory } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
