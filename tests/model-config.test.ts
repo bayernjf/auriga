@@ -81,6 +81,28 @@ describe("parseModelConfig", () => {
       expect(() => parseModelConfig(text)).toThrow(/requestTimeoutMs: expected a positive integer/);
     }
   });
+
+  it("accepts an optional contextWindowTokens in both shapes", () => {
+    const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", contextWindowTokens: 128_000 }));
+    expect(hub.kind === "hub" ? hub.contextWindowTokens : undefined).toBe(128_000);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", contextWindowTokens: 32_000 }),
+    );
+    expect(direct.kind === "openai" ? direct.contextWindowTokens : undefined).toBe(32_000);
+  });
+
+  it("leaves contextWindowTokens absent when it is not configured", () => {
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "contextWindowTokens",
+    );
+  });
+
+  it("rejects a contextWindowTokens that is not a positive integer", () => {
+    for (const bad of [0, -1, 1.5, "1000"]) {
+      const text = JSON.stringify({ hubUrl: "http://hub", hubToken: "t", contextWindowTokens: bad });
+      expect(() => parseModelConfig(text)).toThrow(/contextWindowTokens: expected a positive integer/);
+    }
+  });
 });
 
 describe("resolveModel", () => {

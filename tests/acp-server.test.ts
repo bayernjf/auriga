@@ -18,7 +18,7 @@ import { createAcpApp } from "../src/host/acp/server.js";
 import type { AcpOptions } from "../src/host/acp/server.js";
 import { SessionStore, cwdKey } from "../src/host/session/store.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
-import type { Message, Tool } from "../src/types.js";
+import type { Message, TokenUsage, Tool } from "../src/types.js";
 import { cliEntry, isolatedEnv, makeTempDir } from "./helpers/run-cli.js";
 
 type Step = Message | ((signal?: AbortSignal) => Promise<Message>);
@@ -27,7 +27,15 @@ type Step = Message | ((signal?: AbortSignal) => Promise<Message>);
 class ScriptedModel implements ModelAdapter {
   readonly seen: Message[][] = [];
 
-  constructor(private readonly script: Step[]) {}
+  constructor(
+    private readonly script: Step[],
+    /** Reported after a call; `usage_update` is only sent when the host knows the window. */
+    private readonly usage?: TokenUsage,
+  ) {}
+
+  get lastUsage(): TokenUsage | undefined {
+    return this.usage;
+  }
 
   async generate(messages: Message[], _tools: Tool[], signal?: AbortSignal): Promise<Message> {
     this.seen.push(messages);
@@ -1066,6 +1074,7 @@ describe("ACP model configuration (H3-4)", () => {
 describe("ACP MCP servers (H3-5)", () => {
   const mcpServerPath = fileURLToPath(new URL("./fixtures/mcp-mock-server.mjs", import.meta.url));
   const envServerPath = fileURLToPath(new URL("./fixtures/mcp-env-server.mjs", import.meta.url));
+  const lifecycleServerPath = fileURLToPath(new URL("./fixtures/mcp-lifecycle-server.mjs", import.meta.url));
 
   it("connects a stdio server and lets the model call its tools", async () => {
     const harness = await connect([
@@ -1126,6 +1135,97 @@ describe("ACP MCP servers (H3-5)", () => {
     expect(seen).not.toContain("super-secret-value");
     expect(seen).toContain("[redacted]");
     expect(JSON.stringify(harness.updates)).not.toContain("super-secret-value");
+    harness.connection.close();
+  });
+
+  it("passes env through untouched and keeps the inherited environment", async () => {
+    process.env.AURIGA_TEST_INHERITED = "from-parent";
+    const report = join(makeDir(), "env.json");
+    const harness = await connect([
+      toolCall("mcp__lifecycle__report", {}, "call-1"),
+      assistant("done"),
+    ]);
+    try {
+      const { sessionId } = await harness.agent.request("session/new", {
+        cwd: makeDir(),
+        mcpServers: [
+          {
+            name: "lifecycle",
+            command: process.execPath,
+            args: [lifecycleServerPath],
+            env: [
+              { name: "MCP_TOKEN", value: "token with spaces & symbols" },
+              { name: "ENV_REPORT", value: report },
+            ],
+          },
+        ],
+      });
+      await harness.agent.request("session/prompt", { sessionId, prompt: [text("report")] });
+
+      // The child saw the declared value byte for byte, on top of the parent's env.
+      expect(JSON.parse(readFileSync(report, "utf8"))).toEqual({
+        token: "token with spaces & symbols",
+        inherited: "from-parent",
+      });
+      // What comes back through a tool is still scrubbed.
+      const seen = JSON.stringify(harness.models[0]?.seen ?? []);
+      expect(seen).not.toContain("token with spaces & symbols");
+      harness.connection.close();
+    } finally {
+      delete process.env.AURIGA_TEST_INHERITED;
+    }
+  });
+
+  it("closes the MCP child when the session is closed", async () => {
+    const marker = join(makeDir(), "exited.txt");
+    const harness = await connect([assistant("done")]);
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd: makeDir(),
+      mcpServers: [
+        {
+          name: "lifecycle",
+          command: process.execPath,
+          args: [lifecycleServerPath],
+          env: [{ name: "EXIT_MARKER", value: marker }],
+        },
+      ],
+    });
+
+    await harness.agent.request("session/close", { sessionId });
+    expect(existsSync(marker)).toBe(true);
+    harness.connection.close();
+  });
+});
+
+describe("ACP usage update (H3-9)", () => {
+  const usageModel = (script: Step[]): AcpOptions["modelCatalog"] => ({
+    load: async () => ({ current: "m", options: [{ value: "m", name: "m" }] }),
+    make: () => new ScriptedModel(script, { promptTokens: 10, completionTokens: 5, totalTokens: 15 }),
+  });
+
+  const usageUpdates = (harness: Harness): Array<Record<string, unknown>> =>
+    harness.updates
+      .map((entry) => entry.update as Record<string, unknown>)
+      .filter((update) => update.sessionUpdate === "usage_update");
+
+  it("sends usage_update when the context window is configured", async () => {
+    const harness = await connect([assistant("hi")], {
+      contextWindowTokens: 1000,
+      modelCatalog: usageModel([assistant("hi")]),
+    });
+    const sessionId = await newSession(harness, makeDir());
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] });
+
+    expect(usageUpdates(harness)).toEqual([{ sessionUpdate: "usage_update", used: 15, size: 1000 }]);
+    harness.connection.close();
+  });
+
+  it("sends no usage_update when the context window is unknown", async () => {
+    const harness = await connect([assistant("hi")], { modelCatalog: usageModel([assistant("hi")]) });
+    const sessionId = await newSession(harness, makeDir());
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] });
+
+    expect(usageUpdates(harness)).toEqual([]);
     harness.connection.close();
   });
 });

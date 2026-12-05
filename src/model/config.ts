@@ -20,6 +20,8 @@ export interface ModelHubSource {
   model?: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Context window of the model; lets a host report `usage_update`. */
+  contextWindowTokens?: number;
 }
 
 export interface ModelDirectSource {
@@ -29,13 +31,15 @@ export interface ModelDirectSource {
   model: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Context window of the model; lets a host report `usage_update`. */
+  contextWindowTokens?: number;
 }
 
 export type ModelSource = ModelHubSource | ModelDirectSource;
 export type ModelResolution = ModelSource | { kind: "mock" };
 
-const HUB_KEYS = new Set(["hubUrl", "hubToken", "model", "requestTimeoutMs"]);
-const DIRECT_KEYS = new Set(["baseUrl", "apiKey", "model", "requestTimeoutMs"]);
+const HUB_KEYS = new Set(["hubUrl", "hubToken", "model", "requestTimeoutMs", "contextWindowTokens"]);
+const DIRECT_KEYS = new Set(["baseUrl", "apiKey", "model", "requestTimeoutMs", "contextWindowTokens"]);
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -56,6 +60,16 @@ function readRequestTimeoutMs(data: Record<string, unknown>, where: string): num
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
     throw new Error(`${where}.requestTimeoutMs: expected a positive integer`);
+  }
+  return value;
+}
+
+/** Optional `contextWindowTokens`: absent, or a positive integer number of tokens. */
+function readContextWindowTokens(data: Record<string, unknown>, where: string): number | undefined {
+  const value = data.contextWindowTokens;
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${where}.contextWindowTokens: expected a positive integer`);
   }
   return value;
 }
@@ -87,6 +101,8 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     if (typeof data.model === "string" && data.model.length > 0) source.model = data.model;
     const timeout = readRequestTimeoutMs(data, where);
     if (timeout !== undefined) source.requestTimeoutMs = timeout;
+    const window = readContextWindowTokens(data, where);
+    if (window !== undefined) source.contextWindowTokens = window;
     return source;
   }
 
@@ -100,12 +116,14 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
       throw new Error(`${where}.model: expected a non-empty string`);
     }
     const timeout = readRequestTimeoutMs(data, where);
+    const window = readContextWindowTokens(data, where);
     return {
       kind: "openai",
       baseUrl: data.baseUrl,
       apiKey: data.apiKey,
       model: data.model,
       ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+      ...(window !== undefined ? { contextWindowTokens: window } : {}),
     };
   }
 

@@ -58,6 +58,8 @@ export interface AcpOptions {
   sessionRoot?: string;
   /** Servers from `--mcp-config`, connected for every session. */
   mcpServers?: McpServerEntry[];
+  /** Context window of the model; `usage_update` is only sent when it is known. */
+  contextWindowTokens?: number;
 }
 
 interface AcpSession {
@@ -227,7 +229,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           });
       };
       const stream = tapLog(session.log, (event) => {
-        const update = updateFor(event, session.runtime.config.cwd, previousText);
+        const update = updateFor(event, session.runtime.config.cwd, previousText, options.contextWindowTokens);
         if (update) send(update);
       });
 
@@ -479,6 +481,7 @@ function updateFor(
   event: HostEvent,
   cwd: string,
   previousText: Map<string, string>,
+  contextWindowTokens?: number,
 ): Record<string, unknown> | undefined {
   switch (event.type) {
     case "text_delta":
@@ -494,7 +497,15 @@ function updateFor(
           ...(previousText.has(event.call.id) ? { previousText: previousText.get(event.call.id) } : {}),
         }),
       };
-    // `usage` needs a context window size auriga does not know yet (H3), and
+    case "usage":
+      // `usage_update` carries the window size, so it is only sent when the
+      // model config declared one; `used` is what the latest call reported.
+      if (contextWindowTokens === undefined) return undefined;
+      return {
+        sessionUpdate: "usage_update",
+        used: event.usage.totalTokens,
+        size: contextWindowTokens,
+      };
     // `stopped` belongs to the prompt response, not to the update stream.
     default:
       return undefined;
