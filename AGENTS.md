@@ -16,7 +16,7 @@
 
 ## 工程纪律
 
-- Node ≥ 22，ESM，import 路径带 `.js` 后缀。
+- Node ≥ 20.3（`engines`，H1 实测下限；开发与 CI 用 22），ESM，import 路径带 `.js` 后缀。
 - TypeScript 严格全开：`strict` / `noUncheckedIndexedAccess` / `exactOptionalPropertyTypes` / `noUnusedLocals` / `noUnusedParameters`。
 - 命令格式 / 模型变化必须同步 `README.md` 与 `handoff.md`。
 

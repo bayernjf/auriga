@@ -10,18 +10,38 @@
 
 ## 状态
 
-- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地。
-- 验证：`npm run typecheck`、`npm test`（48 文件 / 363 项）、`npm run build` 全绿。
+- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线已完成。
+- 验证：`npm run typecheck`、`npm test`（53 文件 / 404 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 开发
+
+需要 Node ≥ 20.3（`engines`；开发与 CI 用 22）。ESM，import 路径带 `.js` 后缀。
 
 ```bash
 npm run typecheck
 npm test
 npm run build
 ```
+
+打包：`npm pack` 只收 `dist/`（外加 npm 必带的 `package.json`、`README.md`），`prepack` 会先构建一次；`private: true` 留到发布里程碑再去掉。
+
+## 命令行
+
+无头模式（`-p`）的退出码是给集成方看的契约：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 运行正常结束 |
+| 1 | 运行未正常结束（模型失败、超时、达到轮数上限等） |
+| 2 | 用法或配置错误（未知 flag、非法取值、缺值、两者冲突、显式配置文件不存在） |
+
+- `--`：之后的 token 一律当提示词，`auriga -p -- "say --hi"` 不再报 `unknown option`。
+- `--output-format text|json`：`json` 输出单个 JSON 对象（`reason` / `turns` / `lastOutput` / `logFile`），`text` 输出纯文本；`--json` 是 `json` 的别名，两者同时给且不一致时退出 2；`stream-json` 随 H3 提供。
+- 免确认开关：`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
+- `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
+- `auriga acp` / `auriga update`：已占位，退出 2 并指向对应里程碑。
 
 ## 模型配置
 
