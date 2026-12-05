@@ -82,7 +82,7 @@
 
 - 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
 - 归档文件冻结只读，不再追加新决策。
-- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）、[`docs/handoff-archive-2026-12-05-d.md`](./docs/handoff-archive-2026-12-05-d.md)（AU-48 真实代码库级 eval 集）。
+- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）、[`docs/handoff-archive-2026-12-05-d.md`](./docs/handoff-archive-2026-12-05-d.md)（AU-48 真实代码库级 eval 集）、[`docs/handoff-archive-2026-12-05-e.md`](./docs/handoff-archive-2026-12-05-e.md)（AU-49 eval 运行器产品化 + token 成本）。
 
 ## 当前状态（2026-12-05 复核：主线闭环完成；宿主接入已排期，待开工）
 
