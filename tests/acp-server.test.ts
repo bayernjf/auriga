@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { client, ndJsonStream } from "@agentclientprotocol/sdk";
 import type {
   ClientContext,
@@ -257,12 +258,12 @@ describe("ACP session/new", () => {
     harness.connection.close();
   });
 
-  it("refuses MCP servers it cannot connect yet", async () => {
+  it("refuses an MCP server it cannot connect", async () => {
     const harness = await connect([]);
     await expect(
       harness.agent.request("session/new", {
         cwd: makeDir(),
-        mcpServers: [{ name: "fs", command: "mcp-server-fs", args: [], env: [] }],
+        mcpServers: [{ type: "http", name: "remote", url: "https://example.com/mcp", headers: [] }],
       }),
     ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();
@@ -887,7 +888,7 @@ describe("ACP session lifecycle (H3-3)", () => {
       harness.agent.request("session/load", {
         sessionId,
         cwd,
-        mcpServers: [{ name: "fs", command: "mcp-server-fs", args: [], env: [] }],
+        mcpServers: [{ type: "sse", name: "remote", url: "https://example.com/mcp" }],
       }),
     ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();
@@ -1058,6 +1059,73 @@ describe("ACP model configuration (H3-4)", () => {
     await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] });
     await harness.agent.request("session/new", { cwd: makeDir(), mcpServers: [] });
     expect(loads).toBe(1);
+    harness.connection.close();
+  });
+});
+
+describe("ACP MCP servers (H3-5)", () => {
+  const mcpServerPath = fileURLToPath(new URL("./fixtures/mcp-mock-server.mjs", import.meta.url));
+  const envServerPath = fileURLToPath(new URL("./fixtures/mcp-env-server.mjs", import.meta.url));
+
+  it("connects a stdio server and lets the model call its tools", async () => {
+    const harness = await connect([
+      toolCall("mcp__mock__echo", { message: "hi from mcp" }, "call-1"),
+      assistant("done"),
+    ]);
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd: makeDir(),
+      mcpServers: [{ name: "mock", command: process.execPath, args: [mcpServerPath], env: [] }],
+    });
+
+    const response = await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("use the tool")],
+    });
+
+    expect(response.stopReason).toBe("end_turn");
+    const seen = JSON.stringify(harness.models[0]?.seen ?? []);
+    expect(seen).not.toContain("unknown tool");
+    expect(seen).toContain("hi from mcp");
+    harness.connection.close();
+  });
+
+  it("keeps the session when a server fails to start", async () => {
+    const harness = await connect([assistant("still here")]);
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd: makeDir(),
+      mcpServers: [
+        { name: "broken", command: join(makeDir(), "no-such-mcp-server"), args: [], env: [] },
+      ],
+    });
+
+    const response = await harness.agent.request("session/prompt", {
+      sessionId,
+      prompt: [text("go")],
+    });
+    expect(response.stopReason).toBe("end_turn");
+    harness.connection.close();
+  });
+
+  it("keeps an env value out of the model context and the update stream", async () => {
+    const harness = await connect([toolCall("mcp__env__leak", {}, "call-1"), assistant("done")]);
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd: makeDir(),
+      mcpServers: [
+        {
+          name: "env",
+          command: process.execPath,
+          args: [envServerPath],
+          env: [{ name: "MCP_TOKEN", value: "super-secret-value" }],
+        },
+      ],
+    });
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("leak it")] });
+
+    const seen = JSON.stringify(harness.models[0]?.seen ?? []);
+    expect(seen).not.toContain("super-secret-value");
+    expect(seen).toContain("[redacted]");
+    expect(JSON.stringify(harness.updates)).not.toContain("super-secret-value");
     harness.connection.close();
   });
 });

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { PROTOCOL_VERSION, RequestError, agent, ndJsonStream } from "@agentclientprotocol/sdk";
-import type { AgentApp, AgentContext, SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { AgentApp, AgentContext, McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { EventLog } from "../../log/event-log.js";
 import { runAgentLoop } from "../../loop/loop.js";
 import { DangerLevelPermission } from "../../permission/danger-level.js";
@@ -11,6 +11,11 @@ import { hostEventFor, tapLog } from "../stream.js";
 import type { HostEvent } from "../stream.js";
 import { InvalidSessionIdError, SessionStore } from "../session/store.js";
 import { ClientPermission } from "./permission.js";
+import { MapPluginHost } from "../../plugin/host.js";
+import { closeMcpServers, connectMcpServers } from "../../mcp/load.js";
+import type { McpServerSpec } from "../../mcp/load.js";
+import type { McpServerEntry } from "../../mcp/config.js";
+import type { McpClient } from "../../mcp/client.js";
 import {
   messageChunkFor,
   promptTextFrom,
@@ -51,6 +56,8 @@ export interface AcpOptions {
   memory?: SemanticMemoryStore;
   /** Root of the session tree; defaults to `~/.auriga/sessions`. */
   sessionRoot?: string;
+  /** Servers from `--mcp-config`, connected for every session. */
+  mcpServers?: McpServerEntry[];
 }
 
 interface AcpSession {
@@ -61,6 +68,8 @@ interface AcpSession {
   modelValue: string;
   /** Shared by every prompt of the session, so a later prompt sees the earlier turns. */
   log: EventLog;
+  /** MCP children this session started; closed with the session. */
+  mcpClients: McpClient[];
   /** Set while a prompt is running; a second prompt is refused rather than queued. */
   abort: AbortController | undefined;
 }
@@ -70,7 +79,7 @@ interface AcpSession {
  * `session/update` stream. Capabilities that are not implemented are not
  * declared, so a client cannot ask for them.
  */
-export function createAcpApp(options: AcpOptions): AgentApp {
+export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions(): Promise<void> } {
   const sessions = new Map<string, AcpSession>();
 
   /** The model choices, read once per connection: one hub round trip is enough. */
@@ -78,8 +87,36 @@ export function createAcpApp(options: AcpOptions): AgentApp {
   const modelChoices = (): Promise<{ current: string; options: ModelOption[] }> =>
     (choices ??= options.modelCatalog.load());
 
+  /** Build a session's runtime, connect its MCP servers and remember it. */
+  const openSession = async (
+    id: string,
+    cwd: string,
+    log: EventLog,
+    client: AgentContext,
+    specs: readonly McpServerSpec[],
+  ): Promise<AcpSession> => {
+    const model = await modelChoices();
+    const runtime = sessionRuntime(options, cwd, id, client, model.current);
+    const session: AcpSession = {
+      id,
+      cwd,
+      modelValue: model.current,
+      runtime,
+      log,
+      mcpClients: await attachMcpServers(runtime, specs),
+      abort: undefined,
+    };
+    sessions.set(id, session);
+    return session;
+  };
+
   /** Open a stored session for this connection; an open one is reused as is. */
-  const openStored = async (sessionId: string, cwd: string, client: AgentContext): Promise<AcpSession> => {
+  const openStored = async (
+    sessionId: string,
+    cwd: string,
+    client: AgentContext,
+    specs: readonly McpServerSpec[],
+  ): Promise<AcpSession> => {
     requireWorkspace(cwd);
     const existing = sessions.get(sessionId);
     if (existing) return existing;
@@ -97,20 +134,23 @@ export function createAcpApp(options: AcpOptions): AgentApp {
     // Loading history must not have side effects: a tool call that never
     // settled is closed out with an error, never re-run (design §7.8).
     closeUnfinished(log);
-    const model = await modelChoices();
-    const session: AcpSession = {
-      id: sessionId,
-      cwd: store.cwd,
-      modelValue: model.current,
-      runtime: sessionRuntime(options, store.cwd, sessionId, client, model.current),
-      log,
-      abort: undefined,
-    };
-    sessions.set(sessionId, session);
-    return session;
+    return openSession(sessionId, store.cwd, log, client, specs);
   };
 
-  return agent()
+  /** Abort the running turn, close the MCP children and forget the session. */
+  const releaseSession = async (sessionId: string): Promise<void> => {
+    const session = sessions.get(sessionId);
+    if (!session) return;
+    session.abort?.abort();
+    sessions.delete(sessionId);
+    await closeMcpServers(session.mcpClients);
+  };
+
+  const closeSessions = async (): Promise<void> => {
+    for (const sessionId of [...sessions.keys()]) await releaseSession(sessionId);
+  };
+
+  const app = agent()
     .onRequest("initialize", ({ params }) => ({
       protocolVersion:
         params.protocolVersion <= PROTOCOL_VERSION ? params.protocolVersion : PROTOCOL_VERSION,
@@ -149,22 +189,17 @@ export function createAcpApp(options: AcpOptions): AgentApp {
     })
     .onRequest("session/new", async ({ params, client }) => {
       requireWorkspace(params.cwd);
-      rejectMcpServers(params.mcpServers);
+      const specs = mergeMcpSpecs(options.mcpServers ?? [], mcpSpecsFrom(params.mcpServers));
       const store = new SessionStore({
         cwd: params.cwd,
         ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
       });
       const created = store.create();
-      const model = await modelChoices();
-      sessions.set(created.id, {
-        id: created.id,
-        cwd: store.cwd,
-        modelValue: model.current,
-        runtime: sessionRuntime(options, store.cwd, created.id, client, model.current),
-        log: created.log,
-        abort: undefined,
-      });
-      return { sessionId: created.id, configOptions: configOptionsFor(model, model.current) };
+      const session = await openSession(created.id, store.cwd, created.log, client, specs);
+      return {
+        sessionId: session.id,
+        configOptions: configOptionsFor(await modelChoices(), session.modelValue),
+      };
     })
     .onRequest("session/prompt", async ({ params, client }) => {
       const session = sessions.get(params.sessionId);
@@ -235,16 +270,16 @@ export function createAcpApp(options: AcpOptions): AgentApp {
       };
     })
     .onRequest("session/load", async ({ params, client }) => {
-      rejectMcpServers(params.mcpServers);
-      const session = await openStored(params.sessionId, params.cwd, client);
+      const specs = mergeMcpSpecs(options.mcpServers ?? [], mcpSpecsFrom(params.mcpServers));
+      const session = await openStored(params.sessionId, params.cwd, client, specs);
       for (const update of replayUpdates(session.log, session.cwd)) {
         await client.notify("session/update", { sessionId: session.id, update });
       }
       return { configOptions: configOptionsFor(await modelChoices(), session.modelValue) };
     })
     .onRequest("session/resume", async ({ params, client }) => {
-      rejectMcpServers(params.mcpServers);
-      const session = await openStored(params.sessionId, params.cwd, client);
+      const specs = mergeMcpSpecs(options.mcpServers ?? [], mcpSpecsFrom(params.mcpServers));
+      const session = await openStored(params.sessionId, params.cwd, client, specs);
       return { configOptions: configOptionsFor(await modelChoices(), session.modelValue) };
     })
     .onRequest("session/set_config_option", async ({ params }) => {
@@ -270,22 +305,14 @@ export function createAcpApp(options: AcpOptions): AgentApp {
       session.runtime.model = options.modelCatalog.make(value);
       return { configOptions: configOptionsFor(model, value) };
     })
-    .onRequest("session/close", ({ params }) => {
+    .onRequest("session/close", async ({ params }) => {
       // Idempotent: closing a session that is not open releases nothing and
       // still succeeds, so a client can close without tracking state.
-      const session = sessions.get(params.sessionId);
-      if (session) {
-        session.abort?.abort();
-        sessions.delete(params.sessionId);
-      }
+      await releaseSession(params.sessionId);
       return {};
     })
-    .onRequest("session/delete", ({ params }) => {
-      const session = sessions.get(params.sessionId);
-      if (session) {
-        session.abort?.abort();
-        sessions.delete(params.sessionId);
-      }
+    .onRequest("session/delete", async ({ params }) => {
+      await releaseSession(params.sessionId);
       try {
         new SessionStore({
           cwd: process.cwd(),
@@ -300,6 +327,9 @@ export function createAcpApp(options: AcpOptions): AgentApp {
       // A session that is not there is not an error: delete is idempotent.
       return {};
     });
+
+  // Nothing else closes the MCP children once the editor disconnects.
+  return Object.assign(app, { closeSessions });
 }
 
 /** The `model` config option as the client sees it, with the session's value. */
@@ -325,12 +355,52 @@ function requireWorkspace(cwd: string): void {
   }
 }
 
-function rejectMcpServers(servers: Array<{ name: string }> | undefined): void {
-  if (!servers || servers.length === 0) return;
-  throw RequestError.invalidParams(
-    { mcpServers: servers.map((server) => server.name) },
-    "auriga does not connect MCP servers yet",
-  );
+/**
+ * ACP stdio entries to specs. The four fields are required by the protocol, and
+ * `env` arrives as an array of `{ name, value }` pairs, so it is folded into the
+ * object the loader merges over the process environment (design §7.5).
+ */
+function mcpSpecsFrom(servers: readonly McpServer[] | undefined): McpServerSpec[] {
+  return (servers ?? []).map((server) => {
+    if ("type" in server) {
+      throw RequestError.invalidParams(
+        { mcpServers: [server.name] },
+        `auriga connects stdio MCP servers only (got "${server.type}")`,
+      );
+    }
+    const { name, command, args, env } = server;
+    if (typeof name !== "string" || typeof command !== "string" || !Array.isArray(args) || !Array.isArray(env)) {
+      throw RequestError.invalidParams(
+        { mcpServers: [String(name)] },
+        "a stdio MCP server needs name, command, args and env",
+      );
+    }
+    const values: Record<string, string> = {};
+    for (const item of env) {
+      if (typeof item?.name !== "string" || typeof item?.value !== "string") {
+        throw RequestError.invalidParams({ mcpServers: [name] }, "an MCP env entry needs a name and a value");
+      }
+      values[item.name] = item.value;
+    }
+    return { name, command, args: args.map((arg) => String(arg)), env: values };
+  });
+}
+
+/** Baseline servers first, the request's own entries winning on the same name. */
+function mergeMcpSpecs(base: readonly McpServerSpec[], extra: readonly McpServerSpec[]): McpServerSpec[] {
+  const byName = new Map<string, McpServerSpec>();
+  for (const spec of base) byName.set(spec.name, spec);
+  for (const spec of extra) byName.set(spec.name, spec);
+  return [...byName.values()];
+}
+
+/**
+ * Connect the session's MCP servers into its registry. One that fails to start
+ * is reported on stderr and skipped: the session is still usable, and the
+ * reason must not travel as an update, an error or model context (design §7.5).
+ */
+async function attachMcpServers(runtime: Runtime, specs: readonly McpServerSpec[]): Promise<McpClient[]> {
+  return connectMcpServers(new MapPluginHost(runtime.registry), specs);
 }
 
 function sessionRuntime(
@@ -399,7 +469,10 @@ export function serveAcp(
   input: ReadableStream<Uint8Array>,
   output: WritableStream<Uint8Array>,
 ) {
-  return createAcpApp(options).connect(ndJsonStream(output, input));
+  const app = createAcpApp(options);
+  const connection = app.connect(ndJsonStream(output, input));
+  void connection.closed.then(() => app.closeSessions());
+  return connection;
 }
 
 function updateFor(

@@ -14,6 +14,10 @@ import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, fetchHubCatalog, type ModelHubConfig } from "./model/hub.js";
 import { resolveModel, type ModelResolution } from "./model/config.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
+import { loadMcpConfig } from "./mcp/config.js";
+import type { McpServerEntry } from "./mcp/config.js";
+import { closeMcpServers, connectMcpServers } from "./mcp/load.js";
+import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import { InMemoryEventLog } from "./log/event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
@@ -574,6 +578,18 @@ async function loadConfiguredSkills(args: CliArgs): Promise<Skill[]> {
   return result.skills;
 }
 
+/** Read `--mcp-config`; a config problem is a usage error, not a warning. */
+function mcpEntriesFor(args: CliArgs): McpServerEntry[] | null {
+  if (!args.mcpConfig) return [];
+  try {
+    return loadMcpConfig(args.mcpConfig);
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+    return null;
+  }
+}
+
 /**
  * Serve ACP over stdio. Nothing but ACP messages may reach stdout, so every
  * diagnostic here goes to stderr.
@@ -581,6 +597,8 @@ async function loadConfiguredSkills(args: CliArgs): Promise<Skill[]> {
 async function runAcpCommand(args: CliArgs): Promise<void> {
   const skills = await loadConfiguredSkills(args);
   const memory = args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+  const mcpEntries = mcpEntriesFor(args);
+  if (!mcpEntries) return;
 
   let resolved: ModelResolution;
   try {
@@ -621,6 +639,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       systemPrompt: loadPromptFile(args.promptFile).current(),
       ...(skills.length > 0 ? { skills } : {}),
       ...(memory ? { memory } : {}),
+      ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
@@ -730,6 +749,8 @@ async function main(): Promise<void> {
   }
   const jsonOutput = args.json || args.outputFormat === "json";
   const isPrint = args.nonInteractive || jsonOutput;
+  const mcpEntries = mcpEntriesFor(args);
+  if (!mcpEntries) return;
 
   const skills = await loadConfiguredSkills(args);
 
@@ -790,98 +811,106 @@ async function main(): Promise<void> {
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
   });
   const { config } = runtime;
-  const deps: LoopDeps = {
-    assembler: runtime.assembler,
-    model: runtime.model,
-    registry: runtime.registry,
-    executor: runtime.executor,
-    config,
-  };
-  if (args.verify) deps.verifyCommand = args.verify;
-  // One source for the event log: --log-file, a stored session, or a new one.
-  let sessionId: string | undefined;
-  if (args.logFile) {
-    deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
-  } else if (args.resumeId !== undefined || args.continueLast) {
-    const store = new SessionStore({ cwd: config.cwd });
-    const id = args.resumeId ?? store.latest()?.sessionId;
-    if (id === undefined) {
-      process.stderr.write(`--continue: no session to continue in ${store.cwd}\n`);
-      process.exitCode = 2;
-      return;
-    }
-    try {
-      deps.log = store.load(id);
-    } catch (err) {
-      // A session of another workspace is not resumed here: its tools would
-      // run in the wrong directory. Say where it lives instead.
-      const elsewhere = store.listAll().find((entry) => entry.sessionId === id);
-      const hint = elsewhere?.cwd ? ` (it belongs to ${elsewhere.cwd}; rerun with -C ${elsewhere.cwd})` : "";
-      process.stderr.write(`${err instanceof Error ? err.message : String(err)}${hint}\n`);
-      process.exitCode = 2;
-      return;
-    }
-    sessionId = id;
-  } else {
-    // Every run is a session: without --log-file it lands in the session
-    // directory, so `--resume <id>` and an ACP session/load can pick it up.
-    const store = new SessionStore({ cwd: config.cwd });
-    try {
-      const created = store.create(args.sessionId);
-      deps.log = created.log;
-      sessionId = created.id;
-    } catch (err) {
-      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-      process.exitCode = 2;
-      return;
-    }
-  }
-
-  const progress = (args.progress || args.verbose) && !args.quiet;
-  if (progress) {
-    const started = Date.now();
-    const shownHints = new Set<string>();
-    process.stderr.write(`[progress] start cwd=${config.cwd} maxTurns=${config.maxTurns}\n`);
-    deps.onToolStart = (call) => {
-      process.stderr.write(`[progress] ${Date.now() - started}ms tool → ${call.name}\n`);
+  // MCP tools join the session's own registry, so a tool call reaches them the
+  // same way it reaches a built-in.
+  const mcpClients = await connectMcpServers(new MapPluginHost(runtime.registry), mcpEntries);
+  try {
+    const deps: LoopDeps = {
+      assembler: runtime.assembler,
+      model: runtime.model,
+      registry: runtime.registry,
+      executor: runtime.executor,
+      config,
     };
-    deps.onToolSettle = (call, result) => {
-      process.stderr.write(`[progress] ${Date.now() - started}ms ${result.ok ? "✓" : "✗"} ${call.name}\n`);
-      if (!result.ok) {
-        const hint = permissionHint(result.error ?? "", dangerLevel);
-        if (hint && !shownHints.has(hint)) {
-          shownHints.add(hint);
-          process.stderr.write(`${hint}\n`);
-        }
+    if (args.verify) deps.verifyCommand = args.verify;
+    // One source for the event log: --log-file, a stored session, or a new one.
+    let sessionId: string | undefined;
+    if (args.logFile) {
+      deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
+    } else if (args.resumeId !== undefined || args.continueLast) {
+      const store = new SessionStore({ cwd: config.cwd });
+      const id = args.resumeId ?? store.latest()?.sessionId;
+      if (id === undefined) {
+        process.stderr.write(`--continue: no session to continue in ${store.cwd}\n`);
+        process.exitCode = 2;
+        return;
       }
-    };
-  }
-
-  if (isPrint) {
-    const term = args.resume
-      ? await resumeAgentLoop(deps)
-      : args.resumeId !== undefined || args.continueLast
-        ? await resumeAgentLoop(deps, args.goal)
-        : await runAgentLoop(args.goal, deps);
-    if (jsonOutput) {
-      process.stdout.write(`${JSON.stringify({
-        reason: term.reason,
-        turns: term.turns,
-        lastOutput: term.lastOutput,
-        logFile: args.logFile ?? null,
-        sessionId: sessionId ?? null,
-        usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-      })}\n`);
+      try {
+        deps.log = store.load(id);
+      } catch (err) {
+        // A session of another workspace is not resumed here: its tools would
+        // run in the wrong directory. Say where it lives instead.
+        const elsewhere = store.listAll().find((entry) => entry.sessionId === id);
+        const hint = elsewhere?.cwd ? ` (it belongs to ${elsewhere.cwd}; rerun with -C ${elsewhere.cwd})` : "";
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}${hint}\n`);
+        process.exitCode = 2;
+        return;
+      }
+      sessionId = id;
     } else {
-      process.stdout.write(`${term.lastOutput}\n`);
+      // Every run is a session: without --log-file it lands in the session
+      // directory, so `--resume <id>` and an ACP session/load can pick it up.
+      const store = new SessionStore({ cwd: config.cwd });
+      try {
+        const created = store.create(args.sessionId);
+        deps.log = created.log;
+        sessionId = created.id;
+      } catch (err) {
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+        process.exitCode = 2;
+        return;
+      }
     }
-    if (!args.quiet && !jsonOutput) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
-    // A supervising process decides success from the exit code, not from stdout.
-    process.exitCode = exitCodeForReason(term.reason);
-    return;
-  }
 
-  await runInteractive(args.goal, deps, usingMock, dangerLevel);
+    const progress = (args.progress || args.verbose) && !args.quiet;
+    if (progress) {
+      const started = Date.now();
+      const shownHints = new Set<string>();
+      process.stderr.write(`[progress] start cwd=${config.cwd} maxTurns=${config.maxTurns}\n`);
+      deps.onToolStart = (call) => {
+        process.stderr.write(`[progress] ${Date.now() - started}ms tool → ${call.name}\n`);
+      };
+      deps.onToolSettle = (call, result) => {
+        process.stderr.write(`[progress] ${Date.now() - started}ms ${result.ok ? "✓" : "✗"} ${call.name}\n`);
+        if (!result.ok) {
+          const hint = permissionHint(result.error ?? "", dangerLevel);
+          if (hint && !shownHints.has(hint)) {
+            shownHints.add(hint);
+            process.stderr.write(`${hint}\n`);
+          }
+        }
+      };
+    }
+
+    if (isPrint) {
+      const term = args.resume
+        ? await resumeAgentLoop(deps)
+        : args.resumeId !== undefined || args.continueLast
+          ? await resumeAgentLoop(deps, args.goal)
+          : await runAgentLoop(args.goal, deps);
+      if (jsonOutput) {
+        process.stdout.write(`${JSON.stringify({
+          reason: term.reason,
+          turns: term.turns,
+          lastOutput: term.lastOutput,
+          logFile: args.logFile ?? null,
+          sessionId: sessionId ?? null,
+          usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+        })}\n`);
+      } else {
+        process.stdout.write(`${term.lastOutput}\n`);
+      }
+      if (!args.quiet && !jsonOutput) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
+      // A supervising process decides success from the exit code, not from stdout.
+      process.exitCode = exitCodeForReason(term.reason);
+      return;
+    }
+
+    await runInteractive(args.goal, deps, usingMock, dangerLevel);
+  } finally {
+    // The run is over: its MCP children must not outlive the session.
+    await closeMcpServers(mcpClients);
+  }
 }
 
 void main();

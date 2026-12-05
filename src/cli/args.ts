@@ -46,6 +46,8 @@ export interface CliArgs {
   logDir?: string;
   cwd?: string;
   modelConfig?: string;
+  /** `--mcp-config`: comma-separated stdio MCP config files, later files winning. */
+  mcpConfig?: string[];
   /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
   acpCheck?: boolean;
   mock?: boolean;
@@ -86,6 +88,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--memory-file",
   "--log-dir",
   "--model-config",
+  "--mcp-config",
   "--verify",
   "--output-format",
   "--permission-mode",
@@ -154,6 +157,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let logDir: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
+  let mcpConfig: string[] | undefined;
   let acpCheck = false;
   let mock = false;
   let verify: string | undefined;
@@ -222,6 +226,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--memory-file") memoryFile = optionArgv[++i];
     else if (a === "--log-dir") logDir = optionArgv[++i];
     else if (a === "--model-config") modelConfig = optionArgv[++i];
+    else if (a === "--mcp-config") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--mcp-config requires a value: a comma-separated list of files";
+      else mcpConfig = value.split(",").map((s) => s.trim()).filter(Boolean);
+    }
     else if (a === "--acp") acpCheck = true;
     else if (a === "--mock") mock = true;
     else if (a === "--verify") verify = optionArgv[++i];
@@ -259,6 +268,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (logDir !== undefined) args.logDir = logDir;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
+  if (mcpConfig !== undefined) args.mcpConfig = mcpConfig;
   if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;
   if (verify !== undefined) args.verify = verify;
