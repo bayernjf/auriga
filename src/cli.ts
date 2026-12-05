@@ -80,6 +80,7 @@ Model:
                            MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME
 
 Output:
+  --output-format <fmt>    text (default) | json; --json is an alias for json
   --json                   Machine-readable result on stdout
   --progress               Tool progress on stderr
   --verbose                Progress plus tool settle details on stderr
@@ -533,12 +534,28 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  if (args.usageError) {
+    process.stderr.write(`${args.usageError}\nRun "auriga --help" for supported flags.\n`);
+    process.exitCode = 2;
+    return;
+  }
+  if (args.json && args.outputFormat !== undefined && args.outputFormat !== "json") {
+    process.stderr.write(`--json conflicts with --output-format ${args.outputFormat}.\n`);
+    process.exitCode = 2;
+    return;
+  }
+  if (args.outputFormat === "stream-json") {
+    process.stderr.write("--output-format stream-json is not available yet (it arrives with H3); use text or json.\n");
+    process.exitCode = 2;
+    return;
+  }
   if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval) {
     printHelp(true);
     process.exitCode = 2;
     return;
   }
-  const isPrint = args.nonInteractive || args.json;
+  const jsonOutput = args.json || args.outputFormat === "json";
+  const isPrint = args.nonInteractive || jsonOutput;
 
   const skills: Skill[] = [];
   const skillFailures: { dir: string; error: string }[] = [];
@@ -634,7 +651,7 @@ async function main(): Promise<void> {
 
   if (isPrint) {
     const term = args.resume ? await resumeAgentLoop(deps) : await runAgentLoop(args.goal, deps);
-    if (args.json) {
+    if (jsonOutput) {
       process.stdout.write(`${JSON.stringify({
         reason: term.reason,
         turns: term.turns,
@@ -644,7 +661,7 @@ async function main(): Promise<void> {
     } else {
       process.stdout.write(`${term.lastOutput}\n`);
     }
-    if (!args.quiet && !args.json) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
+    if (!args.quiet && !jsonOutput) process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
     // A supervising process decides success from the exit code, not from stdout.
     process.exitCode = exitCodeForReason(term.reason);
     return;

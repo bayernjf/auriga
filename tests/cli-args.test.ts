@@ -50,6 +50,21 @@ describe("parseArgs", () => {
     expect(parseArgs(["--verbose", "goal"]).verbose).toBe(true);
   });
 
+  it("parses --output-format and keeps --json separate", () => {
+    expect(parseArgs(["--output-format", "json", "goal"]).outputFormat).toBe("json");
+    expect(parseArgs(["--output-format", "text", "goal"]).outputFormat).toBe("text");
+    expect(parseArgs(["--output-format", "stream-json", "goal"]).outputFormat).toBe("stream-json");
+    expect(parseArgs(["goal"]).outputFormat).toBeUndefined();
+    expect(parseArgs(["--json", "goal"]).json).toBe(true);
+    expect(parseArgs(["--json", "goal"]).outputFormat).toBeUndefined();
+  });
+
+  it("records a usage error for a bad or missing --output-format value", () => {
+    expect(parseArgs(["--output-format", "xml", "goal"]).usageError).toContain('unknown value "xml"');
+    expect(parseArgs(["--output-format"]).usageError).toContain("requires a value");
+    expect(parseArgs(["goal"]).usageError).toBeUndefined();
+  });
+
   it("records unknown dash options", () => {
     expect(parseArgs(["--unknown", "goal"]).unknownOption).toBe("--unknown");
     expect(parseArgs(["goal"]).unknownOption).toBeUndefined();

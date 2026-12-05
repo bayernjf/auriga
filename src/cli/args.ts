@@ -6,6 +6,10 @@ export interface CliArgs {
   version: boolean;
   help: boolean;
   json: boolean;
+  /** `--output-format`; `--json` stays a separate flag so the two can be compared. */
+  outputFormat?: OutputFormat;
+  /** A flag that was given an illegal or missing value; reported as a usage error. */
+  usageError?: string;
   progress: boolean;
   quiet: boolean;
   verbose: boolean;
@@ -41,6 +45,9 @@ function parseIntArg(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+export type OutputFormat = "text" | "json" | "stream-json";
+const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
+
 /** Parse the CLI argv into typed options (split out for unit testing). */
 export function parseArgs(argv: string[]): CliArgs {
   let nonInteractive = false;
@@ -49,6 +56,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let version = false;
   let help = false;
   let json = false;
+  let outputFormat: OutputFormat | undefined;
+  let usageError: string | undefined;
   let progress = false;
   let quiet = false;
   let verbose = false;
@@ -91,6 +100,12 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--version") version = true;
     else if (a === "-h" || a === "--help") help = true;
     else if (a === "--json") json = true;
+    else if (a === "--output-format") {
+      const value = argv[++i];
+      if (value === undefined) usageError = "--output-format requires a value: text | json | stream-json";
+      else if ((OUTPUT_FORMATS as readonly string[]).includes(value)) outputFormat = value as OutputFormat;
+      else usageError = `--output-format: unknown value "${value}" (expected text | json | stream-json)`;
+    }
     else if (a === "--progress") progress = true;
     else if (a === "--quiet") quiet = true;
     else if (a === "--verbose") verbose = true;
@@ -123,6 +138,8 @@ export function parseArgs(argv: string[]): CliArgs {
   }
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
+  if (outputFormat !== undefined) args.outputFormat = outputFormat;
+  if (usageError !== undefined) args.usageError = usageError;
   if (logFile !== undefined) args.logFile = logFile;
   if (evalSet !== undefined) args.evalSet = evalSet;
   if (evalPath !== undefined) args.eval = evalPath;
