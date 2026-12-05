@@ -1,0 +1,108 @@
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { formatDoctorReport, runDoctor } from "../src/cli/doctor.js";
+import { buildCli, isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
+
+const temps: string[] = [];
+function tempDir(): string {
+  const dir = makeTempDir("auriga-doctor-");
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const HUB_ENV = { MODEL_HUB_URL: "http://127.0.0.1:8791", MODEL_HUB_TOKEN: "sekret-token" };
+
+describe("runDoctor", () => {
+  it("passes every check and exits 0 when a model is configured", () => {
+    const home = tempDir();
+    const report = runDoctor({ env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    expect(report.exitCode).toBe(0);
+    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok"]);
+  });
+
+  it("fails when Node is below the engines lower bound", () => {
+    const home = tempDir();
+    const report = runDoctor({ env: HUB_ENV, home, nodeVersion: "20.20.2", engines: ">=22.0.0" });
+    expect(report.exitCode).toBe(1);
+    expect(report.checks[0]?.status).toBe("fail");
+    expect(report.checks[0]?.detail).toContain("below >=22.0.0");
+  });
+
+  it("fails when no model is configured", () => {
+    const home = tempDir();
+    const report = runDoctor({ env: {}, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    expect(report.exitCode).toBe(1);
+    expect(report.checks.find((c) => c.label === "model config")?.status).toBe("fail");
+  });
+
+  it("fails when --model-config points at a file that does not exist", () => {
+    const home = tempDir();
+    const missing = join(home, "nope.json");
+    const report = runDoctor({ env: {}, home, modelConfig: missing, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    expect(report.exitCode).toBe(1);
+    expect(report.checks.find((c) => c.label === "model config")?.detail).toContain("not found");
+  });
+
+  it("never prints a token", () => {
+    const home = tempDir();
+    const report = runDoctor({ env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    const text = formatDoctorReport(report);
+    expect(text).toContain("http://127.0.0.1:8791");
+    expect(text).toContain("env MODEL_HUB_URL");
+    expect(text).not.toContain("sekret-token");
+  });
+
+  it("creates the session directory", () => {
+    const home = tempDir();
+    const report = runDoctor({ env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    const dir = join(home, ".auriga", "sessions");
+    expect(existsSync(dir)).toBe(true);
+    expect(report.checks.find((c) => c.label === "session dir")?.status).toBe("ok");
+  });
+
+  it("reports the config file as the source when env is empty", () => {
+    const home = tempDir();
+    const report = runDoctor({ env: {}, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    expect(report.checks.find((c) => c.label === "model config")?.detail).toContain(join(home, ".auriga", "model.json"));
+  });
+});
+
+describe("auriga doctor", () => {
+  beforeAll(() => {
+    buildCli();
+  }, 180_000);
+
+  it("exits 0 when every check passes", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const res = await runCli(["doctor"], isolatedEnv(home, HUB_ENV), ws);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("[ok] node:");
+    expect(res.stdout).toContain("[ok] model config:");
+    expect(res.stdout).toContain("[ok] session dir:");
+    expect(res.stdout).not.toContain("sekret-token");
+  }, 60_000);
+
+  it("exits 1 when --model-config points at a missing file, without printing a token", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const res = await runCli(["doctor", "--model-config", join(home, "nope.json")], isolatedEnv(home, HUB_ENV), ws);
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("[fail] model config:");
+    expect(res.stdout).not.toContain("sekret-token");
+  }, 60_000);
+
+  it("does not treat acp or update as a goal", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    for (const command of ["acp", "update"]) {
+      const res = await runCli([command], isolatedEnv(home, HUB_ENV), ws);
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain(`auriga ${command} is not available yet`);
+    }
+  }, 60_000);
+});

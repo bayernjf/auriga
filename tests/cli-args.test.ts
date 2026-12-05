@@ -105,4 +105,29 @@ describe("parseArgs", () => {
     expect(args.goal).toBe("");
     expect(args.unknownOption).toBeUndefined();
   });
+
+  it("recognises a subcommand in the first positional slot", () => {
+    const args = parseArgs(["doctor"]);
+    expect(args.command).toBe("doctor");
+    expect(args.goal).toBe("");
+    expect(parseArgs(["doctor", "--model-config", "/tmp/m.json"]).modelConfig).toBe("/tmp/m.json");
+    // `-p` takes no value, so `doctor` is still the first positional token.
+    expect(parseArgs(["-p", "doctor"]).command).toBe("doctor");
+    // Once a positional goal comes first, later words stay part of the goal.
+    expect(parseArgs(["-p", "fix", "doctor"]).command).toBeUndefined();
+    expect(parseArgs(["-p", "fix", "doctor"]).goal).toBe("fix doctor");
+  });
+
+  it("does not mistake an option value for a subcommand", () => {
+    const args = parseArgs(["-C", "doctor", "goal"]);
+    expect(args.command).toBeUndefined();
+    expect(args.cwd).toBe("doctor");
+    expect(args.goal).toBe("goal");
+  });
+
+  it("keeps a subcommand after -- as prompt text", () => {
+    const args = parseArgs(["-p", "--", "doctor"]);
+    expect(args.command).toBeUndefined();
+    expect(args.goal).toBe("doctor");
+  });
 });

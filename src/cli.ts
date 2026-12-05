@@ -49,12 +49,15 @@ import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { makeMemoryPlugin } from "./memory/plugin.js";
 import { parseArgs, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
+import { formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import type { DangerLevel } from "./types.js";
 
-const AURIGA_VERSION: string = (JSON.parse(
+const PKG = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as { version: string }).version;
+) as { version: string; engines?: { node?: string } };
+const AURIGA_VERSION: string = PKG.version;
+const NODE_ENGINES: string = PKG.engines?.node ?? "";
 
 function helpText(): string {
   return `auriga ${AURIGA_VERSION} — model + tool loop in your terminal
@@ -64,6 +67,7 @@ Usage:
   auriga --improve --log-file <failed-run.jsonl> [options]
   auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
   auriga --eval <set.json> [--eval-repo <repo>] [options]
+  auriga doctor [--model-config <path>]
 
 Run:
   -p, --print              Non-interactive; stdout is only the result
@@ -114,6 +118,9 @@ Eval (runs each case against a real model, reports pass rate + cost):
 Help:
   -h, --help               Show this help
   --version                Print version
+
+Doctor:
+  doctor                   Check Node, model config and session dir; exits 1 if a check fails
 
 Examples:
   auriga "inspect this repo and write a marker file"
@@ -548,6 +555,21 @@ async function main(): Promise<void> {
   }
   if (args.outputFormat === "stream-json") {
     process.stderr.write("--output-format stream-json is not available yet (it arrives with H3); use text or json.\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (args.command === "doctor") {
+    const report = runDoctor({
+      engines: NODE_ENGINES,
+      ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    });
+    process.stdout.write(formatDoctorReport(report));
+    process.exitCode = report.exitCode;
+    return;
+  }
+  if (args.command === "acp" || args.command === "update") {
+    const milestone = args.command === "acp" ? "H2" : "H6";
+    process.stderr.write(`auriga ${args.command} is not available yet (it arrives with ${milestone}).\n`);
     process.exitCode = 2;
     return;
   }
