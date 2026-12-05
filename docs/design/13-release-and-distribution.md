@@ -145,8 +145,8 @@ auriga --version
 
 | 编号 | 渠道 | 现状 | 说明 | 优先级 |
 |---|---|---|---|---|
-| R-28 | npm | ❌ 未发布 | 主渠道：`npm i -g @bayjf/auriga` / `npx @bayjf/auriga`；升级、版本锁定都靠它 | P0 |
-| R-29 | GitHub Releases | ❌ 0 个 | 离线安装与审计用；附 `.tgz` + sha256 | P0 |
+| R-28 | npm | ✅ 已发布 `0.2.0` | 2026-12-06 发布 `@bayjf/auriga@0.2.0`；主渠道：`npm i -g @bayjf/auriga` / `npx @bayjf/auriga`；升级、版本锁定都靠它 | P0 |
+| R-29 | GitHub Releases | ✅ `v0.2.0` | 离线安装与审计用；附 `.tgz` + sha256 | P0 |
 | R-30 | ACP Registry | ❌ 未登记 | H6（AU-59）：需认证支持（已有）、LICENSE、SVG 图标、`npx` 分发字段 | P1 |
 | R-31 | Homebrew tap | ❌ 未规划 | macOS 用户友好，但要多维护一个 formula；可在首个公开版之后再评估 | P2 |
 | R-32 | 单文件二进制 | ❌ 未规划 | Node SEA / bun compile；省掉 Node 依赖，但构建与签名成本高，后置 | P2 |
@@ -222,19 +222,31 @@ auriga --version
 8. H6 之后：更新 ACP Registry 条目里的 `version` 与 `distribution.npx`。
 9. 失败回滚：`npm deprecate @bayjf/auriga@X.Y.Z "原因"`，发 patch；Release 说明补一句；不要尝试删除已发布版本。
 
+### 6.1 `v0.2.0` 发布记录（2026-12-06）
+
+| 项 | 值 |
+|---|---|
+| npm | `@bayjf/auriga@0.2.0`，`latest` |
+| tag | `v0.2.0`（annotated，指向 `58f8fa5`） |
+| GitHub Release | https://github.com/bayernjf/auriga/releases/tag/v0.2.0 |
+| npm tarball | https://registry.npmjs.org/@bayjf/auriga/-/auriga-0.2.0.tgz |
+| SHA-1 | `26066a647996b59cfab0e375abab1c21e257a389` |
+| SHA-256（Release 附件） | `5b44e0cabf8fe62c209fd8d7258708dc9ef49ee3d249ac304d064027945b7090` |
+| 冒烟 | 临时目录 `npm install @bayjf/auriga@0.2.0` 后 `auriga --version` 输出 `0.2.0` |
+
 ## 7. 就绪度评估
 
 | 维度 | 现状 | 就绪度 | 主要缺口 |
 |---|---|---|---|
 | 法务与许可 | 无 LICENSE、`license` 字段缺失 | 0%（owner 延后） | R-01 / R-08；不阻塞技术发布，挡对外宣布与 ACP Registry |
 | 包元数据 | 去 `private`、`publishConfig`、仓库元数据、`engines` 22 已完成 | 90% | 仅 `license` 随 R-01 延后 |
-| 发布流水线 | CHANGELOG 与 `npm publish --dry-run` 已过；无 tag / Release / 自动发布 job | 50% | R-13～R-16 |
-| 安装与首跑文档 | README 有 BYO-key、安全隐私、平台说明；英文 README 已加 | 90% | 发布后补 `npx` 实测 |
+| 发布流水线 | 首发手动 `npm publish` 已完成；无 tag 触发自动发布 job | 80% | R-13～R-16 的自动化与回滚演练 |
+| 安装与首跑文档 | README 有 BYO-key、安全隐私、平台说明；中英文安装段已切到 npm | 100% | — |
 | 安全默认 | CLI 默认 D1、ACP 默认 D0；无 OS 沙箱与隐私说明已写明 | 80% | 可选：`doctor` 检查 `model.json` 权限 |
-| 分发渠道 | 仅源码与本机 tarball | 10% | R-28～R-30 |
-| 版本治理 | 0 tag、0 Release、版本号 0.2.0 | 0% | R-12～R-14 |
+| 分发渠道 | npm 与 GitHub Release 已上线 | 80% | ACP Registry（R-30） |
+| 版本治理 | `v0.2.0` tag、Release、npm `latest` 一致 | 100% | — |
 
-**结论**：距「能公开下载」还差 2 组：npm 登录（`bayjf`）与首个 tag / Release / 正式 `npm publish`。包元数据、安装文档、安全默认、CHANGELOG 与 `npm publish --dry-run` 已完成。LICENSE 已由 owner 延后，单列为「对外宣布前」缺口；英文 README 已完成。
+**结论**：已能公开下载：`npm i -g @bayjf/auriga@0.2.0`；`v0.2.0` tag 与 GitHub Release 已发布。剩余缺口是 LICENSE（对外宣布与 ACP Registry 前必须补）、tag 触发自动发布 job、ACP Registry 登记。
 
 ## 8. 待办登记
 
