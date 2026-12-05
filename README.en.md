@@ -42,8 +42,13 @@ npm i -g ./bayjf-auriga-0.2.0.tgz
 auriga --version
 ```
 
-After the first release, `npm i -g @bayjf/auriga` and
-`npx @bayjf/auriga@latest` will be the normal paths.
+From npm (`0.2.0` is published):
+
+```bash
+npm i -g @bayjf/auriga@0.2.0
+# or
+npx @bayjf/auriga@0.2.0 --version
+```
 
 ## Configure a model (bring your own key)
 

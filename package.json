@@ -7,7 +7,7 @@
     "node": ">=22.0.0"
   },
   "bin": {
-    "auriga": "./dist/cli.js"
+    "auriga": "dist/cli.js"
   },
   "files": [
     "dist",

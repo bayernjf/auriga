@@ -42,8 +42,13 @@
 - `npm pack --dry-run`：见上。
 - 本机 Node：v22.23.2。
 
-## 5. 未做与下一步
+## 5. 首发执行（2026-12-06）
 
-- 未打 tag、未建 Release、未执行 `npm publish`；等 owner 授权后走 AU-68。
-- tag 触发式发布 workflow（`NPM_TOKEN` / Trusted Publishing）按拍板后置。
-- 首发前仍需：`npm login`（`bayjf`）、`npm publish --dry-run`、`dev → main` PR。
+- 版本从 `0.1.0` 升到 `0.2.0`，CHANGELOG 改为 `[0.2.0] - 2026-12-06`，中英文 README 与发布设计文档同步。
+- `publishConfig.registry` 固定到 `https://registry.npmjs.org/`，避免本机默认 `npmmirror` 镜像误发。
+- PR #30 `Release v0.2.0`：CI Node 22 / 24 全绿后合入 `main`，merge commit `58f8fa5`。
+- annotated tag `v0.2.0` 推送；GitHub Release 创建并附 `bayjf-auriga-0.2.0.tgz` + `.sha256`。
+- `npm publish --access public` 用 `bayjf` 完成；账号为 `auth-and-writes` 2FA，通过浏览器授权页确认。
+- 线上核对：`npm view @bayjf/auriga version` = `0.2.0`；npm `dist.shasum` = `26066a647996b59cfab0e375abab1c21e257a389`，与 Release 附件 SHA-1 一致。
+- 冒烟：临时目录 `npm install @bayjf/auriga@0.2.0` 后 `auriga --version` 输出 `0.2.0`，`--help` 正常。
+- 未做：tag 触发式发布 workflow（`NPM_TOKEN` / Trusted Publishing）仍后置；LICENSE 仍延后，挡对外宣布与 ACP Registry。
