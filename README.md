@@ -10,8 +10,8 @@
 
 ## 状态
 
-- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线已完成。
-- 验证：`npm run typecheck`、`npm test`（53 文件 / 404 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
+- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线与 H2 ACP server 已完成（H3 起补会话存储与 MCP 注入）。
+- 验证：`npm run typecheck`、`npm test`（56 文件 / 471 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
@@ -41,7 +41,9 @@ npm run build
 - `--output-format text|json`：`json` 输出单个 JSON 对象（`reason` / `turns` / `lastOutput` / `logFile`），`text` 输出纯文本；`--json` 是 `json` 的别名，两者同时给且不一致时退出 2；`stream-json` 随 H3 提供。
 - 免确认开关：`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
 - `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
-- `auriga acp` / `auriga update`：已占位，退出 2 并指向对应里程碑。
+- `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool_call` / `tool_call_update` 上报，写文件带 diff，路径一律绝对；失败的运行回 JSON-RPC error 而不是 `stopReason`。没实现的能力一律不声明（图片 / 音频 / 内嵌上下文 prompt、MCP server、会话加载与续接等），客户端发来未声明的门控方法回 `-32601`。
+- `auriga doctor --acp`：另起一个 `auriga acp` 子进程完成握手，打印协议版本与声明的能力；握手失败时 `[fail]` 且退出 1。
+- `auriga update`：已占位，退出 2 并指向 H6。
 
 ## 模型配置
 
