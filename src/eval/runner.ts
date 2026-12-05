@@ -79,6 +79,7 @@ export interface EvalSuiteOptions {
   /**
    * How many times each case is run (default 1). A sample gets its own
    * workspace, timeout and retries; more than one measures run-to-run noise.
+   * The set is sampled pass by pass, every case once per pass.
    */
   runs?: number;
   /** Called once per case with the recorded result (CLI progress lines). */
@@ -269,8 +270,8 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
   };
 }
 
-/** What one full pass over the set cost in each sample: the i-th sample of every case, summed. */
-interface VirtualRuns {
+/** What each pass over the set cost: the i-th sample of every case, summed. */
+interface PassTotals {
   runs: number;
   turns: number[];
   elapsedMs: number[];
@@ -278,17 +279,18 @@ interface VirtualRuns {
 }
 
 /**
- * Sample i of every case forms one "virtual run" of the whole set. Undefined
- * unless every case has at least two samples: one unsampled case would leave
- * the virtual runs incomparable. Tokens are absent when any sample did not
- * report usage.
+ * The total of each pass over the set. Samples are taken pass by pass, so
+ * the i-th sample of every case belongs to the same pass and the i-th totals
+ * are what that pass cost as a whole. Undefined unless every case has at
+ * least two samples: one unsampled case would leave the passes incomplete.
+ * Tokens are absent when any sample did not report usage.
  */
-function virtualRuns(summary: EvalSummary): VirtualRuns | undefined {
+function passTotals(summary: EvalSummary): PassTotals | undefined {
   if (summary.results.length === 0) return undefined;
   const runs = Math.min(...summary.results.map((r) => r.samples?.length ?? 0));
   if (runs < 2) return undefined;
 
-  // Totals of the i-th virtual run; undefined when a sample has no value for the metric.
+  // Totals of the i-th pass; undefined when a sample has no value for the metric.
   const totals = (pick: (s: EvalSample) => number | undefined): number[] | undefined => {
     const perRun: number[] = [];
     for (let i = 0; i < runs; i++) {
@@ -316,17 +318,17 @@ function virtualRuns(summary: EvalSummary): VirtualRuns | undefined {
 export interface EvalSpread {
   /** Samples per case. */
   runs: number;
-  /** Range (max minus min) of the virtual runs' total turns. */
+  /** Range (max minus min) of the passes' total turns. */
   turns: number;
-  /** Range of the virtual runs' total elapsed time, in ms. */
+  /** Range of the passes' total elapsed time, in ms. */
   elapsedMs: number;
   /** Range of total tokens; absent unless every sample reported usage. */
   tokens?: number;
 }
 
-/** The observed swing between identical runs: the range of the virtual runs' totals. */
+/** The observed swing between identical runs: the range of the passes' totals. */
 export function estimateSpread(summary: EvalSummary): EvalSpread | undefined {
-  const v = virtualRuns(summary);
+  const v = passTotals(summary);
   if (!v) return undefined;
   const range = (xs: number[]): number => Math.max(...xs) - Math.min(...xs);
   return {
@@ -381,7 +383,7 @@ function deviation(xs: number[]): number {
  * tolerance, which would read one lucky run as a change.
  */
 export function noiseBand(baseline: EvalSummary, candidate: EvalSummary): EvalNoiseBand | undefined {
-  const sampled = { baseline: virtualRuns(baseline), candidate: virtualRuns(candidate) };
+  const sampled = { baseline: passTotals(baseline), candidate: passTotals(candidate) };
   if (!sampled.baseline && !sampled.candidate) return undefined;
 
   // Each side's samples per case when it was sampled, else a single draw.
@@ -389,7 +391,7 @@ export function noiseBand(baseline: EvalSummary, candidate: EvalSummary): EvalNo
   const band = (metric: "turns" | "elapsedMs" | "tokens"): number | undefined => {
     // A side's own spread when it was sampled; the other side's when it was not.
     // A sampled side without the metric has no spread to borrow.
-    const spread = (side: VirtualRuns | undefined, other: VirtualRuns | undefined): number | undefined => {
+    const spread = (side: PassTotals | undefined, other: PassTotals | undefined): number | undefined => {
       const values = side?.[metric] ?? (side === undefined ? other?.[metric] : undefined);
       return values === undefined ? undefined : deviation(values);
     };
@@ -437,18 +439,28 @@ export async function runEvalSet(
     retryable: options.retryable ?? isRetryableError,
   };
   const results: EvalResult[] = [];
-
-  for (const c of cases) {
-    const samples: EvalSample[] = [];
-    for (let i = 1; i <= runs; i++) {
-      const sample = await sampleCase(c, runner);
-      samples.push(sample);
-      if (runs > 1) options.onSample?.({ ...sample, caseName: c.name, run: i, runs });
-    }
+  const samplesOf: EvalSample[][] = cases.map(() => []);
+  const report = (c: EvalCase, samples: EvalSample[]): void => {
+    // One sample keeps the exact result shape as before.
     const recorded = runs === 1 ? { caseName: c.name, ...samples[0]! } : aggregateSamples(c.name, samples);
     results.push(recorded);
     options.onResult?.(recorded);
+  };
+
+  // A pass runs every case once. Samples are taken pass by pass rather than
+  // case by case, so the i-th sample of every case comes from the same pass:
+  // those samples add up to what one real run of the set cost, with whatever
+  // the machine and the gateway were doing at the time.
+  for (let pass = 1; pass <= runs; pass++) {
+    for (const [index, c] of cases.entries()) {
+      const sample = await sampleCase(c, runner);
+      samplesOf[index]!.push(sample);
+      // One run per case reports each case as it finishes, as it always has.
+      if (runs === 1) report(c, samplesOf[index]!);
+      else options.onSample?.({ ...sample, caseName: c.name, run: pass, runs });
+    }
   }
+  if (runs > 1) for (const [index, c] of cases.entries()) report(c, samplesOf[index]!);
 
   // A case's share of passes is its own pass rate (all of it with one sample);
   // the set's is the average over its cases, so a 4-of-5 case counts as 0.8.

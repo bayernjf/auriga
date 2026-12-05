@@ -60,6 +60,19 @@ function scripted(steps: Step[]): { run: RunCase; calls: () => number } {
   return { run, calls: () => calls };
 }
 
+/** One script per case, keyed by goal, so a test does not lean on the order cases are sampled in. */
+function scriptedPerCase(scripts: Record<string, Step[]>): { run: RunCase; calls: () => number } {
+  const perCase = new Map<string, ReturnType<typeof scripted>>();
+  let calls = 0;
+  const run: RunCase = async (goal, workspace) => {
+    const s = perCase.get(goal) ?? scripted(scripts[goal] ?? []);
+    perCase.set(goal, s);
+    calls += 1;
+    return s.run(goal, workspace);
+  };
+  return { run, calls: () => calls };
+}
+
 const passWhenCompleted = (name: string): EvalCase => ({ name, goal: name, check: (ctx) => ctx.term.reason === "completed" });
 
 const sample = (over: Partial<EvalSample> = {}): EvalSample => ({
@@ -108,14 +121,10 @@ describe("runEvalSet sampling", () => {
   it("aggregates cost as means, and passes only when no sample failed", async () => {
     const ws = workspaces();
     // Case "a": three passes. Case "b": a pass, a failure, a timeout.
-    const s = scripted([
-      { turns: 3, elapsedMs: 300 },
-      { turns: 2, elapsedMs: 200 },
-      { turns: 2, elapsedMs: 250 },
-      { turns: 2, elapsedMs: 200 },
-      { turns: 5, elapsedMs: 400, reason: "error" },
-      { turns: 1, elapsedMs: 100, reason: "max_turns" },
-    ]);
+    const s = scriptedPerCase({
+      a: [{ turns: 3, elapsedMs: 300 }, { turns: 2, elapsedMs: 200 }, { turns: 2, elapsedMs: 250 }],
+      b: [{ turns: 2, elapsedMs: 200 }, { turns: 5, elapsedMs: 400, reason: "error" }, { turns: 1, elapsedMs: 100, reason: "max_turns" }],
+    });
 
     const summary = await runEvalSet([passWhenCompleted("a"), passWhenCompleted("b")], s.run, {
       makeWorkspace: ws.make,
@@ -202,6 +211,26 @@ describe("runEvalSet sampling", () => {
     expect(s.calls()).toBe(0); // it fails before anything is run
   });
 
+  it("takes the samples pass by pass, so the i-th samples add up to one run of the set", async () => {
+    const ws = workspaces();
+    // Turns follow the call order: 1, 2, 3, 4.
+    const s = scripted([{ turns: 1 }, { turns: 2 }, { turns: 3 }, { turns: 4 }]);
+
+    const summary = await runEvalSet([passWhenCompleted("a"), passWhenCompleted("b")], s.run, {
+      makeWorkspace: ws.make,
+      cleanupWorkspace: ws.cleanup,
+      runs: 2,
+    });
+
+    // Pass 1 ran a then b (1 + 2); pass 2 ran a then b again (3 + 4).
+    expect(summary.results.map((r) => r.samples?.map((x) => x.turns))).toEqual([
+      [1, 3],
+      [2, 4],
+    ]);
+    // Sampled case by case instead, the passes would total 4 and 6, and swing by 2.
+    expect(estimateSpread(summary)?.turns).toBe(4);
+  });
+
   it("reports each sample as it lands, but only when sampling", async () => {
     const ws = workspaces();
     const s = scripted([{ turns: 2 }]);
@@ -214,7 +243,7 @@ describe("runEvalSet sampling", () => {
       runs: 2,
       onSample: (x) => seen.push(`${x.caseName}#${x.run}/${x.runs}`),
     });
-    expect(seen).toEqual(["a#1/2", "a#2/2", "b#1/2", "b#2/2"]);
+    expect(seen).toEqual(["a#1/2", "b#1/2", "a#2/2", "b#2/2"]);
 
     seen.length = 0;
     await runEvalSet(cases, s.run, {
@@ -248,8 +277,8 @@ describe("estimateSpread", () => {
     results,
   });
 
-  it("is the range of the virtual runs' totals", () => {
-    // Virtual runs: (3,2) (2,2) (2,3) → turns 5, 4, 5; time 500, 400, 500; tokens 70, 60, 80.
+  it("is the range of the passes' totals", () => {
+    // Passes: (3,2) (2,2) (2,3) → turns 5, 4, 5; time 500, 400, 500; tokens 70, 60, 80.
     const a = withSamples("a", [sample({ turns: 3, elapsedMs: 300, usage: { promptTokens: 40, completionTokens: 10, totalTokens: 50 } }), sample({ turns: 2, elapsedMs: 200, usage: { promptTokens: 30, completionTokens: 10, totalTokens: 40 } }), sample({ turns: 2, elapsedMs: 300, usage: { promptTokens: 40, completionTokens: 10, totalTokens: 50 } })]);
     const b = withSamples("b", [sample({ turns: 2, elapsedMs: 200, usage: { promptTokens: 15, completionTokens: 5, totalTokens: 20 } }), sample({ turns: 2, elapsedMs: 200, usage: { promptTokens: 15, completionTokens: 5, totalTokens: 20 } }), sample({ turns: 3, elapsedMs: 200, usage: { promptTokens: 25, completionTokens: 5, totalTokens: 30 } })]);
 
@@ -270,10 +299,10 @@ describe("estimateSpread", () => {
     expect(estimateSpread(summaryOf([withSamples("one", [sample()]), sampled]))).toBeUndefined();
   });
 
-  it("uses the smallest sample count so every virtual run is complete", () => {
+  it("uses the smallest sample count so every pass is complete", () => {
     const two = withSamples("two", [sample({ turns: 1 }), sample({ turns: 3 })]);
     const three = withSamples("three", [sample({ turns: 5 }), sample({ turns: 5 }), sample({ turns: 9 })]);
-    // Only the first two virtual runs count: turns 6, 8 → range 2.
+    // Only the first two passes count: turns 6, 8 → range 2.
     expect(estimateSpread(summaryOf([two, three]))?.turns).toBe(2);
   });
 });
