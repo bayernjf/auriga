@@ -21,7 +21,15 @@ long-term goal of an auditable self-improvement loop.
 - macOS or Linux. Windows is not verified.
 - An OpenAI-compatible model endpoint.
 
-## Install (before the first npm release)
+## Install
+
+From npm (`0.2.0` is published):
+
+```bash
+npm i -g @bayjf/auriga@0.2.0
+# or
+npx @bayjf/auriga@0.2.0 --version
+```
 
 From source:
 
@@ -40,14 +48,6 @@ From a tarball:
 npm pack          # prepack builds first
 npm i -g ./bayjf-auriga-0.2.0.tgz
 auriga --version
-```
-
-From npm (`0.2.0` is published):
-
-```bash
-npm i -g @bayjf/auriga@0.2.0
-# or
-npx @bayjf/auriga@0.2.0 --version
 ```
 
 ## Configure a model (bring your own key)
