@@ -71,7 +71,7 @@
 
 - 最近 5 条变更保留在本文件；更早记录滚入 `docs/handoff-archive-YYYY-MM-DD.md`。
 - 归档文件冻结只读，不再追加新决策。
-- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）。
+- 现有归档：[`docs/handoff-archive-2026-12-05.md`](./docs/handoff-archive-2026-12-05.md)（2026-11-30 建仓 ～ 2026-12-05 AU-46 的变更记录）、[`docs/handoff-archive-2026-12-05-b.md`](./docs/handoff-archive-2026-12-05-b.md)（AU-46 已知限制补记一条）、[`docs/handoff-archive-2026-12-05-c.md`](./docs/handoff-archive-2026-12-05-c.md)（AU-47 成本第二判据）。
 
 ## 当前状态（2026-12-05 复核：主线闭环完成，稳定待下一阶段）
 
@@ -133,4 +133,3 @@
 - 2026-12-05（AU-50）：eval 可诊断 + 可对比——① 一轮多个 tool call 时其余调用逐个回 `tool_error`（此前静默丢弃，下一轮请求带无结果的 tool_calls）；② 模型失败带完整 cause 链、事件带 `at` 时间戳、每次模型调用记 `model_call`（耗时/请求体积）、请求显式超时 `requestTimeoutMs`（默认 600s）；③ `--eval-out` 落盘（报告带 `settings`）+ `--eval-compare` 读回基线给出 verdict 与逐例 delta。验证门：typecheck + 47 文件/323 项 + build 全绿。真实模型冒烟四场景全通。**观察：同一份代码连跑两次被判 `better`（token -22%、耗时 -35%），verdict 不能单独当结论**。详见 `docs/iteration/2026-12-05-au-50.md`。
 - 2026-12-05（AU-49）：eval 运行器产品化 + token 成本——`auriga --eval` 正式入口（子进程跑用例、单例超时可杀、基础设施型错误可重试、报告带 `reason`/`lastOutput`/token），token usage 全链路接入并进成本判据；真实模型端到端三场景（普通 / repo 模式 / 超时）全通。详见 `docs/iteration/2026-12-05-au-49.md`。
 - 2026-12-05（AU-48）：真实代码库级 eval 集落地——3 例跨模块用例（2 例是 HEAD 上真实存在的潜伏 bug），三向验证 no-op/golden/trap = 3/3 FAIL / 3/3 PASS / 3/3 FAIL；真实基线因 `fetch failed` 不可用，并发现 agent 越界找判分器、repo-based hidden_test 可被读到两个隔离问题。详见 `docs/iteration/2026-12-05-au-48.md`。
-- 2026-12-05（AU-47）：成本第二判据落地——`judgeEvalDiff` 让「同分」可排序、成本退化有门槛（默认 10% 容忍），并透传到人审界面；详见 `docs/iteration/2026-12-05-au-47.md`。
