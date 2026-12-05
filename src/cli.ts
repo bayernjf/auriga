@@ -22,7 +22,7 @@ import { ModelSummarizer } from "./model/summarizer.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
-import { BASELINE_EVAL_SET } from "./eval/eval-set.js";
+import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
 import type { ImprovementBudget } from "./improvement/budget.js";
@@ -394,7 +394,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
   }
 
   const prompt = loadPromptFile(args.promptFile);
-  const cases = args.evalSet ? loadEvalSet(args.evalSet) : BASELINE_EVAL_SET;
+  const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
   const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
   const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
   const makeRun = makeEvalRun(model, registry, config);

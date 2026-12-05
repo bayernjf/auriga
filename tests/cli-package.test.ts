@@ -1,0 +1,45 @@
+import { cpSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildCli, isolatedEnv, makeTempDir, repoRoot, runCli } from "./helpers/run-cli.js";
+
+/**
+ * The published package carries `dist/`, `package.json` and `README.md` and
+ * nothing else, so the CLI has to start without the repository around it. The
+ * baseline eval set used to be read at import time from `evals/baseline.json`,
+ * which the package does not ship — every command, `--version` included, threw
+ * before it could run.
+ */
+describe("installed package shape", () => {
+  let pkgDir = "";
+  let home = "";
+  let entry = "";
+  let version = "";
+
+  beforeAll(() => {
+    buildCli();
+    pkgDir = makeTempDir("auriga-pkg-");
+    home = makeTempDir("auriga-home-");
+    cpSync(join(repoRoot, "dist"), join(pkgDir, "dist"), { recursive: true });
+    cpSync(join(repoRoot, "package.json"), join(pkgDir, "package.json"));
+    entry = join(pkgDir, "dist", "cli.js");
+    version = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).version as string;
+  });
+
+  afterAll(() => {
+    rmSync(pkgDir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("prints its version without the repository files", async () => {
+    const res = await runCli(["--version"], isolatedEnv(home), pkgDir, entry);
+    expect(res.code).toBe(0);
+    expect(res.stdout.trim()).toBe(version);
+  });
+
+  it("runs doctor without the repository files", async () => {
+    const res = await runCli(["doctor"], isolatedEnv(home, { MODEL_HUB_URL: "http://127.0.0.1:9", MODEL_HUB_TOKEN: "x" }), pkgDir, entry);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("[ok] model config:");
+  });
+});

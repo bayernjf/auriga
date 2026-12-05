@@ -42,9 +42,9 @@ export interface RunResult {
 }
 
 /** Run the built CLI as a child process and collect its output and exit code. */
-export function runCli(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<RunResult> {
+export function runCli(argv: string[], env: NodeJS.ProcessEnv, cwd: string, entry = cliEntry): Promise<RunResult> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [cliEntry, ...argv], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [entry, ...argv], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => {

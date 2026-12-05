@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BASELINE_EVAL_SET } from "../src/eval/eval-set.js";
+import { getBaselineEvalSet } from "../src/eval/eval-set.js";
 import { runEvalSet, type RunCase } from "../src/eval/runner.js";
 import { runAgentLoop } from "../src/loop/loop.js";
 import { InMemoryEventLog } from "../src/log/event-log.js";
@@ -20,7 +20,7 @@ import type { Message } from "../src/types.js";
  */
 const SCRIPTS = new Map<string, Message[]>();
 
-for (const c of BASELINE_EVAL_SET) {
+for (const c of getBaselineEvalSet()) {
   SCRIPTS.set(c.goal, scriptFor(c.name));
 }
 
@@ -111,7 +111,7 @@ const realRun: RunCase = async (goal, workspace) => {
 
 describe("baseline eval set acceptance", () => {
   it("every baseline case is satisfiable by a real loop on a real workspace", async () => {
-    const summary = await runEvalSet(BASELINE_EVAL_SET, realRun);
+    const summary = await runEvalSet(getBaselineEvalSet(), realRun);
     const failed = summary.results.filter((r) => !r.passed).map((r) => r.caseName);
     expect(failed).toEqual([]);
     expect(summary.passRate).toBe(1);
@@ -134,7 +134,7 @@ describe("baseline eval set acceptance", () => {
       return { term, events: [...log.events], elapsedMs: 1 };
     };
 
-    const summary = await runEvalSet(BASELINE_EVAL_SET, noTools);
+    const summary = await runEvalSet(getBaselineEvalSet(), noTools);
     expect(summary.passRate).toBeLessThan(1);
   });
 });

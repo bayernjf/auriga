@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  BASELINE_EVAL_SET,
+  getBaselineEvalSet,
   answerMatches,
   assistantText,
   completed,
@@ -33,21 +33,21 @@ function completedRun(events: LogEvent[] = [], turns = 1, elapsedMs = 5): EvalRu
   return { term: { reason: "completed", turns, lastOutput: "" }, events, elapsedMs };
 }
 
-describe("BASELINE_EVAL_SET", () => {
+describe("baseline eval set", () => {
   it("ships cases that assert side effects, not just termination", () => {
-    expect(BASELINE_EVAL_SET.length).toBeGreaterThanOrEqual(4);
-    for (const c of BASELINE_EVAL_SET) {
+    expect(getBaselineEvalSet().length).toBeGreaterThanOrEqual(4);
+    for (const c of getBaselineEvalSet()) {
       expect(c.name).toBeTruthy();
       expect(c.goal).toBeTruthy();
       expect(typeof c.check).toBe("function");
     }
-    const names = BASELINE_EVAL_SET.map((c) => c.name);
+    const names = getBaselineEvalSet().map((c) => c.name);
     expect(names).toContain("write-file");
     expect(names).toContain("read-after-write");
   });
 
   it("seeds a workspace for cases that need pre-existing files", () => {
-    const setupNames = BASELINE_EVAL_SET.filter((c) => c.setup !== undefined).map((c) => c.name);
+    const setupNames = getBaselineEvalSet().filter((c) => c.setup !== undefined).map((c) => c.name);
     expect(setupNames).toContain("read-file");
     expect(setupNames).toContain("read-after-write");
   });

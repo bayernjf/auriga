@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { BASELINE_EVAL_SET } from "../src/eval/eval-set.js";
+import { getBaselineEvalSet } from "../src/eval/eval-set.js";
 import { loadEvalSet, parseEvalSet } from "../src/eval/load.js";
 import { runEvalSet, type RunCase } from "../src/eval/runner.js";
 import { runAgentLoop } from "../src/loop/loop.js";
@@ -183,8 +183,8 @@ describe("loadEvalSet", () => {
 
   it("loads the built-in baseline file, matching the in-code default set", () => {
     const file = loadEvalSet(join(process.cwd(), "evals", "baseline.json"));
-    expect(file.map((c) => c.name)).toEqual(BASELINE_EVAL_SET.map((c) => c.name));
-    expect(file).toHaveLength(BASELINE_EVAL_SET.length);
+    expect(file.map((c) => c.name)).toEqual(getBaselineEvalSet().map((c) => c.name));
+    expect(file).toHaveLength(getBaselineEvalSet().length);
   });
 });
 
