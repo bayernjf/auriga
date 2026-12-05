@@ -10,8 +10,8 @@
 
 ## 状态
 
-- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server 与 H3（会话、注入、多轮）已完成，下一步 H4 / H5。
-- 验证：`npm run typecheck`、`npm test`（65 文件 / 555 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
+- 版本 0.1.0；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆 + 接入 Runtime 均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）与 H4（上下文与技能）已完成，下一步 H5 hooks。
+- 验证：`npm run typecheck`、`npm test`（67 文件 / 575 项）、`npm run build` 全绿；Node 20.20.2 / 22.23.1 / 24.22.2 三版本均通过。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
@@ -44,9 +44,14 @@ npm run build
 - 免确认开关：`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
 - `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
+- 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
+- 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。
+- `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
 - `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
 - `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。
+
+客户端系统提示：`session/new` / `load` / `resume` 可带 `systemPrompt: { mode: "append", content: [{ type: "text", text }] }`，与 `--append-system-prompt` 走同一入口（客户端的排在 flag 之后）；握手只声明 append 模式，`override`、非文本块与空内容回 `-32602` 且不创建会话。
 
 模型配置项：`session/new` / `load` / `resume` 的响应带 `configOptions` 里的模型下拉项（hub 可达时是 hub 目录，否则只有当前配置），`session/set_config_option` 切换后下一个 prompt 生效，每个会话有自己的适配器；未知 configId、非法值、不在选项里的值回 `-32602`。`session/new` 接受 `mcpServers`（stdio；`env` 是 `[{name, value}]` 数组，转成映射后传给子进程；带 `type` 回 `-32602`），请求里的同名 server 覆盖 `--mcp-config` 的基线。模型配置里配了 `contextWindowTokens` 才会发 `usage_update`（`used` / `size`）。
 
