@@ -49,6 +49,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
+    "@model-hub/model-kit": "file:../model-hub/packages/model-kit",
     "zod": "^4.6.7"
   }
 }

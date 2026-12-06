@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
 import { Readable, Writable } from "node:stream";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
-import { ModelHubAdapter, fetchHubCatalog, type ModelHubConfig } from "./model/hub.js";
+import { ModelKitAdapter, listHubModels, type ModelKitConfig } from "./model/kit.js";
 import { resolveModel, type ModelResolution } from "./model/config.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
@@ -50,6 +50,11 @@ import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
+import { MarkdownStream } from "./ui/markdown.js";
+import { renderDiff } from "./ui/diff.js";
+import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
+import { TerminalWriter } from "./ui/terminal.js";
+import { themeForStream } from "./ui/theme.js";
 import type { DangerLevel } from "./types.js";
 
 const PKG = JSON.parse(
@@ -193,11 +198,11 @@ function modelSource(args: CliArgs): ModelResolution {
 /** One adapter for one session; `value` overrides the configured model. */
 function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   if (resolved.kind === "hub") {
-    const hubConfig: ModelHubConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
+    const kitConfig: ModelKitConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     const model = value ?? resolved.model;
-    if (model !== undefined) hubConfig.model = model;
-    if (resolved.requestTimeoutMs !== undefined) hubConfig.requestTimeoutMs = resolved.requestTimeoutMs;
-    return new ModelHubAdapter(hubConfig);
+    if (model !== undefined) kitConfig.model = model;
+    if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
+    return new ModelKitAdapter(kitConfig);
   }
 
   if (resolved.kind === "openai") {
@@ -224,22 +229,17 @@ function modelCatalog(resolved: ModelResolution): ModelCatalog {
   });
 
   if (resolved.kind === "hub") {
-    const base = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
+    const base: ModelKitConfig = {
+      hubUrl: resolved.hubUrl,
+      hubToken: resolved.hubToken,
+      ...(resolved.model !== undefined ? { model: resolved.model } : {}),
+    };
     return {
       load: async () => {
         try {
-          const models = await fetchHubCatalog(base);
-          const primary = models.find((entry) => entry.role === "primary") ?? models[0];
-          if (!primary) return only(resolved.model ?? "default");
-          const options = models.map((entry) => {
-            const value = entry.alias ?? entry.model;
-            return { value, name: value };
-          });
-          const current = resolved.model ?? primary.alias ?? primary.model;
-          // A configured model the catalog does not list stays selectable, or
-          // the client would be stuck with a value it cannot see.
-          const known = options.some((option) => option.value === current);
-          return { current, options: known ? options : [{ value: current, name: current }, ...options] };
+          // Resolution and listing come from one cached catalog, so the option
+          // list and what a session can actually resolve never disagree.
+          return (await listHubModels(base)) ?? only(resolved.model ?? "default");
         } catch {
           return only(resolved.model ?? "default");
         }
@@ -269,9 +269,21 @@ function variantPromptPath(dir: string, name: string, systemPrompt: string): str
  * mid-run, and use any leftover lines as the next follow-up goal. EOF or
  * "exit"/"quit" stops once the queue is empty.
  */
-async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: boolean, dangerLevel: DangerLevel): Promise<void> {
+async function runInteractive(
+  initialGoal: string,
+  deps: LoopDeps,
+  usingMock: boolean,
+  dangerLevel: DangerLevel,
+  cwd: string,
+): Promise<void> {
   const steering: Message[] = [];
   const interactive = Boolean(process.stdin.isTTY);
+  const theme = themeForStream(process.stdout);
+  const { style, symbols } = theme;
+  const out = new TerminalWriter(process.stdout, theme, { interactive });
+  // `--progress` already narrates to stderr; keep that contract alive here too.
+  const upstreamToolStart = deps.onToolStart;
+  const upstreamToolSettle = deps.onToolSettle;
   const historyFile = join(homedir(), ".auriga", "history");
   let history: string[] = [];
   try {
@@ -286,16 +298,19 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
     history,
     historySize: 200,
   });
-  if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
-  process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, /help for commands, or /exit to quit\n");
-  process.stdout.write("[auriga] end a line with \\ for multi-line; Ctrl+C twice stops a running turn\n");
+  if (usingMock) out.note("no model configured — running the scripted demo");
+  out.note("type to steer mid-run · a line after completion is the next goal · /help · /exit to quit");
+  out.note("end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
 
   let exiting = false;
   let sigints = 0;
   let pendingLines: string[] = [];
   let activeAbort: AbortController | null = null;
   const showPrompt = (continuation = false) => {
-    if (interactive) process.stdout.write(continuation ? "\n... " : "\nauriga › ");
+    if (!interactive) return;
+    out.stopSpinner();
+    out.line();
+    out.write(continuation ? `${style.dim("...")} ` : `${style.dim("auriga")} ${style.cyan("›")} `);
   };
   const remember = (text: string) => {
     try {
@@ -314,9 +329,9 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
       return;
     }
     if (text === "/help") {
-      process.stdout.write(
-        "\n[auriga] /exit quit · Ctrl+C twice stops the run or quits when idle · Up/Down recalls history · end a line with \\ for multi-line\n",
-      );
+      out.stopSpinner();
+      out.line();
+      out.note("/exit quit · Ctrl+C twice stops the run or quits when idle · Up/Down recalls history · end a line with \\ for multi-line");
       showPrompt();
       return;
     }
@@ -327,15 +342,18 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   rl.on("SIGINT", () => {
     if (activeAbort) {
       if (sigints++ === 0) {
-        process.stdout.write("\n[auriga] press Ctrl+C again to stop the current run\n");
+        out.stopSpinner();
+        out.note("press Ctrl+C again to stop the current run");
         return;
       }
       activeAbort.abort();
-      process.stdout.write("\n[auriga] stopping current run…\n");
+      out.stopSpinner();
+      out.note("stopping current run…");
       return;
     }
     if (sigints++ === 0) {
-      process.stdout.write("\n[auriga] press Ctrl+C again to quit\n");
+      out.stopSpinner();
+      out.note("press Ctrl+C again to quit");
       showPrompt();
       return;
     }
@@ -369,35 +387,93 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
       if (!goal && steering.length === 0) break;
       if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
 
-      let deltaStarted = false;
+      // Model text is rendered a whole line at a time, so a half-written `**bo`
+      // never reaches the screen as markup.
+      let markdown: MarkdownStream | undefined;
+      let sawText = false;
+      const pendingTools = new Map<string, { startedAt: number; before?: string }>();
+      const endText = () => {
+        if (!markdown) return;
+        const rest = markdown.flush();
+        markdown = undefined;
+        if (rest !== "") out.line(rest);
+      };
+      const startText = () => {
+        out.stopSpinner();
+        if (!markdown) out.write(`${style.dim(symbols.bullet)} `);
+        markdown = new MarkdownStream(theme);
+      };
+      // A diff or an output body reads as part of the card above it.
+      const inGutter = (text: string) =>
+        text
+          .split("\n")
+          .map((line) => `  ${style.dim(symbols.gutter)} ${line}`)
+          .join("\n");
+
+      const startedAt = Date.now();
       const controller = new AbortController();
       activeAbort = controller;
+      out.startSpinner("thinking");
       try {
-        const term = await runAgentLoop(goal, {
+        const result = await runAgentLoop(goal, {
           ...deps,
           signal: controller.signal,
           getSteeringMessages: async () => steering.splice(0),
           onDelta: (text) => {
-            if (!deltaStarted) {
-              process.stdout.write("\n[model] ");
-              deltaStarted = true;
-            }
-            process.stdout.write(text);
+            sawText = true;
+            startText();
+            out.write(markdown?.push(text) ?? "");
           },
           onToolStart: (call) => {
-            process.stdout.write(`\n[ tool ] → ${call.name}`);
+            endText();
+            out.stopSpinner();
+            const path = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+            const before =
+              call.name === "write_file" && path !== undefined ? contentForDiff(cwd, path) : undefined;
+            pendingTools.set(call.id, before === undefined ? { startedAt: Date.now() } : { startedAt: Date.now(), before });
+            out.line(renderToolStart(call, theme));
+            upstreamToolStart?.(call);
           },
-          onToolSettle: (_call, result) => {
-            process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`);
-            if (!result.ok) {
-              const hint = permissionHint(result.error ?? "", dangerLevel);
-              if (hint) process.stdout.write(`\n${hint}`);
+          onToolSettle: (call, toolResult) => {
+            const pending = pendingTools.get(call.id);
+            pendingTools.delete(call.id);
+            const elapsedMs = pending === undefined ? 0 : Date.now() - pending.startedAt;
+            out.line(renderToolSettle(call, toolResult, elapsedMs, theme));
+            const path = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+            if (call.name === "write_file" && toolResult.ok && pending?.before !== undefined && path !== undefined) {
+              const after = contentForDiff(cwd, path);
+              if (after !== undefined) {
+                const diff = renderDiff(pending.before, after, theme, { context: 2, maxLines: 24 });
+                if (diff.text !== "") out.line(inGutter(diff.text));
+              }
+            } else if (call.name === "run_shell" && toolResult.ok) {
+              // A shell's output is what the user asked for; other tools' output
+              // is summarised on the result line instead of flooding the session.
+              const preview = renderOutputPreview(toolResult.output, theme, 6);
+              if (preview !== "") out.line(preview);
             }
+            if (!toolResult.ok) {
+              const hint = permissionHint(toolResult.error ?? "", dangerLevel);
+              if (hint) out.note(hint);
+            }
+            upstreamToolSettle?.(call, toolResult);
+            out.startSpinner("thinking");
           },
         });
-        process.stdout.write(`\n[auriga] ${term.reason} · ${term.turns} turn(s)\n${term.lastOutput}\n`);
+        out.stopSpinner();
+        endText();
+        const summary = [result.reason, `${result.turns} turn(s)`, formatElapsed(Date.now() - startedAt)];
+        if (result.usage) summary.push(`${result.usage.totalTokens.toLocaleString("en-US")} tokens`);
+        out.line(style.dim(`── ${summary.join(" · ")}`));
+        // Text that streamed is already on screen; anything else (a resume, a
+        // non-streaming adapter, a failure) still has to be shown once.
+        if (!sawText || result.reason !== "completed") {
+          const last = result.lastOutput.trim();
+          if (last !== "") out.line(result.lastOutput);
+        }
         showPrompt();
       } finally {
+        out.stopSpinner();
         activeAbort = null;
         sigints = 0;
       }
@@ -405,6 +481,21 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
     }
   } finally {
     rl.close();
+  }
+}
+
+/** How much of a file is worth reading twice just to draw a diff. */
+const DIFF_MAX_BYTES = 256 * 1024;
+
+/** The file a write_file call is about to replace, or undefined if unavailable. */
+function contentForDiff(cwd: string, path: string): string | undefined {
+  try {
+    const full = resolve(cwd, path);
+    if (statSync(full).size > DIFF_MAX_BYTES) return undefined;
+    return readFileSync(full, "utf8");
+  } catch {
+    // A new file, a binary, or a path outside the workspace: no diff to show.
+    return undefined;
   }
 }
 
@@ -1084,7 +1175,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    await runInteractive(args.goal, deps, usingMock, dangerLevel);
+    await runInteractive(args.goal, deps, usingMock, dangerLevel, config.cwd);
   } finally {
     // The run is over: its MCP children must not outlive the session.
     await closeMcpServers(mcpClients);

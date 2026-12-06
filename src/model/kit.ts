@@ -1,0 +1,285 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ModelKit, ResolvedModel } from "@model-hub/model-kit";
+import type { Message, TokenUsage, Tool } from "../types.js";
+import type { ModelAdapter } from "./adapter.js";
+import { OpenAIAdapter } from "./openai.js";
+
+/**
+ * model-hub access through `@model-hub/model-kit`.
+ *
+ * The kit owns catalog pull, ETag caching, background refresh, alias
+ * resolution and the usage contract. It deliberately does not own the request
+ * driver: its `chat`/`stream` read only `content` and `delta`, so tool calls —
+ * the whole point of an agent harness — never reach the caller. Auriga keeps
+ * its own OpenAI-compatible driver and takes from the kit exactly the four
+ * things the hub owes a product: the catalog, the resolution, the credentials
+ * and the reporting call.
+ */
+
+export interface ModelKitConfig {
+  /** Hub base URL, e.g. http://127.0.0.1:8791 */
+  hubUrl: string;
+  /** Project token (Authorization: Bearer) for /pub/v1/* */
+  hubToken: string;
+  /** Target model code or alias; defaults to role=primary, then the first model. */
+  model?: string;
+  /** Per-request deadline in ms; absent means the adapter default. */
+  requestTimeoutMs?: number;
+  /** Catalog cache path; defaults to `~/.auriga/hub-catalog.json`. */
+  cachePath?: string;
+  /** Fetch override: catalog pull, chat and usage reports share it. */
+  fetchImpl?: typeof fetch;
+  /** Usage-report failure observer; reporting itself never throws. */
+  onUsageReportError?: (reason: string) => void;
+}
+
+/** Default catalog cache location: `~/.auriga/hub-catalog.json`. */
+export function defaultKitCachePath(home: string = homedir()): string {
+  return join(home, ".auriga", "hub-catalog.json");
+}
+
+type ModelKitModule = typeof import("@model-hub/model-kit");
+
+/**
+ * The kit is loaded on first use, not at import time. `dist/model/kit.js` is
+ * part of every install, and a top-level import made the whole CLI — `--version`
+ * included — depend on a package only hub users have. Loading it here keeps a
+ * plain provider or the mock working and turns a missing kit into one sentence
+ * at the point that actually needs it.
+ */
+let kitModule: Promise<ModelKitModule> | undefined;
+
+function loadKitModule(): Promise<ModelKitModule> {
+  kitModule ??= import("@model-hub/model-kit").catch((err: unknown) => {
+    kitModule = undefined;
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `model-hub support needs @model-hub/model-kit (${reason}); ` +
+        "install it, or configure an OpenAI-compatible endpoint instead",
+    );
+  });
+  return kitModule;
+}
+
+/**
+ * One kit per hub+cache: `init()` pulls the catalog and starts a refresh timer,
+ * so building one per session would multiply both. Sessions share the catalog
+ * and differ only in the alias they resolve.
+ */
+const kitPool = new Map<string, Promise<ModelKit>>();
+
+function kitFor(config: ModelKitConfig): Promise<ModelKit> {
+  const cachePath = config.cachePath ?? defaultKitCachePath();
+  const key = `${config.hubUrl}|${cachePath}`;
+  const pooled = kitPool.get(key);
+  if (pooled) return pooled;
+  const created = (async () => {
+    const { initModelKit } = await loadKitModule();
+    return initModelKit({
+      hubUrl: config.hubUrl,
+      token: config.hubToken,
+      cachePath,
+      // Auriga resolves once per adapter and never reroutes mid-session, so the
+      // budget layer would fetch a summary nothing reads and never degrade.
+      budgetEnforcement: "off",
+      ...(config.onUsageReportError ? { onUsageReportError: config.onUsageReportError } : {}),
+    });
+  })();
+  kitPool.set(key, created);
+  // A failed init must not poison every later session with the same config.
+  void created.catch(() => kitPool.delete(key));
+  return created;
+}
+
+/**
+ * Text-capable entries, tolerating a catalog that predates `modalities`.
+ * Filtering without the field would throw inside the kit, so a hub older than
+ * the modality column still yields a usable list instead of an empty session.
+ */
+function textModels(kit: ModelKit): ResolvedModel[] {
+  try {
+    return kit.list("text");
+  } catch {
+    // Catalog entries without `modalities`: the filter itself throws. Take the
+    // whole list rather than starting a session with no model at all.
+    return kit.list();
+  }
+}
+
+/** Test hook: drop pooled kits so a fresh hub config takes effect. */
+export function resetKitPool(): void {
+  for (const pending of kitPool.values()) {
+    void pending.then((kit) => kit.stop()).catch(() => undefined);
+  }
+  kitPool.clear();
+}
+
+/**
+ * The hub catalog as the ACP `model` option sees it: one entry per assignment,
+ * labelled by alias (what a client can select) rather than by upstream model
+ * code (several assignments can share one code).
+ */
+export async function listHubModels(
+  config: ModelKitConfig,
+): Promise<{ current: string; options: Array<{ value: string; name: string }> } | null> {
+  const kit = await kitFor(config);
+  const models = textModels(kit);
+  if (models.length === 0) return null;
+  const options = models.map((entry) => {
+    const value = entry.alias ?? entry.model;
+    return { value, name: entry.displayName ?? value };
+  });
+  const primary = models.find((entry) => entry.role === "primary") ?? models[0]!;
+  const preferred = config.model ?? primary.alias ?? primary.model;
+  // A configured model the catalog does not list stays selectable, or the
+  // client would be stuck with a value it cannot see.
+  const known = options.some((option) => option.value === preferred);
+  return {
+    current: preferred,
+    options: known ? options : [{ value: preferred, name: preferred }, ...options],
+  };
+}
+
+/** The catalog entry auriga picked, plus what the usage report needs about it. */
+interface ResolvedTarget {
+  model: ResolvedModel;
+  project: string;
+}
+
+/**
+ * Adapter backed by the hub catalog. Resolution happens once per adapter: the
+ * alias, the credential and the pricing a call used are what its usage report
+ * must carry, so re-resolving mid-session would misattribute spend.
+ */
+export class ModelKitAdapter implements ModelAdapter {
+  private readonly config: ModelKitConfig;
+  private readonly fetchImpl: typeof fetch;
+  private kit: Promise<ModelKit> | null = null;
+  private target: ResolvedTarget | null = null;
+  private inner: OpenAIAdapter | null = null;
+  private usage: TokenUsage | undefined;
+
+  constructor(config: ModelKitConfig, fetchImpl: typeof fetch = config.fetchImpl ?? fetch) {
+    this.fetchImpl = fetchImpl;
+    // One field, two readers: the adapter reports usage with it and the kit
+    // pulls the catalog with it, so a caller cannot end up with a stubbed
+    // catalog and a live usage endpoint.
+    this.config = { ...config, fetchImpl };
+  }
+
+  get lastUsage(): TokenUsage | undefined {
+    return this.usage ?? this.inner?.lastUsage;
+  }
+
+  /** Assignment id the current model resolved to; absent before first call. */
+  get assignmentId(): string | null {
+    return this.target?.model.assignmentId || null;
+  }
+
+  private async resolve(): Promise<ResolvedTarget> {
+    if (this.target) return this.target;
+    this.kit ??= kitFor(this.config);
+    const kit = await this.kit;
+
+    const alias = this.config.model;
+    const model = alias === undefined ? this.fallbackModel(kit) : kit.resolve(alias);
+    if (model.protocol !== "openai-compatible") {
+      throw new Error(`unsupported model protocol: ${model.protocol}`);
+    }
+
+    this.target = { model, project: kit.project ?? "auriga" };
+    return this.target;
+  }
+
+  /**
+   * No alias configured: take the primary text model, then any model at all.
+   * `primary()` throws when the catalog has no primary, and a catalog with a
+   * single non-primary assignment is still a usable catalog.
+   */
+  private fallbackModel(kit: ModelKit): ResolvedModel {
+    try {
+      return kit.primary("text");
+    } catch {
+      const any = textModels(kit)[0] ?? kit.list()[0];
+      if (!any) throw new Error("model hub returned no models");
+      return any;
+    }
+  }
+
+  /**
+   * One inner adapter for the whole session: usage lives on the instance, and
+   * the deadline must survive across calls, so rebuilding it per call would
+   * throw the token accounting away.
+   */
+  private async delegate(): Promise<OpenAIAdapter> {
+    if (this.inner) return this.inner;
+    const { model } = await this.resolve();
+    const timeout = this.config.requestTimeoutMs;
+    this.inner = new OpenAIAdapter(
+      {
+        baseUrl: model.baseUrl,
+        apiKey: model.apiKey,
+        model: model.model,
+        chatPath: model.endpoints.chat ?? "/chat/completions",
+        ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+      },
+      this.fetchImpl,
+    );
+    return this.inner;
+  }
+
+  /**
+   * Fire-and-forget report. The hub prices the row from `assignment_id`; the
+   * token counts come from the provider's own usage object, and an unreported
+   * call is left unreported rather than recorded as free.
+   */
+  private report(httpStatus: number): void {
+    const target = this.target;
+    if (!target) return;
+    const usage = this.lastUsage;
+    if (!usage) return;
+    const kitUrl = this.config.hubUrl;
+    void loadKitModule()
+      .then(({ postUsage }) =>
+        postUsage(
+          kitUrl,
+          this.config.hubToken,
+          this.fetchImpl,
+          {
+            project: target.project,
+            feature: "chat",
+            billingSource: "builtin",
+            model: target.model,
+            inputTokens: usage.promptTokens,
+            outputTokens: usage.completionTokens,
+            httpStatus,
+          },
+          this.config.onUsageReportError,
+        ),
+      )
+      .catch(() => {
+        // The call already succeeded; a missing kit here is a reporting gap the
+        // hub will show as unreported, and it must not surface as a failed turn.
+      });
+  }
+
+  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    const reply = await (await this.delegate()).generate(messages, tools, signal);
+    this.usage = this.inner?.lastUsage;
+    this.report(200);
+    return reply;
+  }
+
+  async generateStream(
+    messages: Message[],
+    tools: Tool[],
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<Message> {
+    const reply = await (await this.delegate()).generateStream(messages, tools, onDelta, signal);
+    this.usage = this.inner?.lastUsage;
+    this.report(200);
+    return reply;
+  }
+}
