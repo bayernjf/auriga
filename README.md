@@ -151,3 +151,18 @@ auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json   #
 - `--eval-compare` 用的是 `--improve` 同一套成本判据。退出码只反映用例是否通过，成本回归不改变退出码，要看 `compare.judgement`。
 - 失败时先看报告里的 `reason` / `lastOutput`：模型请求失败会带完整原因链、耗时与请求体积。用例的事件日志（`--log-dir`，缺省 `.auriga/eval-logs`）里每次模型调用都有一条带时间戳的 `model_call`。
 - **单次采样的成本数字不可信**：同一份代码连跑两次就可能相差两三成，hard 集 5 次采样里耗时的波动达到均值的四成。要下结论就两侧都加 `--eval-runs n`：每个用例采样 n 次，报告带 `spread`（实测的运行间波动），判据只认超出噪声带的成本差异。噪声带由两侧各自的波动和样本数算出，样本越多越窄。只采样一侧时，未采样那一侧按对侧的波动估计，门槛会很宽，结论里会点明。采样数很少时通过率要当「次数」读（`2/5 pass`），不要当比率读，见 [`docs/iteration/2026-12-05-au-51.md`](./docs/iteration/2026-12-05-au-51.md)。
+
+## 自优化（--improve）
+
+`auriga --improve --log-file <失败运行.jsonl>` 读一次失败的运行日志，生成一条改进提案，再用 A/B 判定它是否值得应用：基线与候选各跑一遍同一套用例，通过率不降、成本不超判据才交给你确认（y/n），批准后写回 `--prompt-file`。
+
+```bash
+auriga --improve --log-file .auriga/runs/failed.jsonl \
+  --eval-set evals/hard.json --eval-repo . --eval-runs 3
+```
+
+- A/B 走的就是 `--eval` 的子进程运行器：每个用例是一个 `auriga -p` 子进程，在自己的 git worktree 里跑，超时会真的杀掉。`--eval-repo` / `--eval-link` / `--eval-timeout` / `--eval-retries` / `--eval-runs` 对 `--improve` 同样生效。
+- 两侧的系统提示各自写成一份变体文件，连同每个用例的事件日志一起落在 `--log-dir`（缺省 `.auriga/improve-logs`）：`.auriga/improve-logs/prompts/{baseline-1,candidate-2}.json`。判定之后还能读到当时到底跑的是哪份提示。
+- 进度走 stderr，每行带 `baseline` / `candidate` 标记；提案与判据打印在 stdout。
+- 需要交互终端：批准这一步是人的决定，stdin 不是 TTY 时直接退出 2，不会先花掉整个 A/B 的预算。无人值守请用 `--eval`。
+- 预算硬上限：每侧 20 次运行、单次 50 轮、累计 5 分钟。超预算时打印已花掉的量并退出 1，提示文件保持不变，已跑完的用例日志留在 `--log-dir`。仓库级用例（单例 100–400 秒）在基线侧就会超时间预算，见 [`docs/iteration/2026-12-06-au-60.md`](./docs/iteration/2026-12-06-au-60.md)。
