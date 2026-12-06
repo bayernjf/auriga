@@ -4,11 +4,8 @@ import { Readable, Writable } from "node:stream";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
-import { FullReplayAssembler, type SessionConfig } from "./session.js";
-import { MapToolRegistry } from "./tools/registry.js";
-import { DefaultToolExecutor } from "./tools/executor.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
 import { ModelHubAdapter, fetchHubCatalog, type ModelHubConfig } from "./model/hub.js";
@@ -19,21 +16,22 @@ import type { McpServerEntry } from "./mcp/config.js";
 import { closeMcpServers, connectMcpServers } from "./mcp/load.js";
 import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
-import { InMemoryEventLog } from "./log/event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message, Termination } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
-import type { ImprovementBudget } from "./improvement/budget.js";
+import { BudgetExceeded, type ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
-import { loadPromptFile, savePromptFile } from "./improvement/prompt-store.js";
+import { loadPromptFile, savePromptFile, writePromptVariant } from "./improvement/prompt-store.js";
 import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store.js";
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
+import type { ImprovementSuiteOptions } from "./improvement/pipeline.js";
 import {
+  buildEvalRun,
   evalRunSettings,
   finishEvalRun,
   formatEvalComparison,
@@ -46,7 +44,7 @@ import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
-import { buildRegistry, buildRuntime } from "./host/runtime.js";
+import { buildRuntime } from "./host/runtime.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
@@ -105,6 +103,10 @@ Context and improvement:
   --compress <n>           Compress context after n messages
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
+                           A/B cases run as child processes: --eval-repo,
+                           --eval-link, --eval-timeout, --eval-retries and
+                           --eval-runs apply here too; logs in --log-dir
+                           (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
   --dream                  Review run logs into semantic memory
@@ -131,6 +133,7 @@ Examples:
   auriga "inspect this repo and write a marker file"
   auriga -p --json "summarize the failing tests"
   auriga --improve --log-file .auriga/runs/failed.jsonl
+  auriga --improve --log-file failed.jsonl --eval-set evals/hard.json --eval-repo . --eval-runs 3
   auriga --dream --log-dir .auriga/runs --danger-level 1
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
@@ -253,23 +256,12 @@ function modelCatalog(resolved: ModelResolution): ModelCatalog {
 }
 
 /**
- * Build a RunCase bound to one system-prompt variant. Each eval case runs in its
- * own isolated workspace (runEvalSet), so this only wires loop deps + prompt.
+ * One side of the A/B as a prompt file a child process can load. The file stays
+ * next to the side's logs, so what was evaluated is still readable after the
+ * verdict.
  */
-function makeEvalRun(model: ModelAdapter, registry: MapToolRegistry, config: SessionConfig): (systemPrompt: string) => RunCase {
-  return (systemPrompt) => async (goal, workspace) => {
-    const log = new InMemoryEventLog();
-    const started = Date.now();
-    const term = await runAgentLoop(goal, {
-      assembler: new FullReplayAssembler(systemPrompt),
-      model,
-      registry,
-      executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
-      config: { cwd: workspace, maxTurns: config.maxTurns, maxOutputTokens: config.maxOutputTokens },
-      log,
-    });
-    return { term, events: [...log.events], elapsedMs: Date.now() - started };
-  };
+function variantPromptPath(dir: string, name: string, systemPrompt: string): string {
+  return writePromptVariant(join(dir, `${name}.json`), systemPrompt);
 }
 
 /**
@@ -422,7 +414,13 @@ const IMPROVE_BUDGET: ImprovementBudget = {
   maxTotalElapsedMs: 5 * 60 * 1000,
 };
 
-async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: MapToolRegistry, usingMock: boolean): Promise<void> {
+/**
+ * The improvement loop (ADR-0008 step ②–⑥) on the `--eval` runner: every A/B
+ * case runs as a child `auriga -p` process, exactly like `--eval`, so a
+ * per-case timeout can kill a runaway run and a repo case works in a real git
+ * worktree. Each side gets its own system prompt through `--prompt-file`.
+ */
+async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -437,12 +435,69 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
     process.exitCode = 2;
     return;
   }
+  // The gate is a person (ADR-0008). Without a terminal to answer in, the loop
+  // would spend the whole A/B budget and then die on the closed prompt, so
+  // refuse before the first model call instead.
+  if (!process.stdin.isTTY) {
+    process.stderr.write(
+      "--improve needs an interactive terminal: a person approves the proposal after the A/B.\n" +
+        "For an unattended run use --eval, which reports pass rate and cost and applies nothing.\n",
+    );
+    process.exitCode = 2;
+    return;
+  }
 
   const prompt = loadPromptFile(args.promptFile);
   const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
   const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
-  const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
-  const makeRun = makeEvalRun(model, registry, config);
+  // Absolute: every child runs with -C <its own workspace>, so a relative log
+  // dir would make each child write its event log somewhere else than the place
+  // this process reads it back from.
+  const logDir = resolve(args.logDir ?? join(args.cwd ?? process.cwd(), ".auriga", "improve-logs"));
+  const variantDir = join(logDir, "prompts");
+
+  // The pipeline builds its runs in order — baseline first, then candidate — and
+  // awaits each side before starting the next, so the side recorded here is the
+  // one every progress line below belongs to.
+  let side = "baseline";
+  let variants = 0;
+  const makeRun = (systemPrompt: string): RunCase => {
+    variants += 1;
+    side = variants === 1 ? "baseline" : "candidate";
+    const promptPath = variantPromptPath(variantDir, `${side}-${variants}`, systemPrompt);
+    return buildEvalRun({
+      // This module *is* the built CLI entry, so the child runs the same file.
+      cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
+      logDir,
+      maxTurns: args.maxTurns,
+      dangerLevel: resolveDangerLevel(args.dangerLevel),
+      ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+      ...(args.compress !== undefined ? { compress: args.compress } : {}),
+      ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      // Absolute: the child runs with -C <workspace>, so a relative prompt path
+      // would resolve inside the case's workspace instead of here.
+      extraArgv: ["--prompt-file", resolve(promptPath)],
+    });
+  };
+
+  const suite: ImprovementSuiteOptions = {
+    ...(args.evalRepo !== undefined ? { repo: { path: args.evalRepo, ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } } : {}),
+    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
+    ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
+    onResult: (r) =>
+      process.stderr.write(
+        `[improve] ${side} ${r.passed ? "PASS" : "FAIL"} ${r.caseName} reason=${r.reason ?? "?"} turns=${r.turns} elapsed=${r.elapsedMs}ms attempts=${r.attempts}` +
+          `${r.timedOut ? " (timed out)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}` +
+          `${r.passRate !== undefined ? ` passRate=${r.passRate}` : ""}\n`,
+      ),
+    onSample: (x) =>
+      process.stderr.write(
+        `[improve]   ${side} ${x.caseName} sample ${x.run}/${x.runs} ${x.passed ? "PASS" : "FAIL"} turns=${x.turns} elapsed=${x.elapsedMs}ms` +
+          `${x.timedOut ? " (timed out)" : ""}${x.usage ? ` tokens=${x.usage.totalTokens}` : ""}\n`,
+      ),
+  };
+
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask: Ask = (question) => new Promise<string>((resolve) => rl.question(question, (answer) => resolve(answer)));
 
@@ -456,6 +511,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
       makeRun,
       reviewer: interactiveReviewer(ask),
       budget: IMPROVE_BUDGET,
+      suite,
     });
 
     if (!result.failure.failed) {
@@ -476,6 +532,18 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
       process.stdout.write(`[improve] unchanged\n`);
     }
     process.stdout.write(`[improve] passRateDelta=${result.diff?.passRateDelta ?? "n/a"} turnsDelta=${result.diff?.turnsDelta ?? "n/a"}\n`);
+  } catch (err) {
+    // An exhausted budget is a stop, not a crash: the prompt on disk is
+    // untouched, and the numbers that were collected stay in the logs.
+    if (err instanceof BudgetExceeded) {
+      process.stderr.write(
+        `[improve] budget exhausted: ${err.message}\n` +
+          `[improve] nothing was applied; the prompt at ${args.promptFile} is unchanged. Per-case logs: ${logDir}\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    throw err;
   } finally {
     rl.close();
   }
@@ -811,10 +879,6 @@ async function main(): Promise<void> {
   const agentsMd = (await collectAgentsMd(workspaceCwd)).text;
 
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
-  const registry = buildRegistry({
-    ...(skills.length > 0 ? { skills } : {}),
-    ...(memory ? { memory } : {}),
-  });
   let model: ModelAdapter;
   let usingMock: boolean;
   let resolvedSource: ModelResolution;
@@ -834,7 +898,7 @@ async function main(): Promise<void> {
   }
 
   if (args.improve) {
-    await runImproveCommand(args, model, registry, usingMock);
+    await runImproveCommand(args, model, usingMock);
     return;
   }
 

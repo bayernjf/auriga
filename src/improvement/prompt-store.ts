@@ -38,3 +38,19 @@ export function savePromptFile(path: string, prompt: VersionedPrompt): void {
   const data: PromptFile = { versions: prompt.history() };
   writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
 }
+
+/**
+ * Write one prompt variant as a file a child process can load with
+ * `--prompt-file`: the variant *is* the whole system prompt of that side, in
+ * the same versioned shape `loadPromptFile` reads. The A/B of `--improve` hands
+ * each side its own variant this way, because a child process cannot be handed
+ * a prompt in memory.
+ */
+export function writePromptVariant(path: string, systemPrompt: string): string {
+  const dir = dirname(path);
+  if (dir !== "." && dir !== "") mkdirSync(dir, { recursive: true });
+  const versions: PromptVersion[] = [{ version: 1, prompt: systemPrompt, appliedAt: new Date().toISOString() }];
+  const data: PromptFile = { versions };
+  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+  return path;
+}
