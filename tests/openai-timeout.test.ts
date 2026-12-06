@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { OpenAIAdapter } from "../src/model/openai.js";
-import { ModelHubAdapter } from "../src/model/hub.js";
+import { ModelKitAdapter } from "../src/model/kit.js";
+import { freshCachePath } from "./helpers/kit.js";
 import type { Message, Tool } from "../src/types.js";
 
 const messages: Message[] = [{ role: "user", content: "hi" }];
@@ -97,12 +98,14 @@ describe("OpenAIAdapter request deadline", () => {
   });
 });
 
-describe("ModelHubAdapter request deadline", () => {
+describe("ModelKitAdapter request deadline", () => {
   it("carries the configured deadline to the upstream chat request", async () => {
     const model = {
+      assignment_id: "asn_1",
       model: "ark-code-latest",
       alias: "code",
       role: "primary",
+      modalities: ["text"],
       protocol: "openai-compatible",
       base_url: "https://ark.example.com/api/v3",
       api_key: "upstream-key",
@@ -116,7 +119,10 @@ describe("ModelHubAdapter request deadline", () => {
       return hangingFetch()(url, init);
     }) as typeof fetch;
 
-    const adapter = new ModelHubAdapter({ hubUrl: "http://hub", hubToken: "tok", requestTimeoutMs: 15 }, fetchImpl);
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", requestTimeoutMs: 15, cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
     const error = await failure(adapter.generate(messages, tools));
     expect(error.message).toBe("model request timed out after 15ms");
   });

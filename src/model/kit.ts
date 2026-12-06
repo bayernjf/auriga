@@ -80,6 +80,9 @@ function kitFor(config: ModelKitConfig): Promise<ModelKit> {
       hubUrl: config.hubUrl,
       token: config.hubToken,
       cachePath,
+      // One fetch for the catalog, the chat call and the usage report: a
+      // caller that injects a stub must not leave one of the three live.
+      ...(config.fetchImpl ? { fetch: config.fetchImpl } : {}),
       // Auriga resolves once per adapter and never reroutes mid-session, so the
       // budget layer would fetch a summary nothing reads and never degrade.
       budgetEnforcement: "off",

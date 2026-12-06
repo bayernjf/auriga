@@ -50,12 +50,14 @@ import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
+import { DangerLevelPermission } from "./permission/danger-level.js";
 import { MarkdownStream } from "./ui/markdown.js";
 import { renderDiff } from "./ui/diff.js";
 import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
 import { TerminalWriter } from "./ui/terminal.js";
 import { themeForStream } from "./ui/theme.js";
-import type { DangerLevel } from "./types.js";
+import { completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
+import type { DangerLevel, Permission } from "./types.js";
 
 const PKG = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -269,13 +271,21 @@ function variantPromptPath(dir: string, name: string, systemPrompt: string): str
  * mid-run, and use any leftover lines as the next follow-up goal. EOF or
  * "exit"/"quit" stops once the queue is empty.
  */
-async function runInteractive(
-  initialGoal: string,
-  deps: LoopDeps,
-  usingMock: boolean,
-  dangerLevel: DangerLevel,
-  cwd: string,
-): Promise<void> {
+interface InteractiveOptions {
+  usingMock: boolean;
+  cwd: string;
+  /** The ceiling the session started with; `/danger` moves it. */
+  dangerLevel: DangerLevel;
+  resolved: ModelResolution;
+  permission: Permission;
+  /** The session the next goal will land in; changes after `/new`. */
+  sessionId: () => string | undefined;
+  /** Start a fresh session log and return its id. */
+  newSession: () => string;
+}
+
+async function runInteractive(initialGoal: string, deps: LoopDeps, options: InteractiveOptions): Promise<void> {
+  const { cwd, permission } = options;
   const steering: Message[] = [];
   const interactive = Boolean(process.stdin.isTTY);
   const theme = themeForStream(process.stdout);
@@ -297,8 +307,14 @@ async function runInteractive(
     terminal: interactive,
     history,
     historySize: 200,
+    completer: (line: string): [string[], string] => {
+      const typed = line.trimStart();
+      // Only the command word itself is completed; arguments are free text.
+      if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
+      return [[], line];
+    },
   });
-  if (usingMock) out.note("no model configured — running the scripted demo");
+  if (options.usingMock) out.note("no model configured — running the scripted demo");
   out.note("type to steer mid-run · a line after completion is the next goal · /help · /exit to quit");
   out.note("end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
 
@@ -320,19 +336,126 @@ async function runInteractive(
       // History is best-effort; a read-only home must not break the run.
     }
   };
-  const handleInput = (raw: string) => {
-    const text = raw.trim();
-    if (!text) return;
-    if (text === "exit" || text === "quit" || text === "/exit") {
+  let maxDanger = options.dangerLevel;
+  let currentModel = options.resolved.kind === "mock" ? "mock" : options.resolved.model ?? "default";
+  const catalog = modelCatalog(options.resolved);
+  const totals = { prompt: 0, completion: 0, total: 0, goals: 0 };
+  const tokens = (count: number) => count.toLocaleString("en-US");
+
+  const showCost = () => {
+    if (totals.goals === 0) return out.note("no tokens used yet in this terminal");
+    out.note(
+      `${tokens(totals.prompt)} in · ${tokens(totals.completion)} out · ${tokens(totals.total)} total · ${totals.goals} goal(s)`,
+    );
+  };
+
+  const showStatus = () => {
+    const rows: Array<[string, string]> = [
+      ["model", currentModel],
+      ["cwd", cwd],
+      ["danger", `D${permission instanceof DangerLevelPermission ? permission.ceiling : maxDanger}`],
+      ["session", options.sessionId() ?? "(none)"],
+      ["tokens", totals.goals === 0 ? "none yet" : `${tokens(totals.total)} total · ${totals.goals} goal(s)`],
+    ];
+    const width = Math.max(...rows.map(([label]) => label.length));
+    for (const [label, value] of rows) out.note(`${style.dim(label.padEnd(width))}  ${value}`);
+  };
+
+  const listModels = async () => {
+    const list = await catalog.load();
+    const width = Math.max(...list.options.map((option) => option.value.length));
+    for (const option of list.options) {
+      const mark = option.value === list.current ? style.cyan("*") : " ";
+      const label = option.value === list.current ? style.bold(option.value) : option.value;
+      out.note(`${mark} ${label.padEnd(width)}  ${style.dim(option.name)}`);
+    }
+  };
+
+  const runCommand = async (name: string, args: string[]) => {
+    out.stopSpinner();
+    if (name === "/exit" || name === "/quit") {
       exiting = true;
       rl.close();
       return;
     }
-    if (text === "/help") {
-      out.stopSpinner();
+    if (name === "/help") {
       out.line();
-      out.note("/exit quit · Ctrl+C twice stops the run or quits when idle · Up/Down recalls history · end a line with \\ for multi-line");
+      out.line(formatCommands(theme));
+      out.note("Up/Down recalls history · end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
       showPrompt();
+      return;
+    }
+    if (name === "/clear") {
+      out.clearScreen();
+      showPrompt();
+      return;
+    }
+    if (name === "/new") {
+      const id = options.newSession();
+      out.note(`new session ${id}`);
+      showPrompt();
+      return;
+    }
+    if (name === "/model") {
+      const alias = args[0];
+      if (alias === undefined) {
+        await listModels();
+        showPrompt();
+        return;
+      }
+      const list = await catalog.load();
+      if (!list.options.some((option) => option.value === alias)) {
+        out.note(`no model "${alias}" in the catalog; use /model to list them`);
+        showPrompt();
+        return;
+      }
+      deps.model = catalog.make(alias);
+      currentModel = alias;
+      out.note(`model is now ${alias}`);
+      showPrompt();
+      return;
+    }
+    if (name === "/cost") {
+      showCost();
+      showPrompt();
+      return;
+    }
+    if (name === "/status") {
+      showStatus();
+      showPrompt();
+      return;
+    }
+    if (name === "/danger") {
+      const next = Number(args[0]);
+      if (!Number.isInteger(next) || next < 0 || next > 3) {
+        out.note("usage: /danger <0-3>");
+        showPrompt();
+        return;
+      }
+      if (permission instanceof DangerLevelPermission) {
+        permission.setMaxLevel(next as DangerLevel);
+        maxDanger = next as DangerLevel;
+        out.note(`danger ceiling is now D${next}`);
+      } else {
+        out.note("this session's permissions are not level-based; /danger has no effect");
+      }
+      showPrompt();
+      return;
+    }
+    out.note(`unknown command ${name} — /help lists them`);
+    if (findCommand(name) === undefined) out.note("a line starting with / is a command; drop the slash to send it as text");
+    showPrompt();
+  };
+
+  const handleInput = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    const command = parseSlash(text);
+    if (command) {
+      void runCommand(command.name, command.args).catch((err: unknown) => {
+        out.note(err instanceof Error ? err.message : String(err));
+        showPrompt();
+      });
       return;
     }
     remember(text);
@@ -453,7 +576,7 @@ async function runInteractive(
               if (preview !== "") out.line(preview);
             }
             if (!toolResult.ok) {
-              const hint = permissionHint(toolResult.error ?? "", dangerLevel);
+              const hint = permissionHint(toolResult.error ?? "", maxDanger);
               if (hint) out.note(hint);
             }
             upstreamToolSettle?.(call, toolResult);
@@ -463,7 +586,13 @@ async function runInteractive(
         out.stopSpinner();
         endText();
         const summary = [result.reason, `${result.turns} turn(s)`, formatElapsed(Date.now() - startedAt)];
-        if (result.usage) summary.push(`${result.usage.totalTokens.toLocaleString("en-US")} tokens`);
+        if (result.usage) {
+          totals.prompt += result.usage.promptTokens;
+          totals.completion += result.usage.completionTokens;
+          totals.total += result.usage.totalTokens;
+          summary.push(`${tokens(result.usage.totalTokens)} tokens`);
+        }
+        totals.goals += 1;
         out.line(style.dim(`── ${summary.join(" · ")}`));
         // Text that streamed is already on screen; anything else (a resume, a
         // non-streaming adapter, a failure) still has to be shown once.
@@ -1175,7 +1304,21 @@ async function main(): Promise<void> {
       return;
     }
 
-    await runInteractive(args.goal, deps, usingMock, dangerLevel, config.cwd);
+    await runInteractive(args.goal, deps, {
+      usingMock,
+      cwd: config.cwd,
+      dangerLevel,
+      resolved: resolvedSource,
+      permission: runtime.permission,
+      sessionId: () => sessionId,
+      newSession: () => {
+        const store = new SessionStore({ cwd: config.cwd });
+        const created = store.create();
+        deps.log = created.log;
+        sessionId = created.id;
+        return created.id;
+      },
+    });
   } finally {
     // The run is over: its MCP children must not outlive the session.
     await closeMcpServers(mcpClients);

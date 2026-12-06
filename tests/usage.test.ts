@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { OpenAIAdapter } from "../src/model/openai.js";
-import { ModelHubAdapter } from "../src/model/hub.js";
+import { ModelKitAdapter } from "../src/model/kit.js";
+import { freshCachePath } from "./helpers/kit.js";
 import { addUsage, emptyUsage, parseUsage } from "../src/model/usage.js";
 import { runAgentLoop } from "../src/loop/loop.js";
 import { InMemoryEventLog } from "../src/log/event-log.js";
@@ -102,18 +103,22 @@ describe("OpenAIAdapter usage", () => {
   });
 });
 
-describe("ModelHubAdapter usage", () => {
+describe("ModelKitAdapter usage", () => {
   it("keeps one inner adapter so usage survives across calls", async () => {
     let catalogCalls = 0;
     const fetchImpl = (async (url: string) => {
       if (url.includes("/pub/v1/models")) {
         catalogCalls += 1;
         return jsonResponse({
+          project: "auriga",
+          revision: 1,
           models: [
             {
+              assignment_id: "asn_1",
               model: "m",
               alias: null,
               role: "primary",
+              modalities: ["text"],
               protocol: "openai-compatible",
               base_url: "http://up",
               api_key: "k",
@@ -122,13 +127,17 @@ describe("ModelHubAdapter usage", () => {
           ],
         });
       }
+      if (url.includes("/pub/v1/usage")) return jsonResponse({ ok: true });
       return jsonResponse({
         choices: [{ message: { content: "hi" } }],
         usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
       });
     }) as unknown as typeof fetch;
 
-    const hub = new ModelHubAdapter({ hubUrl: "http://hub", hubToken: "t" }, fetchImpl);
+    const hub = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "t", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
     await hub.generate([{ role: "user", content: "a" }], noTools);
     expect(hub.lastUsage).toEqual({ promptTokens: 2, completionTokens: 1, totalTokens: 3 });
     await hub.generate([{ role: "user", content: "b" }], noTools);
