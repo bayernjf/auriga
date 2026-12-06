@@ -18,6 +18,9 @@ function catalog(...models: unknown[]): Response {
  */
 const primary = {
   assignment_id: "asn_test_primary",
+  // The hub projects a vendor slug since PROJECTION_SCHEMA_VERSION 2; the
+  // report carries it so rows do not fall back to echoing the model name.
+  provider: "ark-plan",
   model: "ark-code-latest",
   alias: "content",
   role: "primary",
@@ -190,6 +193,7 @@ describe("ModelKitAdapter", () => {
     expect(body.feature).toBe("chat");
     expect(body.billing_source).toBe("builtin");
     expect(body.assignment_id).toBe("asn_test_primary");
+    expect(body.provider).toBe("ark-plan");
     expect(body.model).toBe("ark-code-latest");
     expect(body.input_tokens).toBe(10);
     expect(body.output_tokens).toBe(4);
