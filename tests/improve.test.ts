@@ -8,6 +8,7 @@ import type { Reviewer } from "../src/approval/gate.js";
 import type { EvalCase } from "../src/eval/eval-set.js";
 import type { RunCase } from "../src/eval/runner.js";
 import type { ImprovementBudget } from "../src/improvement/budget.js";
+import type { ImprovementPipeline, ImprovementSuiteOptions } from "../src/improvement/pipeline.js";
 import { VersionedPrompt } from "../src/improvement/versioned-prompt.js";
 
 const cases: EvalCase[] = [
@@ -152,5 +153,55 @@ describe("runImprove", () => {
     expect(result.judgement).toBeUndefined();
     expect(result.approved).toBe(false);
     expect(result.promptAfter).toBe("base");
+  });
+
+  it("forwards the suite options to the pipeline", async () => {
+    let received: ImprovementSuiteOptions | undefined;
+    const fake: ImprovementPipeline = {
+      run: async (input) => {
+        received = input.suite;
+        return {
+          proposal: {
+            id: "fake",
+            kind: "system_prompt",
+            summary: "fake",
+            target: "system_prompt",
+            patch: "FAKE",
+            from: { category: input.failure.category, evidence: input.failure.evidence },
+            createdAt: "now",
+          },
+          diff: {
+            baseline: { passRate: 0, totalTurns: 0, totalElapsedMs: 0, results: [] },
+            candidate: { passRate: 0, totalTurns: 0, totalElapsedMs: 0, results: [] },
+            passRateDelta: 0,
+            turnsDelta: 0,
+            elapsedMsDelta: 0,
+          },
+          judgement: {
+            verdict: "equal",
+            reasons: ["no change"],
+            passRateDelta: 0,
+            turnsDelta: 0,
+            elapsedMsDelta: 0,
+            costRegressed: false,
+          },
+          approval: { proposalId: "fake", decision: "rejected", reviewer: "owner", decidedAt: "now" },
+        };
+      },
+    };
+
+    await runImprove({
+      logFile: failedLogPath(),
+      prompt: new VersionedPrompt("base"),
+      propose,
+      cases,
+      makeRun: makeRun(),
+      reviewer: approved,
+      budget,
+      pipeline: fake,
+      suite: { runs: 2, caseTimeoutMs: 5000 },
+    });
+
+    expect(received).toEqual({ runs: 2, caseTimeoutMs: 5000 });
   });
 });

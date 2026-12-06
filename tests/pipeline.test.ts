@@ -94,6 +94,33 @@ describe("DefaultImprovementPipeline", () => {
     expect(result.appliedVersion).toBeUndefined();
     expect(prompt.current()).toBe("base");
   });
+
+  it("runs both A/B sides under the same suite options", async () => {
+    const prompt = new VersionedPrompt("base");
+    const seen: string[] = [];
+    const counting = (systemPrompt: string): RunCase => async () => {
+      seen.push(systemPrompt);
+      return { term: { reason: "completed", turns: 1, lastOutput: systemPrompt }, events: [], elapsedMs: 1 };
+    };
+
+    const result = await new DefaultImprovementPipeline().run({
+      failure: failure(),
+      cases,
+      propose,
+      makeRun: counting,
+      reviewer: rejected,
+      budget,
+      prompt,
+      suite: { runs: 3 },
+    });
+
+    // 2 cases x 3 samples on each side: sampling reaches the baseline too, or
+    // the noise band would be measured from one side only.
+    expect(seen.filter((p) => p === "base")).toHaveLength(6);
+    expect(seen.filter((p) => p.includes("Never invent tool names."))).toHaveLength(6);
+    expect(result.diff.baseline.results.every((r) => r.samples?.length === 3)).toBe(true);
+    expect(result.diff.candidate.results.every((r) => r.samples?.length === 3)).toBe(true);
+  });
 });
 
 describe("runImprove with an injected pipeline", () => {
