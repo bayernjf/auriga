@@ -39,6 +39,11 @@ export interface EvalRunOptions {
   compress?: number;
   modelConfig?: string;
   nodeBin?: string;
+  /**
+   * Extra flags for every child, appended before the `--` separator. The A/B of
+   * `--improve` uses it to hand each side its own prompt variant.
+   */
+  extraArgv?: string[];
 }
 
 /** Child argv for one case; exported so the wiring is unit-testable. */
@@ -58,6 +63,7 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  if (opts.extraArgv) argv.push(...opts.extraArgv);
   // A goal may start with a dash; the separator keeps it out of option parsing.
   argv.push("--", goal);
   return argv;
