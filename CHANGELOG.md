@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format follows
 - `@model-hub/model-kit` is loaded on first use instead of at import time, so an
   install without it can still run `auriga --version`, `doctor`, and plain
   OpenAI-compatible models.
+- `@model-hub/model-kit` moved from `dependencies` to `devDependencies`: a
+  published install no longer points at a private sibling checkout, and hub mode
+  is a local integration (`npm ci` in this repo still links the kit).
 
 ## [0.2.0] - 2026-12-06
 
