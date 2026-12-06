@@ -52,7 +52,7 @@ import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { InteractivePermission } from "./permission/ask.js";
-import { MarkdownStream } from "./ui/markdown.js";
+import { TextRun } from "./ui/text-run.js";
 import { renderDiff } from "./ui/diff.js";
 import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
 import { TerminalWriter } from "./ui/terminal.js";
@@ -581,20 +581,18 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
       if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
 
       // Model text is rendered a whole line at a time, so a half-written `**bo`
-      // never reaches the screen as markup.
-      let markdown: MarkdownStream | undefined;
+      // never reaches the screen as markup. One TextRun per message: the deltas
+      // arrive mid-word and mid-fence, so the buffered state has to survive them.
+      const textRun = new TextRun(theme);
       let sawText = false;
       const pendingTools = new Map<string, { startedAt: number; before?: string }>();
       const endText = () => {
-        if (!markdown) return;
-        const rest = markdown.flush();
-        markdown = undefined;
+        const rest = textRun.end();
         if (rest !== "") out.line(rest);
       };
       const startText = () => {
         out.stopSpinner();
-        if (!markdown) out.write(`${style.dim(symbols.bullet)} `);
-        markdown = new MarkdownStream(theme);
+        if (textRun.begin()) out.write(`${style.dim(symbols.bullet)} `);
       };
       // A diff or an output body reads as part of the card above it.
       const inGutter = (text: string) =>
@@ -615,7 +613,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
           onDelta: (text) => {
             sawText = true;
             startText();
-            out.write(markdown?.push(text) ?? "");
+            out.write(textRun.push(text));
           },
           onToolStart: (call) => {
             endText();
