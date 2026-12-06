@@ -19,7 +19,14 @@ function toolNames(registry: { list(): Tool[] }): string[] {
 
 describe("buildRegistry", () => {
   it("registers the built-in tools", () => {
-    expect(toolNames(buildRegistry())).toEqual(["read_dir", "read_file", "run_shell", "write_file"]);
+    expect(toolNames(buildRegistry())).toEqual([
+      "edit_file",
+      "read_dir",
+      "read_file",
+      "run_shell",
+      "search_files",
+      "write_file",
+    ]);
   });
 
   it("adds the skill and memory tools when they are configured", () => {

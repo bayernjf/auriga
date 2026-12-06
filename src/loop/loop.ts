@@ -34,7 +34,7 @@ export interface LoopDeps {
   onToolStart?: (call: ToolCall) => void;
   /** Tool-call echo: emitted after a tool settles (CLI presentation; optional). */
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
-  /** Verify command run after each successful write_file (Aider reflected_message). */
+  /** Verify command run after each successful write_file or edit_file (Aider reflected_message). */
   verifyCommand?: string;
 }
 
@@ -252,10 +252,11 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
       });
     }
 
-    // Verify-on-edit (Aider reflected_message): after a successful write, run the
-    // configured verify command and feed its outcome back so the agent sees the
-    // lint/test result instead of having to remember to run it.
-    if (deps.verifyCommand && call.name === "write_file" && result.ok) {
+    // Verify-on-edit (Aider reflected_message): after a successful write or
+    // in-place edit, run the configured verify command and feed its outcome back
+    // so the agent sees the lint/test result instead of having to remember it.
+    const rewroteAFile = call.name === "write_file" || call.name === "edit_file";
+    if (deps.verifyCommand && rewroteAFile && result.ok) {
       const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
       log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
     }

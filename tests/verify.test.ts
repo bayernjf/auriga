@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgentLoop, type LoopDeps } from "../src/loop/loop.js";
@@ -7,6 +7,7 @@ import { FullReplayAssembler } from "../src/session.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
 import { writeFileTool } from "../src/tools/builtin/write-file.js";
+import { editFileTool } from "../src/tools/builtin/edit-file.js";
 import { MockAdapter } from "../src/model/mock.js";
 import { InMemoryEventLog } from "../src/log/event-log.js";
 
@@ -52,6 +53,39 @@ describe("verify-on-edit", () => {
       const verifyMsg = messages.find((m) => m.role === "system" && m.content.includes("[verify]"));
       expect(verifyMsg).toBeDefined();
       expect(verifyMsg!.content).toContain("failed (exit 3)");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("runs the verify command after a successful edit_file", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "auriga-verify-"));
+    const log = new InMemoryEventLog();
+    const registry = new MapToolRegistry();
+    registry.register(writeFileTool);
+    registry.register(editFileTool);
+    try {
+      writeFileSync(join(cwd, "x.txt"), "one\ntwo\n");
+      await runAgentLoop("edit x.txt", {
+        assembler: new FullReplayAssembler(),
+        model: new MockAdapter([
+          {
+            role: "assistant",
+            content: "editing",
+            toolCalls: [
+              { id: "1", name: "edit_file", arguments: { path: "x.txt", old_string: "two", new_string: "three" } },
+            ],
+          },
+          { role: "assistant", content: "done" },
+        ]),
+        registry,
+        executor: new DefaultToolExecutor(registry, 8000),
+        config: { cwd, maxTurns: 50, maxOutputTokens: 8000 },
+        verifyCommand: "echo verified",
+        log,
+      });
+      expect(log.events.filter((e) => e.type === "verify")).toHaveLength(1);
+      expect(readFileSync(join(cwd, "x.txt"), "utf8")).toBe("one\nthree\n");
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

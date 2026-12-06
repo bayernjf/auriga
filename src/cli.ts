@@ -620,7 +620,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
             out.stopSpinner();
             const path = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
             const before =
-              call.name === "write_file" && path !== undefined ? contentForDiff(cwd, path) : undefined;
+              editsOneFile(call.name) && path !== undefined ? contentForDiff(cwd, path) : undefined;
             pendingTools.set(call.id, before === undefined ? { startedAt: Date.now() } : { startedAt: Date.now(), before });
             out.line(renderToolStart(call, theme));
             upstreamToolStart?.(call);
@@ -631,7 +631,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
             const elapsedMs = pending === undefined ? 0 : Date.now() - pending.startedAt;
             out.line(renderToolSettle(call, toolResult, elapsedMs, theme));
             const path = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
-            if (call.name === "write_file" && toolResult.ok && pending?.before !== undefined && path !== undefined) {
+            if (editsOneFile(call.name) && toolResult.ok && pending?.before !== undefined && path !== undefined) {
               const after = contentForDiff(cwd, path);
               if (after !== undefined) {
                 const diff = renderDiff(pending.before, after, theme, { context: 2, maxLines: 24 });
@@ -684,7 +684,12 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
 /** How much of a file is worth reading twice just to draw a diff. */
 const DIFF_MAX_BYTES = 256 * 1024;
 
-/** The file a write_file call is about to replace, or undefined if unavailable. */
+/** Tools whose success rewrites one file, so the session can show a gutter diff. */
+function editsOneFile(name: string): boolean {
+  return name === "write_file" || name === "edit_file";
+}
+
+/** The file a write is about to replace, or undefined if unavailable. */
 function contentForDiff(cwd: string, path: string): string | undefined {
   try {
     const full = resolve(cwd, path);
