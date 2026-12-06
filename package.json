@@ -43,7 +43,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@model-hub/model-kit": "file:../model-hub/packages/model-kit",
+    "@bayjf/model-kit": "^0.5.0",
     "@types/node": "^22.10.5",
     "typescript": "^5.7.2",
     "vitest": "^2.1.9"

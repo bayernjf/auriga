@@ -1,12 +1,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ModelKit, ResolvedModel } from "@model-hub/model-kit";
+import type { ModelKit, ResolvedModel } from "@bayjf/model-kit";
 import type { Message, TokenUsage, Tool } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
 import { OpenAIAdapter } from "./openai.js";
 
 /**
- * model-hub access through `@model-hub/model-kit`.
+ * model-hub access through `@bayjf/model-kit`.
  *
  * The kit owns catalog pull, ETag caching, background refresh, alias
  * resolution and the usage contract. It deliberately does not own the request
@@ -39,7 +39,7 @@ export function defaultKitCachePath(home: string = homedir()): string {
   return join(home, ".auriga", "hub-catalog.json");
 }
 
-type ModelKitModule = typeof import("@model-hub/model-kit");
+type ModelKitModule = typeof import("@bayjf/model-kit");
 
 /**
  * The kit is loaded on first use, not at import time. `dist/model/kit.js` is
@@ -66,16 +66,16 @@ export function kitLoadError(err: unknown): Error {
     // No raw resolver message here: it embeds the absolute path of this
     // install, which means nothing to a user and reads like a crash.
     return new Error(
-      "model-hub support needs the optional @model-hub/model-kit package; " +
+      "model-hub support needs the optional @bayjf/model-kit package; " +
         "install it, or configure an OpenAI-compatible endpoint instead",
     );
   }
   const reason = err instanceof Error ? err.message : String(err);
-  return new Error(`model-hub support failed to load @model-hub/model-kit: ${reason}`);
+  return new Error(`model-hub support failed to load @bayjf/model-kit: ${reason}`);
 }
 
 function loadKitModule(): Promise<ModelKitModule> {
-  kitModule ??= import("@model-hub/model-kit").catch((err: unknown) => {
+  kitModule ??= import("@bayjf/model-kit").catch((err: unknown) => {
     kitModule = undefined;
     throw kitLoadError(err);
   });

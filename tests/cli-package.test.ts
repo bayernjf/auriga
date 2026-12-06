@@ -22,7 +22,7 @@ describe("installed package shape", () => {
     cpSync(join(repoRoot, "dist"), join(pkgDir, "dist"), { recursive: true });
     cpSync(join(repoRoot, "package.json"), join(pkgDir, "package.json"));
     // Dependencies are installed alongside a published package, so the shape
-    // has to include them: `@model-hub/model-kit` is required at runtime, and
+    // has to include them: `@bayjf/model-kit` is required at runtime, and
     // a temp dir with only dist/ would fail on module resolution rather than
     // on the repository files this test is about.
     symlinkSync(join(repoRoot, "node_modules"), join(pkgDir, "node_modules"), "dir");

@@ -258,12 +258,12 @@ describe("kitLoadError", () => {
   it("turns a missing package into one sentence without resolver internals", () => {
     const err = Object.assign(
       new Error(
-        "Cannot find package '@model-hub/model-kit' imported from /Applications/x/node_modules/@bayjf/auriga/dist/model/kit.js",
+        "Cannot find package '@bayjf/model-kit' imported from /Applications/x/node_modules/@bayjf/auriga/dist/model/kit.js",
       ),
       { code: "ERR_MODULE_NOT_FOUND" },
     );
     const message = kitLoadError(err).message;
-    expect(message).toContain("optional @model-hub/model-kit");
+    expect(message).toContain("optional @bayjf/model-kit");
     expect(message).toContain("OpenAI-compatible endpoint");
     expect(message).not.toContain("/Applications");
     expect(message).not.toContain("Cannot find package");

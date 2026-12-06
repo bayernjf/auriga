@@ -17,7 +17,7 @@ import {
   type IdentityOrg,
   type IdentityUser,
   type TokenSet,
-} from "@model-hub/model-kit/auth";
+} from "@bayjf/model-kit/auth";
 import { resolveModel } from "../model/config.js";
 
 /**
