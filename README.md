@@ -11,7 +11,8 @@
 ## 状态
 
 - 版本 0.2.0（首个公开版本）；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；zeus 执行臂 runtime adapter 已登记（本轮未实跑）；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）与 H4（上下文与技能）已完成，下一步 H5 hooks。
-- 验证：`npm run typecheck`、`npm test`（67 文件 / 577 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 验证：`npm run typecheck`、`npm test`（75 文件 / 671 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 发布状态：`0.2.0` 已于 2026-12-06 发布到 npm 与 GitHub Release，`@bayjf/auriga` 的 `latest` 即 `0.2.0`；LICENSE 仍按 owner 决定延后（当前 all rights reserved），不挡技术安装。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
@@ -85,6 +86,40 @@ npm run build
 打包：`npm pack` 只收 `dist/`（外加 npm 必带的 `package.json`、`README.md`），`prepack` 会先构建一次；`private` 已移除，`publishConfig.access` 为 `public`，首发前先跑 `npm publish --dry-run`。
 
 ## 命令行
+
+### 交互模式
+
+直接 `auriga`（或 `auriga "第一个目标"`）进入会话，可以一直待着：
+
+- 提示符上方一行 dim 状态：模型 · 工作区 · 危险等级 · 已用 token（有变化才重印）。
+- 模型输出按 Markdown 渲染（标题 / 列表 / 代码块 / 行内代码），半截的 `**` 不会错渲染。
+- 工具调用是一张卡片：`⏺ write_file(src/a.ts)` + 结果摘要 + 耗时；`write_file` 改已有文件时跟一段 gutter diff，`run_shell` 跟几行输出预览。
+- 等模型时有一个可被任何输出清掉的 spinner；轮末一行 `── completed · 2 turn(s) · 3.1s · 6,088 tokens`。
+- `@` 补全工作区路径（一次一层，目录优先，`.` 开头要自己打点）；`/` 补全命令。
+- 一次运行中可以继续打字做 steering；一轮结束后输入的内容是下一个 goal。
+- 行尾 `\` 续行；`Ctrl+C` 第一次提示、第二次停当前轮，空闲时连按两次退出。
+
+斜杠命令（`/help` 列全表，Tab 可补全）：
+
+| 命令 | 作用 |
+|---|---|
+| `/help` | 列出命令 |
+| `/clear` | 清屏；会话本身不丢 |
+| `/new` | 开一个新会话；当前会话仍在磁盘上 |
+| `/model [alias]` | 列出目录，或切到某个 alias |
+| `/cost` | 本终端累计的 token |
+| `/status` | 模型 / 工作区 / 危险等级 / 会话 id / token / 本会话 always 放行的工具 |
+| `/danger <0-3>` | 改当前的危险等级上限，下一次调用即生效 |
+| `/exit` | 退出（`/quit` 同义） |
+
+**审批**：默认 D1 下，`run_shell`（D3）不再直接拒绝，而是问一次：
+
+```
+? allow this call?  tool "run_shell" requires danger level 3, but the allowed maximum is 1
+[y] allow once  [a] always this session  [n] no  ›
+```
+
+`y` 放行这一次，`a` 本会话内不再问这个工具，`n` 拒绝（拒绝原因会带回给模型）。只在真实终端里问：`-p`、管道、ACP 都保持「等级不够就拒绝」。
 
 无头模式（`-p`）的退出码是给集成方看的契约：
 

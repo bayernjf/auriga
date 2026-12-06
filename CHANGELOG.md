@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Interactive session UI: streamed markdown, per-tool cards with result and
+  elapsed time, a gutter diff for `write_file`, a spinner, and a one-line turn
+  summary with token usage.
+- Slash commands: `/clear`, `/new`, `/model`, `/cost`, `/status`, `/danger`,
+  with tab completion.
+- `@` path completion in the goal line, one directory level at a time.
+- A permission question for calls above the session's danger ceiling
+  (`y` once / `a` always this session / `n` no), asked only at a terminal.
+- `auriga` with no arguments now starts an interactive session when stdin is a
+  terminal.
+
+### Changed
+
+- Streaming requests ask for usage (`stream_options.include_usage`) by default,
+  so interactive turns report tokens; a gateway that rejects the field is
+  retried once without it.
+- `@model-hub/model-kit` is loaded on first use instead of at import time, so an
+  install without it can still run `auriga --version`, `doctor`, and plain
+  OpenAI-compatible models.
+
 ## [0.2.0] - 2026-12-06
 
 The first public release. Version `0.1.0` was never published.

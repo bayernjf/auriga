@@ -72,20 +72,45 @@ describe("OpenAIAdapter usage", () => {
     expect(adapter.lastUsage).toBeUndefined();
   });
 
-  it("asks for usage on a stream only when configured", async () => {
+  it("asks for usage on a stream by default, and can be told not to", async () => {
     const bodies: string[] = [];
     const fetchImpl = (async (_url: string, init?: RequestInit) => {
       bodies.push(String(init?.body ?? ""));
       return new Response("data: [DONE]\n\n", { status: 200 });
     }) as unknown as typeof fetch;
 
-    const off = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m" }, fetchImpl);
-    await off.generateStream([{ role: "user", content: "go" }], noTools, () => {});
-    expect(bodies[0]).not.toContain("stream_options");
-
-    const on = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m", includeStreamUsage: true }, fetchImpl);
+    const on = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m" }, fetchImpl);
     await on.generateStream([{ role: "user", content: "go" }], noTools, () => {});
-    expect(bodies[1]).toContain("stream_options");
+    expect(bodies[0]).toContain("stream_options");
+
+    const off = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m", includeStreamUsage: false }, fetchImpl);
+    await off.generateStream([{ role: "user", content: "go" }], noTools, () => {});
+    expect(bodies[1]).not.toContain("stream_options");
+  });
+
+  it("retries without stream_options when a gateway rejects the field", async () => {
+    const bodies: string[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      bodies.push(body);
+      if (body.includes("stream_options")) {
+        return new Response('{"error":"unknown field stream_options"}', { status: 400 });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const adapter = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m" }, fetchImpl);
+    const seen: string[] = [];
+    const reply = await adapter.generateStream([{ role: "user", content: "go" }], noTools, (t) => seen.push(t));
+    expect(reply.content).toBe("hi");
+    expect(seen.join("")).toBe("hi");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).not.toContain("stream_options");
+
+    // The rejection is remembered: the next call does not ask again.
+    await adapter.generateStream([{ role: "user", content: "go" }], noTools, () => {});
+    expect(bodies.at(-1)).not.toContain("stream_options");
+    expect(bodies).toHaveLength(3);
   });
 
   it("reads usage from a streaming chunk", async () => {

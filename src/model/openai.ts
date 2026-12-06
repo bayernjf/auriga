@@ -10,7 +10,10 @@ export interface OpenAIConfig {
   chatPath?: string;
   /**
    * Ask for usage on streaming responses (`stream_options.include_usage`).
-   * Off by default: some gateways reject the extra field.
+   * On by default: without it a streamed turn reports no tokens at all, which
+   * makes every cost question unanswerable. A gateway that rejects the field is
+   * detected once and the call is retried without it — the answer still
+   * arrives, only the token count is lost. `false` turns the ask off.
    */
   includeStreamUsage?: boolean;
   /**
@@ -104,10 +107,13 @@ export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
   private fetchImpl: typeof fetch;
   private usage: TokenUsage | undefined;
+  /** Cleared for good the first time a gateway refuses `stream_options`. */
+  private streamUsage: boolean;
 
   constructor(config: OpenAIConfig, fetchImpl: typeof fetch = fetch) {
     this.config = config;
     this.fetchImpl = fetchImpl;
+    this.streamUsage = config.includeStreamUsage !== false;
   }
 
   get lastUsage(): TokenUsage | undefined {
@@ -144,8 +150,22 @@ export class OpenAIAdapter implements ModelAdapter {
   ): Promise<Message> {
     const deadline = this.deadline(signal);
     try {
-      const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, deadline.signal));
-      if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+      let res = await this.fetchImpl(
+        this.chatUrl(),
+        this.requestInit(messages, tools, true, deadline.signal, this.streamUsage),
+      );
+      if (!res.ok) {
+        const detail = await res.text();
+        // The request failed before any output, so one retry is safe. A gateway
+        // that does not know `stream_options` still answers without it.
+        if (this.streamUsage && res.status === 400 && /stream_options|include_usage/i.test(detail)) {
+          this.streamUsage = false;
+          res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, deadline.signal, false));
+          if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+        } else {
+          throw new Error(`model request failed: ${res.status} ${detail}`);
+        }
+      }
       if (!res.body) throw new Error("streaming response has no body");
 
       const reader = res.body.getReader();
@@ -218,6 +238,7 @@ export class OpenAIAdapter implements ModelAdapter {
     tools: Tool[],
     stream: boolean,
     signal?: AbortSignal,
+    includeUsage = false,
   ): RequestInit {
     const body: Record<string, unknown> = {
       model: this.config.model,
@@ -228,7 +249,7 @@ export class OpenAIAdapter implements ModelAdapter {
       })),
       stream,
     };
-    if (stream && this.config.includeStreamUsage === true) {
+    if (stream && includeUsage) {
       body.stream_options = { include_usage: true };
     }
     return {
