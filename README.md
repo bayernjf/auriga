@@ -135,6 +135,7 @@ npm run build
 - `--output-format stream-json`：stdout 每行一个 `{sessionId, update}`，`update` 就是 ACP 的 `session/update` 参数（与 `auriga acp` 同一套编码），最后一轮以 `{sessionId, stopReason, usage}` 收尾。两种格式都隐含非交互模式，stdout 只有 JSON。
 - 危险等级：默认 `--danger-level 1`（只写工作区）；要执行 shell 必须显式 `--danger-level 3`。`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
 - `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
+- `auriga auth login`：通过浏览器登录 model-hub（loopback 回调 + PKCE S256）；成功后把 access/refresh token 写入 `~/.auriga/identity.json`（0600），不打印 token。需要 `MODEL_HUB_URL` + `MODEL_HUB_TOKEN`（或 hub 形态的 `~/.auriga/model.json`）；未登录时其余命令行为不变。
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
 - 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。

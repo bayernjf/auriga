@@ -49,6 +49,7 @@ import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
+import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { InteractivePermission } from "./permission/ask.js";
@@ -76,6 +77,7 @@ Usage:
   auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
+  auriga auth login [--model-config <path>]
 
 Run:
   -p, --print              Non-interactive; stdout is only the result
@@ -137,6 +139,10 @@ Help:
 
 Doctor:
   doctor                   Check Node, model config and session dir; exits 1 if a check fails
+
+Auth:
+  auth login               Browser login through model-hub (loopback + PKCE);
+                           writes ~/.auriga/identity.json (0600)
 
 Examples:
   auriga "inspect this repo and write a marker file"
@@ -1145,6 +1151,29 @@ async function main(): Promise<void> {
     }
     process.stdout.write(formatDoctorReport(report));
     process.exitCode = report.exitCode;
+    return;
+  }
+  if (args.command === "auth") {
+    if (args.goal !== "login") {
+      process.stderr.write("Usage: auriga auth login [--model-config <path>]\n");
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      const result = await runAuthLogin({
+        env: process.env,
+        ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+        onAuthorizeUrl: (url) => {
+          process.stderr.write(`Open this URL to log in:\n${url}\n`);
+        },
+      });
+      process.stdout.write(`Logged in as ${result.user.email} (${result.org.slug})\n`);
+      process.stdout.write(`Identity saved to ${result.identityPath}\n`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[auth] ${message}\n`);
+      process.exitCode = err instanceof AuthLoginError ? err.exitCode : 1;
+    }
     return;
   }
   if (args.command === "acp") {
