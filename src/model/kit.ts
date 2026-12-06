@@ -50,14 +50,34 @@ type ModelKitModule = typeof import("@model-hub/model-kit");
  */
 let kitModule: Promise<ModelKitModule> | undefined;
 
+/** `import()` of a package that is not installed: Node spells it ERR_MODULE_NOT_FOUND. */
+function isMissingPackage(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND";
+}
+
+/**
+ * The sentence a user gets when the optional kit is unavailable, kept as a
+ * pure function so the wording — and the absence of resolver internals — can
+ * be asserted without an install that is missing the package.
+ */
+export function kitLoadError(err: unknown): Error {
+  if (isMissingPackage(err)) {
+    // No raw resolver message here: it embeds the absolute path of this
+    // install, which means nothing to a user and reads like a crash.
+    return new Error(
+      "model-hub support needs the optional @model-hub/model-kit package; " +
+        "install it, or configure an OpenAI-compatible endpoint instead",
+    );
+  }
+  const reason = err instanceof Error ? err.message : String(err);
+  return new Error(`model-hub support failed to load @model-hub/model-kit: ${reason}`);
+}
+
 function loadKitModule(): Promise<ModelKitModule> {
   kitModule ??= import("@model-hub/model-kit").catch((err: unknown) => {
     kitModule = undefined;
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `model-hub support needs @model-hub/model-kit (${reason}); ` +
-        "install it, or configure an OpenAI-compatible endpoint instead",
-    );
+    throw kitLoadError(err);
   });
   return kitModule;
 }

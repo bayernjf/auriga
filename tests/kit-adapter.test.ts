@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ModelKitAdapter } from "../src/model/kit.js";
+import { ModelKitAdapter, kitLoadError } from "../src/model/kit.js";
 import { freshCachePath } from "./helpers/kit.js";
 import type { Message, Tool } from "../src/types.js";
 
@@ -214,5 +214,27 @@ describe("ModelKitAdapter", () => {
     );
     await adapter.generate(messages, tools);
     expect(usageCalls).toBe(0);
+  });
+});
+
+describe("kitLoadError", () => {
+  it("turns a missing package into one sentence without resolver internals", () => {
+    const err = Object.assign(
+      new Error(
+        "Cannot find package '@model-hub/model-kit' imported from /Applications/x/node_modules/@bayjf/auriga/dist/model/kit.js",
+      ),
+      { code: "ERR_MODULE_NOT_FOUND" },
+    );
+    const message = kitLoadError(err).message;
+    expect(message).toContain("optional @model-hub/model-kit");
+    expect(message).toContain("OpenAI-compatible endpoint");
+    expect(message).not.toContain("/Applications");
+    expect(message).not.toContain("Cannot find package");
+  });
+
+  it("keeps the real reason for any other load failure", () => {
+    const message = kitLoadError(new Error("SyntaxError: unexpected token")).message;
+    expect(message).toContain("failed to load");
+    expect(message).toContain("unexpected token");
   });
 });
