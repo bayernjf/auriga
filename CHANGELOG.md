@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `search_files`: literal or regex content search over the working tree, one
+  match per line as `path:line:text`, skipping `.git`, `node_modules`, `dist`,
+  binaries and files over 1 MB.
+- `edit_file`: exact-string replacement that requires a unique match unless
+  `replace_all` is set, so a small change no longer rewrites the whole file.
 - Interactive session UI: streamed markdown, per-tool cards with result and
   elapsed time, a gutter diff for `write_file`, a spinner, and a one-line turn
   summary with token usage.
@@ -30,6 +35,12 @@ All notable changes to this project are documented here. The format follows
 - `@model-hub/model-kit` moved from `dependencies` to `devDependencies`: a
   published install no longer points at a private sibling checkout, and hub mode
   is a local integration (`npm ci` in this repo still links the kit).
+
+### Fixed
+
+- Interactive replies no longer lose their text: each streamed delta opened a
+  fresh markdown buffer, dropping the pending half-line and fence state, so a
+  chunked answer could reach the screen as blank lines.
 
 ## [0.2.0] - 2026-12-06
 
