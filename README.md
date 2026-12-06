@@ -157,6 +157,8 @@ prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool
 
 开发机可以走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`）。外部用户按上面的 BYO-key 配直连端点即可，不需要这个服务。
 
+hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没有发布到 npm，所以它只挂在仓库的 `devDependencies` 上（`file:../model-hub/packages/model-kit`）：从源码跑、或在仓库里 `npm ci` 之后软链出的 `auriga` 能用 hub；`npm i -g @bayjf/auriga` 装出来的全局副本解析不到它，走 hub 会报一句话提示、改配直连端点即可。等 kit 的 usage 契约定稿、且有第二个产品要装它，再发 npm 并改成版本范围。
+
 可选字段 `contextWindowTokens`（正整数）：模型的上下文窗口；配了才会发 `usage_update`（`used` / `size`），不配不发。
 
 可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
