@@ -51,6 +51,7 @@ import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
+import { InteractivePermission } from "./permission/ask.js";
 import { MarkdownStream } from "./ui/markdown.js";
 import { renderDiff } from "./ui/diff.js";
 import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
@@ -318,10 +319,32 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
   out.note("type to steer mid-run · a line after completion is the next goal · /help · /exit to quit");
   out.note("end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
 
+  if (interactive && permission instanceof InteractivePermission) {
+    permission.setAsker(
+      ({ reason }) =>
+        new Promise((resolve) => {
+          out.stopSpinner();
+          out.line();
+          // The card above already named the tool and its argument; repeating
+          // them here would only push the question off the screen.
+          out.line(`${style.yellow("?")} allow this call?  ${style.dim(reason)}`);
+          out.write(
+            `${style.dim("[y]")} allow once  ${style.dim("[a]")} always this session  ${style.dim("[n]")} no  ${style.dim("›")} `,
+          );
+          pendingAsk = (answer) => {
+            const first = answer.trim().toLowerCase().charAt(0);
+            resolve(first === "y" ? "yes" : first === "a" ? "always" : "no");
+          };
+        }),
+    );
+  }
+
   let exiting = false;
   let sigints = 0;
   let pendingLines: string[] = [];
   let activeAbort: AbortController | null = null;
+  // A permission question borrows the next line instead of letting it steer.
+  let pendingAsk: ((answer: string) => void) | undefined;
   const showPrompt = (continuation = false) => {
     if (!interactive) return;
     out.stopSpinner();
@@ -349,14 +372,26 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     );
   };
 
+  // The live ceiling owner: a plain level policy, or the interactive wrapper
+  // around one. Anything else is not level-based and `/danger` cannot move it.
+  const levelControl =
+    permission instanceof InteractivePermission
+      ? permission
+      : permission instanceof DangerLevelPermission
+        ? permission
+        : undefined;
+
   const showStatus = () => {
     const rows: Array<[string, string]> = [
       ["model", currentModel],
       ["cwd", cwd],
-      ["danger", `D${permission instanceof DangerLevelPermission ? permission.ceiling : maxDanger}`],
+      ["danger", `D${levelControl?.ceiling ?? maxDanger}`],
       ["session", options.sessionId() ?? "(none)"],
       ["tokens", totals.goals === 0 ? "none yet" : `${tokens(totals.total)} total · ${totals.goals} goal(s)`],
     ];
+    if (permission instanceof InteractivePermission && permission.alwaysAllowed.length > 0) {
+      rows.push(["allowed", `${permission.alwaysAllowed.join(", ")} (this session)`]);
+    }
     const width = Math.max(...rows.map(([label]) => label.length));
     for (const [label, value] of rows) out.note(`${style.dim(label.padEnd(width))}  ${value}`);
   };
@@ -432,8 +467,8 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
         showPrompt();
         return;
       }
-      if (permission instanceof DangerLevelPermission) {
-        permission.setMaxLevel(next as DangerLevel);
+      if (levelControl) {
+        levelControl.setMaxLevel(next as DangerLevel);
         maxDanger = next as DangerLevel;
         out.note(`danger ceiling is now D${next}`);
       } else {
@@ -485,6 +520,12 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
   });
   rl.on("line", (line) => {
     sigints = 0;
+    if (pendingAsk) {
+      const answer = pendingAsk;
+      pendingAsk = undefined;
+      answer(line);
+      return;
+    }
     const next = appendInputLine(pendingLines, line);
     if (!next.submit) {
       pendingLines = next.lines;
@@ -498,6 +539,12 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
   });
   rl.on("close", () => {
     exiting = true;
+    // Nobody is left to answer: a pending question becomes a refusal.
+    if (pendingAsk) {
+      const answer = pendingAsk;
+      pendingAsk = undefined;
+      answer("n");
+    }
   });
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -1142,11 +1189,16 @@ async function main(): Promise<void> {
   }
 
   const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
+  // Only an interactive session may ask for a higher level; a pipe, --print or
+  // an editor keeps the plain policy, so nothing starts prompting a supervisor.
+  const basePermission = new DangerLevelPermission(dangerLevel);
+  const sessionPermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
     maxOutputTokens: args.maxOutputTokens,
     dangerLevel,
+    permission: sessionPermission,
     model,
     systemPrompt: loadPromptFile(args.promptFile).current(),
     ...(agentsMd ? { agentsMd } : {}),
@@ -1309,7 +1361,7 @@ async function main(): Promise<void> {
       cwd: config.cwd,
       dangerLevel,
       resolved: resolvedSource,
-      permission: runtime.permission,
+      permission: sessionPermission,
       sessionId: () => sessionId,
       newSession: () => {
         const store = new SessionStore({ cwd: config.cwd });
