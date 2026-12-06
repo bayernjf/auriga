@@ -58,6 +58,7 @@ import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart }
 import { TerminalWriter } from "./ui/terminal.js";
 import { themeForStream } from "./ui/theme.js";
 import { completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
+import { atToken, completeAt } from "./ui/complete.js";
 import type { DangerLevel, Permission } from "./types.js";
 
 const PKG = JSON.parse(
@@ -312,6 +313,11 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
       const typed = line.trimStart();
       // Only the command word itself is completed; arguments are free text.
       if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
+      // `@` completes a workspace path wherever it appears in the goal.
+      if (atToken(line) !== null) {
+        const at = completeAt(line, cwd);
+        if (at) return [at.hits, at.replace];
+      }
       return [[], line];
     },
   });
@@ -341,14 +347,31 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
 
   let exiting = false;
   let sigints = 0;
+  let lastStatus = "";
   let pendingLines: string[] = [];
   let activeAbort: AbortController | null = null;
   // A permission question borrows the next line instead of letting it steer.
   let pendingAsk: ((answer: string) => void) | undefined;
+  // A single dim line about the session, printed only when it says something
+  // new: a status bar that never changes is just noise between turns.
+  const statusNow = () => {
+    const home = homedir();
+    const place = cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+    const bits = [currentModel, place, `D${levelControl?.ceiling ?? maxDanger}`];
+    if (totals.goals > 0) bits.push(`${tokens(totals.total)} tokens`);
+    return style.dim(bits.join(" · "));
+  };
   const showPrompt = (continuation = false) => {
     if (!interactive) return;
     out.stopSpinner();
     out.line();
+    if (!continuation) {
+      const status = statusNow();
+      if (status !== lastStatus) {
+        out.line(status);
+        lastStatus = status;
+      }
+    }
     out.write(continuation ? `${style.dim("...")} ` : `${style.dim("auriga")} ${style.cyan("›")} `);
   };
   const remember = (text: string) => {
@@ -1130,7 +1153,16 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson) {
+  // With nothing to do, a terminal is a session waiting for its first goal;
+  // anything else (a pipe, --print, an editor) still gets the usage text,
+  // because there is no one there to type.
+  const waitsForGoal =
+    args.command === undefined &&
+    process.stdin.isTTY === true &&
+    !args.nonInteractive &&
+    !args.json &&
+    args.outputFormat !== "json";
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson && !waitsForGoal) {
     printHelp(true);
     process.exitCode = 2;
     return;
