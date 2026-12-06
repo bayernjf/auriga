@@ -130,6 +130,21 @@ function textModels(kit: ModelKit): ResolvedModel[] {
   }
 }
 
+/**
+ * Wait for usage reports that are still in flight.
+ *
+ * The reporter is fire-and-forget: a process that exits right after the last
+ * model reply drops that row. Auriga is a short-lived CLI, so every exit path
+ * routes through here. A session that never loaded the kit has nothing to
+ * flush, and loading it here just to ask would pull a catalog for no reason.
+ */
+export async function flushHubUsage(): Promise<void> {
+  if (!kitModule) return;
+  const loaded = await kitModule.catch(() => undefined);
+  if (!loaded) return;
+  await loaded.flushUsageReports();
+}
+
 /** Test hook: drop pooled kits so a fresh hub config takes effect. */
 export function resetKitPool(): void {
   for (const pending of kitPool.values()) {
@@ -264,8 +279,12 @@ export class ModelKitAdapter implements ModelAdapter {
     if (!usage) return;
     const kitUrl = this.config.hubUrl;
     void loadKitModule()
-      .then(({ postUsage }) =>
-        postUsage(
+      .then(({ reportUsageInBackground }) =>
+        // The tracked variant, not `postUsage`: the promise lands in the kit's
+        // in-flight set, which is what `flushHubUsage` drains at exit. Calling
+        // `postUsage` directly here would leave the last row of a session with
+        // nothing waiting on it.
+        reportUsageInBackground(
           kitUrl,
           this.config.hubToken,
           this.fetchImpl,

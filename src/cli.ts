@@ -8,7 +8,12 @@ import { join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
-import { ModelKitAdapter, listHubModels, type ModelKitConfig } from "./model/kit.js";
+import {
+  ModelKitAdapter,
+  flushHubUsage,
+  listHubModels,
+  type ModelKitConfig,
+} from "./model/kit.js";
 import { resolveModel, type ModelResolution } from "./model/config.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
@@ -1438,6 +1443,9 @@ async function main(): Promise<void> {
   } finally {
     // The run is over: its MCP children must not outlive the session.
     await closeMcpServers(mcpClients);
+    // Usage reports are fire-and-forget and this process is about to exit;
+    // drain them before the last model call's row is lost.
+    await flushHubUsage();
   }
 }
 
