@@ -200,6 +200,39 @@ describe("ModelKitAdapter", () => {
     expect(body.http_status).toBe(200);
   });
 
+  it("reports the projected vendor on the streaming path too", async () => {
+    // Two exit paths, one report shape: a stream is a separate code path in
+    // the adapter, and it used to be the one nobody asserted a body on.
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      const chunk = {
+        choices: [{ delta: { content: "hi" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 },
+      };
+      const body = `data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`;
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
+    await adapter.generateStream!(messages, tools, () => {});
+
+    expect(report).not.toBeNull();
+    const body = report as unknown as Record<string, unknown>;
+    expect(body.provider).toBe("ark-plan");
+    expect(body.model).toBe("ark-code-latest");
+    expect(body.input_tokens).toBe(7);
+    expect(body.output_tokens).toBe(2);
+  });
+
   it("skips the usage report when the provider reported no usage", async () => {
     let usageCalls = 0;
     const fetchImpl = (async (url: unknown) => {
