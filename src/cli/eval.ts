@@ -119,6 +119,9 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
     const started = Date.now();
     const child = spawn(opts.nodeBin ?? process.execPath, evalChildArgv(opts, goal, workspace, logFile), {
       stdio: ["ignore", "pipe", "pipe"],
+      // The child is still a normal CLI session, but its spend belongs to the
+      // eval feature, not to interactive chat.
+      env: { ...process.env, AURIGA_USAGE_FEATURE: "eval" },
     });
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => {

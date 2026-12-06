@@ -236,3 +236,49 @@ describe("loop usage accounting", () => {
     ]);
   });
 });
+
+describe("parseUsage · cache and reasoning details", () => {
+  it("reads prompt_tokens_details.cached_tokens and completion_tokens_details.reasoning_tokens", () => {
+    expect(
+      parseUsage({
+        prompt_tokens: 100,
+        completion_tokens: 40,
+        total_tokens: 140,
+        prompt_tokens_details: { cached_tokens: 64 },
+        completion_tokens_details: { reasoning_tokens: 12 },
+      }),
+    ).toEqual({
+      promptTokens: 100,
+      completionTokens: 40,
+      totalTokens: 140,
+      cacheReadTokens: 64,
+      reasoningTokens: 12,
+    });
+  });
+
+  it("keeps the fields absent when the provider does not report them", () => {
+    const usage = parseUsage({ prompt_tokens: 1, completion_tokens: 1 });
+    expect(usage).toEqual({ promptTokens: 1, completionTokens: 1, totalTokens: 2 });
+    expect(usage).not.toHaveProperty("cacheReadTokens");
+    expect(usage).not.toHaveProperty("reasoningTokens");
+  });
+
+  it("accumulates details in addUsage and stays undefined when neither side has them", () => {
+    expect(
+      addUsage(
+        { promptTokens: 10, completionTokens: 1, totalTokens: 11, cacheReadTokens: 4, reasoningTokens: 2 },
+        { promptTokens: 5, completionTokens: 1, totalTokens: 6, cacheReadTokens: 3, reasoningTokens: 1 },
+      ),
+    ).toEqual({
+      promptTokens: 15,
+      completionTokens: 2,
+      totalTokens: 17,
+      cacheReadTokens: 7,
+      reasoningTokens: 3,
+    });
+
+    const plain = addUsage(emptyUsage(), { promptTokens: 1, completionTokens: 1, totalTokens: 2 });
+    expect(plain).not.toHaveProperty("cacheReadTokens");
+    expect(plain).not.toHaveProperty("reasoningTokens");
+  });
+});

@@ -200,6 +200,111 @@ describe("ModelKitAdapter", () => {
     expect(body.http_status).toBe(200);
   });
 
+  it("reports a failed call with the real HTTP status (G1)", async () => {
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      return new Response("upstream exploded", { status: 503 });
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
+    await expect(adapter.generate(messages, tools)).rejects.toThrow("503");
+
+    const body = report as unknown as Record<string, unknown>;
+    expect(body).not.toBeNull();
+    expect(body.http_status).toBe(503);
+    expect(body.input_tokens).toBe(0);
+    expect(body.output_tokens).toBe(0);
+    expect(body.cached).toBe(false);
+    expect(body.degraded).toBe(false);
+  });
+
+  it("reports a transport failure with status 0", async () => {
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      // 模拟 DNS/连接层失败：没有 HTTP 响应，也就没有 status。
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
+    await expect(adapter.generate(messages, tools)).rejects.toThrow("fetch failed");
+    await new Promise((r) => setTimeout(r, 20));
+    expect((report as unknown as Record<string, unknown>).http_status).toBe(0);
+  });
+
+  it("forwards cache and reasoning tokens to the usage report (G2/G3)", async () => {
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({
+        choices: [{ finish_reason: "stop", message: { content: "hi" } }],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 40,
+          total_tokens: 140,
+          prompt_tokens_details: { cached_tokens: 64 },
+          completion_tokens_details: { reasoning_tokens: 12 },
+        },
+      });
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
+    await adapter.generate(messages, tools);
+
+    const body = report as unknown as Record<string, unknown>;
+    expect(body.cache_read_tokens).toBe(64);
+    expect(body.reasoning_tokens).toBe(12);
+    expect(body.cached).toBe(true);
+  });
+
+  it("uses the feature label supplied by the call site", async () => {
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({
+        choices: [{ finish_reason: "stop", message: { content: "hi" } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      });
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", cachePath: freshCachePath(), fetchImpl, feature: "dream" },
+      fetchImpl,
+    );
+    await adapter.generate(messages, tools);
+    expect((report as unknown as Record<string, unknown>).feature).toBe("dream");
+  });
+
   it("reports the projected vendor on the streaming path too", async () => {
     // Two exit paths, one report shape: a stream is a separate code path in
     // the adapter, and it used to be the one nobody asserted a body on.

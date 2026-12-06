@@ -5,15 +5,15 @@
 
 ## 结论
 
-auriga 作为 hub 的第一个 usage 联调产品，**成功调用的记账是准确的**：单轮 1 行、多轮 3 行，token/成本/状态/时间齐全，`project_id` 正确归到 auriga。
+auriga 作为 hub 的第一个 usage 联调产品，**记账现在五个维度都完整**：成功/失败、输入/输出/缓存/推理 token、成本、HTTP 状态、场景标签。
 
-**有 3 处要改，全在 auriga 侧，hub 能力已具备：**
+首次实测发现 3 处要改，**同日已全部改完并复测通过**：
 
-| # | 文件 | 问题 | 改法 |
+| # | 文件 | 问题 | 状态 |
 |---|---|---|---|
-| 1 | `src/model/kit.ts` | `report()` 只在成功后调用，`httpStatus` 硬编码 200；失败请求完全不上报 | catch 分支补 `report(实际状态码)`，网络异常用 0/499；必须带 `cached`/`degraded`（hub schema 严格，漏了返回 400） |
-| 2 | `src/model/usage.ts` | `parseUsage` 只认 prompt/completion/total，不读 `prompt_tokens_details.cached_tokens` 与 `completion_tokens_details.reasoning_tokens` | 补两个字段，`kit.ts` 透传 `cacheReadTokens` / `reasoningTokens` |
-| 3 | `src/model/kit.ts` | `feature: "chat"` 硬编码 | 从调用点传入（chat / dream / eval） |
+| 1 | `src/model/kit.ts` | `report()` 只在成功后调用，`httpStatus` 硬编码 200；失败请求完全不上报 | **已修**：拆成 `reportSuccess` / `reportFailure` + `usageInput`；`failureStatus` 按 provider 状态码、超时 499、传输层 0，未发出请求不记 |
+| 2 | `src/model/usage.ts` | `parseUsage` 不读 `prompt_tokens_details.cached_tokens` 与 `completion_tokens_details.reasoning_tokens` | **已修**：两个字段都解析（兼容 `cache_read_input_tokens` / `cached_tokens` 命名），`addUsage` 一并累加 |
+| 3 | `src/model/kit.ts` | `feature: "chat"` 硬编码 | **已修**：`ModelKitConfig.feature` + `AURIGA_USAGE_FEATURE` 环境变量；`--eval` 子进程自动传 `eval`，`dream`/`analysis` 调用点临时切标签 |
 
 ## 实测数据
 
@@ -33,6 +33,24 @@ T5 缓存/推理字段：当日 51 行全部 cache_read_tokens=0、reasoning_tok
 ```
 
 当日合计：52 次调用 / input 336,679 / output 5,171 / cost ≈ 0.919 元。
+
+## 修复后复测
+
+```
+# G2/G3：同一 prompt 连跑两次，第二次命中缓存
+rowid 713  input 7428  output 55  cache_read 6968  reasoning 39   200
+rowid 714  input 7428  output 37  cache_read 7427  reasoning 21   200
+
+# G4：AURIGA_USAGE_FEATURE=dream 生效
+rowid 715  feature=chat   input 7425  output 31  cache_read 6968  reasoning 15
+rowid 716  feature=dream  input 7425  output 67  cache_read 7424  reasoning 51
+```
+
+G1 用一个本地探针（models 正常、chat 固定 503）验证：CLI 报 `503`，上报体 `http_status=503`、token 记 0、成本不计。
+
+结论：`ark-code-latest` 确实返回 `cached_tokens` 与 `reasoning_tokens`，之前的"provider 是否支持未知"已确认支持。
+
+验证门：`tsc --noEmit` 0 error、`tsc -p tsconfig.build.json` 0 error、`vitest run` **714 passed**。
 
 ## 需要注意的历史脏数据
 

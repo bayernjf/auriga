@@ -31,6 +31,21 @@ export interface OpenAIConfig {
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
 
+/**
+ * An upstream reply the provider refused. The status is part of the failure,
+ * not just text in the message: usage accounting reports failed calls too, and
+ * parsing the number back out of a human-readable string is how it gets lost.
+ */
+export class ModelRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, detail: string) {
+    super(`model request failed: ${status} ${detail}`);
+    this.name = "ModelRequestError";
+    this.status = status;
+  }
+}
+
 interface OpenAIToolCallChunk {
   index?: number;
   id?: string;
@@ -102,7 +117,16 @@ function parseToolCalls(list: Array<{ id?: string; function?: { name?: string; a
   });
 }
 
-/** OpenAI-compatible chat completions client (Node built-in fetch). */
+/** An HTTP failure that keeps the status on the error object. */
+function httpFailure(status: number, detail: string): ModelRequestError {
+  return new ModelRequestError(status, detail);
+}
+
+/** A 200 response whose body cannot drive a turn; still a failed call. */
+function protocolFailure(detail: string): ModelRequestError {
+  return new ModelRequestError(200, detail);
+}
+
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
   private fetchImpl: typeof fetch;
@@ -122,15 +146,16 @@ export class OpenAIAdapter implements ModelAdapter {
 
   async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
     const deadline = this.deadline(signal);
+    this.usage = undefined;
     try {
       const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false, deadline.signal));
-      if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+      if (!res.ok) throw httpFailure(res.status, await res.text());
       const data = (await res.json()) as { choices?: OpenAIChoice[]; usage?: unknown };
       const usage = parseUsage(data.usage);
       if (usage) this.usage = usage;
       const choice = data.choices?.[0];
       const m = choice?.message;
-      if (!m) throw new Error("model returned no message");
+      if (!m) throw protocolFailure("model returned no message");
 
       const msg: Message = { role: "assistant", content: m.content ?? "" };
       if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
@@ -149,6 +174,7 @@ export class OpenAIAdapter implements ModelAdapter {
     signal?: AbortSignal,
   ): Promise<Message> {
     const deadline = this.deadline(signal);
+    this.usage = undefined;
     try {
       let res = await this.fetchImpl(
         this.chatUrl(),
@@ -161,12 +187,12 @@ export class OpenAIAdapter implements ModelAdapter {
         if (this.streamUsage && res.status === 400 && /stream_options|include_usage/i.test(detail)) {
           this.streamUsage = false;
           res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, deadline.signal, false));
-          if (!res.ok) throw new Error(`model request failed: ${res.status} ${await res.text()}`);
+          if (!res.ok) throw httpFailure(res.status, await res.text());
         } else {
-          throw new Error(`model request failed: ${res.status} ${detail}`);
+          throw httpFailure(res.status, detail);
         }
       }
-      if (!res.body) throw new Error("streaming response has no body");
+      if (!res.body) throw protocolFailure("streaming response has no body");
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();

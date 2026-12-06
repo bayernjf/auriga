@@ -217,6 +217,8 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
     const model = value ?? resolved.model;
     if (model !== undefined) kitConfig.model = model;
     if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
+    const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
+    if (feature) kitConfig.feature = feature;
     return new ModelKitAdapter(kitConfig);
   }
 

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ModelKit, ResolvedModel } from "@bayjf/model-kit";
+import type { ModelKit, ResolvedModel, UsageInput } from "@bayjf/model-kit";
 import type { Message, TokenUsage, Tool } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
 import { OpenAIAdapter } from "./openai.js";
@@ -24,6 +24,8 @@ export interface ModelKitConfig {
   hubToken: string;
   /** Target model code or alias; defaults to role=primary, then the first model. */
   model?: string;
+  /** Usage dimension: chat (default), dream or eval. */
+  feature?: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
   /** Catalog cache path; defaults to `~/.auriga/hub-catalog.json`. */
@@ -179,6 +181,32 @@ export async function listHubModels(
   };
 }
 
+/**
+ * HTTP status to report for a failed call: the provider's status when there
+ * was one, 499 for auriga's own deadline, 0 for a transport failure. Errors
+ * before a request was sent (catalog resolution, bad protocol) stay undefined.
+ */
+function failureStatus(error: unknown): number | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== undefined && current !== null; depth++) {
+    const status = (current as { status?: unknown }).status;
+    if (typeof status === "number") return status;
+    if (current instanceof Error) {
+      if (/timed out after/i.test(current.message)) return 499;
+      if (
+        current.name === "AbortError" ||
+        /fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket|network|aborted/i.test(current.message)
+      ) {
+        return 0;
+      }
+      current = current.cause;
+      continue;
+    }
+    break;
+  }
+  return undefined;
+}
+
 /** The catalog entry auriga picked, plus what the usage report needs about it. */
 interface ResolvedTarget {
   model: ResolvedModel;
@@ -191,6 +219,9 @@ interface ResolvedTarget {
  * must carry, so re-resolving mid-session would misattribute spend.
  */
 export class ModelKitAdapter implements ModelAdapter {
+  /** 用量上报的场景标签，默认 chat；dream/analysis 子流程会临时改它。 */
+  feature: string | undefined;
+
   private readonly config: ModelKitConfig;
   private readonly fetchImpl: typeof fetch;
   private kit: Promise<ModelKit> | null = null;
@@ -199,6 +230,7 @@ export class ModelKitAdapter implements ModelAdapter {
   private usage: TokenUsage | undefined;
 
   constructor(config: ModelKitConfig, fetchImpl: typeof fetch = config.fetchImpl ?? fetch) {
+    this.feature = config.feature;
     this.fetchImpl = fetchImpl;
     // One field, two readers: the adapter reports usage with it and the kit
     // pulls the catalog with it, so a caller cannot end up with a stubbed
@@ -268,49 +300,82 @@ export class ModelKitAdapter implements ModelAdapter {
   }
 
   /**
-   * Fire-and-forget report. The hub prices the row from `assignment_id`; the
-   * token counts come from the provider's own usage object, and an unreported
-   * call is left unreported rather than recorded as free.
+   * One report body for both outcomes. The hub prices the row from
+   * `assignment_id`; token counts come from the provider's own usage object.
+   * `cached` and `degraded` are required by the ledger schema even when false.
    */
-  private report(httpStatus: number): void {
-    const target = this.target;
-    if (!target) return;
+  private usageInput(httpStatus: number, usage: TokenUsage | undefined): UsageInput {
+    const target = this.target!;
+    return {
+      project: target.project,
+      feature: this.feature?.trim() || "chat",
+      billingSource: "builtin",
+      model: target.model,
+      inputTokens: usage?.promptTokens ?? 0,
+      outputTokens: usage?.completionTokens ?? 0,
+      ...(usage?.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+      ...(usage?.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}),
+      httpStatus,
+      cached: (usage?.cacheReadTokens ?? 0) > 0,
+      degraded: false,
+    };
+  }
+
+  /**
+   * Fire-and-forget report. The tracked variant, not `postUsage`: the promise
+   * lands in the kit's in-flight set, which is what `flushHubUsage` drains at
+   * exit. Calling `postUsage` directly here would leave the last row of a
+   * session with nothing waiting on it.
+   */
+  private reportSuccess(): void {
+    if (!this.target) return;
     const usage = this.lastUsage;
+    // A successful call with no provider usage is left unreported rather than
+    // recorded as free; a failure is different and is reported below.
     if (!usage) return;
-    const kitUrl = this.config.hubUrl;
+    this.queue(this.usageInput(200, usage));
+  }
+
+  /**
+   * A failed call still spends provider time and may carry partial usage (a
+   * stream that died after its usage chunk). Report it with the real status;
+   * an error before the request left the process has no status and no row.
+   */
+  private reportFailure(error: unknown): void {
+    if (!this.target) return;
+    const status = failureStatus(error);
+    if (status === undefined) return;
+    this.queue(this.usageInput(status, this.lastUsage));
+  }
+
+  private queue(input: UsageInput): void {
     void loadKitModule()
       .then(({ reportUsageInBackground }) =>
-        // The tracked variant, not `postUsage`: the promise lands in the kit's
-        // in-flight set, which is what `flushHubUsage` drains at exit. Calling
-        // `postUsage` directly here would leave the last row of a session with
-        // nothing waiting on it.
         reportUsageInBackground(
-          kitUrl,
+          this.config.hubUrl,
           this.config.hubToken,
           this.fetchImpl,
-          {
-            project: target.project,
-            feature: "chat",
-            billingSource: "builtin",
-            model: target.model,
-            inputTokens: usage.promptTokens,
-            outputTokens: usage.completionTokens,
-            httpStatus,
-          },
+          input,
           this.config.onUsageReportError,
         ),
       )
       .catch(() => {
-        // The call already succeeded; a missing kit here is a reporting gap the
+        // The call already settled; a missing kit here is a reporting gap the
         // hub will show as unreported, and it must not surface as a failed turn.
       });
   }
 
   async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
-    const reply = await (await this.delegate()).generate(messages, tools, signal);
-    this.usage = this.inner?.lastUsage;
-    this.report(200);
-    return reply;
+    try {
+      const reply = await (await this.delegate()).generate(messages, tools, signal);
+      this.usage = this.inner?.lastUsage;
+      this.reportSuccess();
+      return reply;
+    } catch (error) {
+      this.usage = this.inner?.lastUsage;
+      this.reportFailure(error);
+      throw error;
+    }
   }
 
   async generateStream(
@@ -319,9 +384,15 @@ export class ModelKitAdapter implements ModelAdapter {
     onDelta: (text: string) => void,
     signal?: AbortSignal,
   ): Promise<Message> {
-    const reply = await (await this.delegate()).generateStream(messages, tools, onDelta, signal);
-    this.usage = this.inner?.lastUsage;
-    this.report(200);
-    return reply;
+    try {
+      const reply = await (await this.delegate()).generateStream(messages, tools, onDelta, signal);
+      this.usage = this.inner?.lastUsage;
+      this.reportSuccess();
+      return reply;
+    } catch (error) {
+      this.usage = this.inner?.lastUsage;
+      this.reportFailure(error);
+      throw error;
+    }
   }
 }

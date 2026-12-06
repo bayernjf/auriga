@@ -73,8 +73,14 @@ export async function runDream(options: DreamOptions): Promise<DreamResult> {
 
 /** Ask the model to distill the transcript into reusable memory strings. */
 export async function proposeMemories(model: ModelAdapter, messages: Message[]): Promise<string[]> {
-  const resp = await model.generate([{ role: "user", content: buildDreamPrompt(messages) }], []);
-  return parseMemories(resp.content);
+  const previous = model.feature;
+  model.feature = "dream";
+  try {
+    const resp = await model.generate([{ role: "user", content: buildDreamPrompt(messages) }], []);
+    return parseMemories(resp.content);
+  } finally {
+    model.feature = previous;
+  }
 }
 
 function buildDreamPrompt(messages: Message[]): string {
