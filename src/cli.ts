@@ -780,7 +780,10 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
       logDir,
       maxTurns: args.maxTurns,
-      dangerLevel: resolveDangerLevel(args.dangerLevel),
+      // Eval workspaces are disposable worktrees; the default stays D3 so a
+      // case can run the tests it is graded by. The release-prep D1 default is
+      // for interactive use, not the harness.
+      dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
@@ -917,7 +920,8 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
     logDir,
     maxTurns: args.maxTurns,
-    dangerLevel: resolveDangerLevel(args.dangerLevel),
+    // Same as --improve: the disposable worktree needs D3 to run its tests.
+    dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
