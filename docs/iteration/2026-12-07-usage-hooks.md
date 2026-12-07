@@ -72,7 +72,7 @@ owner 拍板 Apache-2.0 后，补齐了后续换许可证所需的治理层：
 ## 六、验证门
 
 - `npm run typecheck` 通过。
-- `npm test`：82 文件 / 729 项（新增 `cli-update` 4 项、hooks 1 项、doctor 改写 1 项）。
+- `npm test`：82 文件 / 729 项（新增 `cli-update` 4 项、hooks 1 项、doctor 改写 1 项）；0.2.2 修复后为 82 文件 / 730 项。
 - `npm run build` 通过。
 - 真实 hub 调用 1 次：`rowid=717`，cache/reasoning 非零。
 
@@ -83,3 +83,16 @@ owner 拍板 Apache-2.0 后，补齐了后续换许可证所需的治理层：
 - 真实失败请求的 hub 记账核对。
 - `Stop` block 重入、ACP 多轮 SessionStart 去重。
 - 新用例的真实模型采样与 hard / ambiguous / scale 的噪声重标定。
+
+## 八、发布后修复：0.2.2
+
+`0.2.1` 发布后在干净目录跑 `npx --yes --registry=https://registry.npmjs.org/ @bayjf/auriga@latest --version`，报：
+
+```text
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@bayjf/model-kit'
+imported from .../@bayjf/auriga/dist/cli/auth.js
+```
+
+根因是 `src/cli/auth.ts` 静态 import `@bayjf/model-kit/auth`，但 `package.json` 把它放在 `devDependencies`；npm 安装不会带开发依赖。`tests/cli-package.test.ts` 又把仓库 `node_modules` 软链进临时包目录，掩盖了真实安装缺陷。
+
+修复：`@bayjf/model-kit` 移到 `dependencies`，版本升 `0.2.2`；`tests/cli-package.test.ts` 增加「必须在 `dependencies`、不在 `devDependencies`」断言；README / CHANGELOG 标注 `0.2.1` 弃用。验证门 typecheck + 82 文件 / 730 项 + build；`npm pack` 后在空目录 `npm install <tgz> --omit=dev`，`auriga --version` = `0.2.2`、`auriga doctor` 正常；发布后干净 `npx @bayjf/auriga@latest --version` = `0.2.2`。
