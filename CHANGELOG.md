@@ -6,8 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
 ### Added
 
+- Host lifecycle hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+  `PostToolUse`, `PermissionRequest`, and `Stop`, read from the user-level
+  `~/.auriga/settings.json`. `PreToolUse` can deny a tool call; `PermissionRequest`
+  can allow one after the danger-level gate.
+- `auriga update`: skips source checkouts, updates global npm installs from the
+  `latest` tag, and supports `AURIGA_UPDATE_DRY_RUN`.
+- `auriga auth login`: loopback callback with PKCE, storing a `0600` identity
+  file without printing the token.
+- Apache-2.0 `LICENSE` and `NOTICE`, a contributor CLA that preserves future
+  relicensing rights, and `CONTRIBUTING.md`.
 - `search_files`: literal or regex content search over the working tree, one
   match per line as `path:line:text`, skipping `.git`, `node_modules`, `dist`,
   binaries and files over 1 MB.
@@ -23,9 +35,17 @@ All notable changes to this project are documented here. The format follows
   (`y` once / `a` always this session / `n` no), asked only at a terminal.
 - `auriga` with no arguments now starts an interactive session when stdin is a
   terminal.
+- An eval case that injects an ambiguous `edit_file` replacement and requires
+  the ambiguity error to be restored.
 
 ### Changed
 
+- Usage reporting now records failed requests with their real HTTP status (or
+  `499` for a timeout and `0` for a transport failure), parses cached and
+  reasoning tokens, and tags calls as `chat`, `eval`, `dream`, or `analysis`.
+- `--eval` and `--improve` subprocesses default to danger level 3 inside their
+  disposable worktrees, so graded tests can run even though the interactive
+  default remains D1.
 - Streaming requests ask for usage (`stream_options.include_usage`) by default,
   so interactive turns report tokens; a gateway that rejects the field is
   retried once without it.
@@ -35,6 +55,8 @@ All notable changes to this project are documented here. The format follows
 - `@model-hub/model-kit` moved from `dependencies` to `devDependencies`: a
   published install no longer points at a private sibling checkout, and hub mode
   is a local integration (`npm ci` in this repo still links the kit).
+- The package now ships `CONTRIBUTING.md` and `CLA.md` alongside `LICENSE` and
+  `NOTICE`.
 
 ### Fixed
 
