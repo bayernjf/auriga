@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { OpenAIAdapter } from "../src/model/openai.js";
-import { ModelHubAdapter } from "../src/model/hub.js";
+import { ModelKitAdapter } from "../src/model/kit.js";
+import { freshCachePath } from "./helpers/kit.js";
 import { addUsage, emptyUsage, parseUsage } from "../src/model/usage.js";
 import { runAgentLoop } from "../src/loop/loop.js";
 import { InMemoryEventLog } from "../src/log/event-log.js";
@@ -71,20 +72,45 @@ describe("OpenAIAdapter usage", () => {
     expect(adapter.lastUsage).toBeUndefined();
   });
 
-  it("asks for usage on a stream only when configured", async () => {
+  it("asks for usage on a stream by default, and can be told not to", async () => {
     const bodies: string[] = [];
     const fetchImpl = (async (_url: string, init?: RequestInit) => {
       bodies.push(String(init?.body ?? ""));
       return new Response("data: [DONE]\n\n", { status: 200 });
     }) as unknown as typeof fetch;
 
-    const off = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m" }, fetchImpl);
-    await off.generateStream([{ role: "user", content: "go" }], noTools, () => {});
-    expect(bodies[0]).not.toContain("stream_options");
-
-    const on = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m", includeStreamUsage: true }, fetchImpl);
+    const on = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m" }, fetchImpl);
     await on.generateStream([{ role: "user", content: "go" }], noTools, () => {});
-    expect(bodies[1]).toContain("stream_options");
+    expect(bodies[0]).toContain("stream_options");
+
+    const off = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m", includeStreamUsage: false }, fetchImpl);
+    await off.generateStream([{ role: "user", content: "go" }], noTools, () => {});
+    expect(bodies[1]).not.toContain("stream_options");
+  });
+
+  it("retries without stream_options when a gateway rejects the field", async () => {
+    const bodies: string[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      bodies.push(body);
+      if (body.includes("stream_options")) {
+        return new Response('{"error":"unknown field stream_options"}', { status: 400 });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const adapter = new OpenAIAdapter({ baseUrl: "http://x", apiKey: "k", model: "m" }, fetchImpl);
+    const seen: string[] = [];
+    const reply = await adapter.generateStream([{ role: "user", content: "go" }], noTools, (t) => seen.push(t));
+    expect(reply.content).toBe("hi");
+    expect(seen.join("")).toBe("hi");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).not.toContain("stream_options");
+
+    // The rejection is remembered: the next call does not ask again.
+    await adapter.generateStream([{ role: "user", content: "go" }], noTools, () => {});
+    expect(bodies.at(-1)).not.toContain("stream_options");
+    expect(bodies).toHaveLength(3);
   });
 
   it("reads usage from a streaming chunk", async () => {
@@ -102,18 +128,22 @@ describe("OpenAIAdapter usage", () => {
   });
 });
 
-describe("ModelHubAdapter usage", () => {
+describe("ModelKitAdapter usage", () => {
   it("keeps one inner adapter so usage survives across calls", async () => {
     let catalogCalls = 0;
     const fetchImpl = (async (url: string) => {
       if (url.includes("/pub/v1/models")) {
         catalogCalls += 1;
         return jsonResponse({
+          project: "auriga",
+          revision: 1,
           models: [
             {
+              assignment_id: "asn_1",
               model: "m",
               alias: null,
               role: "primary",
+              modalities: ["text"],
               protocol: "openai-compatible",
               base_url: "http://up",
               api_key: "k",
@@ -122,13 +152,17 @@ describe("ModelHubAdapter usage", () => {
           ],
         });
       }
+      if (url.includes("/pub/v1/usage")) return jsonResponse({ ok: true });
       return jsonResponse({
         choices: [{ message: { content: "hi" } }],
         usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
       });
     }) as unknown as typeof fetch;
 
-    const hub = new ModelHubAdapter({ hubUrl: "http://hub", hubToken: "t" }, fetchImpl);
+    const hub = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "t", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
     await hub.generate([{ role: "user", content: "a" }], noTools);
     expect(hub.lastUsage).toEqual({ promptTokens: 2, completionTokens: 1, totalTokens: 3 });
     await hub.generate([{ role: "user", content: "b" }], noTools);
@@ -200,5 +234,51 @@ describe("loop usage accounting", () => {
       { role: "user", content: "go" },
       { role: "assistant", content: "done" },
     ]);
+  });
+});
+
+describe("parseUsage · cache and reasoning details", () => {
+  it("reads prompt_tokens_details.cached_tokens and completion_tokens_details.reasoning_tokens", () => {
+    expect(
+      parseUsage({
+        prompt_tokens: 100,
+        completion_tokens: 40,
+        total_tokens: 140,
+        prompt_tokens_details: { cached_tokens: 64 },
+        completion_tokens_details: { reasoning_tokens: 12 },
+      }),
+    ).toEqual({
+      promptTokens: 100,
+      completionTokens: 40,
+      totalTokens: 140,
+      cacheReadTokens: 64,
+      reasoningTokens: 12,
+    });
+  });
+
+  it("keeps the fields absent when the provider does not report them", () => {
+    const usage = parseUsage({ prompt_tokens: 1, completion_tokens: 1 });
+    expect(usage).toEqual({ promptTokens: 1, completionTokens: 1, totalTokens: 2 });
+    expect(usage).not.toHaveProperty("cacheReadTokens");
+    expect(usage).not.toHaveProperty("reasoningTokens");
+  });
+
+  it("accumulates details in addUsage and stays undefined when neither side has them", () => {
+    expect(
+      addUsage(
+        { promptTokens: 10, completionTokens: 1, totalTokens: 11, cacheReadTokens: 4, reasoningTokens: 2 },
+        { promptTokens: 5, completionTokens: 1, totalTokens: 6, cacheReadTokens: 3, reasoningTokens: 1 },
+      ),
+    ).toEqual({
+      promptTokens: 15,
+      completionTokens: 2,
+      totalTokens: 17,
+      cacheReadTokens: 7,
+      reasoningTokens: 3,
+    });
+
+    const plain = addUsage(emptyUsage(), { promptTokens: 1, completionTokens: 1, totalTokens: 2 });
+    expect(plain).not.toHaveProperty("cacheReadTokens");
+    expect(plain).not.toHaveProperty("reasoningTokens");
   });
 });

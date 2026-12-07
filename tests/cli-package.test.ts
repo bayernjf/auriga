@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isolatedEnv, makeTempDir, repoRoot, runCli } from "./helpers/run-cli.js";
@@ -21,6 +21,11 @@ describe("installed package shape", () => {
     home = makeTempDir("auriga-home-");
     cpSync(join(repoRoot, "dist"), join(pkgDir, "dist"), { recursive: true });
     cpSync(join(repoRoot, "package.json"), join(pkgDir, "package.json"));
+    // Dependencies are installed alongside a published package, so the shape
+    // has to include them: `@bayjf/model-kit` is required at runtime, and
+    // a temp dir with only dist/ would fail on module resolution rather than
+    // on the repository files this test is about.
+    symlinkSync(join(repoRoot, "node_modules"), join(pkgDir, "node_modules"), "dir");
     entry = join(pkgDir, "dist", "cli.js");
     version = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).version as string;
   });

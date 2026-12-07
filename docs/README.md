@@ -36,6 +36,10 @@
 | [`iteration/2026-12-05-au-57.md`](iteration/2026-12-05-au-57.md) | 宿主接入 H4（上下文与技能）的落地过程：AGENTS.md 收集与 32 KB 上限、`.agents/skills` 发现、系统提示合成顺序、ACP 客户端 `systemPrompt`，以及一处被 TS 放过的字段名坑（改 `src/context/` 或系统提示之前读） |
 | [`iteration/2026-12-05-host-integration-handoff.md`](iteration/2026-12-05-host-integration-handoff.md) | 接手宿主接入的会话开工前读：仓库与 PR 实测快照、起手命令、本机环境坑、口径与未核对项 |
 | [`iteration/2026-12-06-release-prep.md`](iteration/2026-12-06-release-prep.md) | 首次公开发布的工程准备：包元数据与 Node 22、CLI 默认 D1、BYO-key / 安全 / 英文 README / CHANGELOG，以及验证与未做项 |
+| [`iteration/2026-12-06-tools.md`](iteration/2026-12-06-tools.md) | 工具面补缺：`search_files` 与 `edit_file` 的设计、固定跳过表与歧义即失败这两处取舍、diff/verify 接线，以及一个只有 PTY 才看得见的流式文本丢失 bug（改内置工具或交互渲染之前读） |
+| [`iteration/2026-12-06-ui.md`](iteration/2026-12-06-ui.md) | 交互体验 UI-1～UI-8：为什么不做全屏 TUI、行式 ANSI 的七个模块、审批与命令的设计取舍、真实模型与 PTY 验证，以及 `file:` 依赖这个下次发版前必须解决的问题（改 `src/ui/`、交互会话或权限门之前读） |
+| [`iteration/2026-12-06-auth-login.md`](iteration/2026-12-06-auth-login.md) | 统一身份 auriga 侧 P0：`auriga auth login` 的 loopback + PKCE 流程、0600 identity 文件、验证与未做项（改 `src/cli/auth.ts` 或接 usage `user_id` 之前读） |
+| [`iteration/2026-12-07-usage-hooks.md`](iteration/2026-12-07-usage-hooks.md) | usage 上报完整性、H5 hooks、`auriga update` 与 Registry 模板：真实 hub 记账证据、六类 hook 事件的裁决语义、Apache-2.0 与贡献者 CLA、eval 现状（改 usage / hooks / 发布登记 / 贡献政策之前读） |
 
 ## 子目录
 
@@ -43,7 +47,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 13 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 16 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 17 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

@@ -36,6 +36,10 @@ export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Provider-reported cache hits (`prompt_tokens_details.cached_tokens`). */
+  cacheReadTokens?: number;
+  /** Provider-reported reasoning tokens (`completion_tokens_details.reasoning_tokens`). */
+  reasoningTokens?: number;
 }
 
 export interface Termination {

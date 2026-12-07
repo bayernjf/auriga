@@ -10,22 +10,23 @@
 
 ## 状态
 
-- 版本 0.2.0（首个公开版本）；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；zeus 执行臂 runtime adapter 已登记（本轮未实跑）；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）与 H4（上下文与技能）已完成，下一步 H5 hooks。
-- 验证：`npm run typecheck`、`npm test`（67 文件 / 577 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 版本：`0.2.1`（当前版本）；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；zeus 执行臂 runtime adapter 已登记（本轮未实跑）；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）、H4（上下文与技能）与 H5 hooks 已完成；下一步 H6 登记与上游。
+- 验证：`npm run typecheck`、`npm test`（82 文件 / 729 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
-- 发布状态：`0.2.0` 已于 2026-12-06 发布到 npm 与 GitHub Release，`@bayjf/auriga` 的 `latest` 即 `0.2.0`；LICENSE 仍按 owner 决定延后（当前 all rights reserved），不挡技术安装。
+- 发布状态：`0.2.1` 为当前发布版本；`0.2.0` 于 2026-12-06 发布到 npm 与 GitHub Release。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-已发布 `0.2.0`，推荐用 npm 安装；下面保留源码与 tarball 两条开发 / 离线路径，均需 Node ≥ 22：
+当前发布 `0.2.1`，推荐用 npm 安装；下面保留源码与 tarball 两条开发 / 离线路径，均需 Node ≥ 22：
 
-从 npm 安装（`0.2.0` 已发布）：
+从 npm 安装（`0.2.1`）：
 
 ```bash
-npm i -g @bayjf/auriga@0.2.0
+npm i -g @bayjf/auriga@0.2.1
 # 或
-npx @bayjf/auriga@0.2.0 --version
+npx @bayjf/auriga@0.2.1 --version
 ```
 
 从源码：
@@ -42,8 +43,8 @@ auriga --version
 从构建产物（tarball）：
 
 ```bash
-npm pack          # prepack 会先构建；产出 bayjf-auriga-0.2.0.tgz
-npm i -g ./bayjf-auriga-0.2.0.tgz
+npm pack          # prepack 会先构建；产出 bayjf-auriga-0.2.1.tgz
+npm i -g ./bayjf-auriga-0.2.1.tgz
 ```
 
 首次运行先跑 `auriga doctor`；模型配置见下文「模型配置」，没有配置时 `-p` 会拒绝隐式 mock（退出 2）。平台只在 macOS / Linux 验证过，Windows 未验证。
@@ -86,6 +87,40 @@ npm run build
 
 ## 命令行
 
+### 交互模式
+
+直接 `auriga`（或 `auriga "第一个目标"`）进入会话，可以一直待着：
+
+- 提示符上方一行 dim 状态：模型 · 工作区 · 危险等级 · 已用 token（有变化才重印）。
+- 模型输出按 Markdown 渲染（标题 / 列表 / 代码块 / 行内代码），半截的 `**` 不会错渲染。
+- 工具调用是一张卡片：`⏺ write_file(src/a.ts)` + 结果摘要 + 耗时；`write_file` 改已有文件时跟一段 gutter diff，`run_shell` 跟几行输出预览。
+- 等模型时有一个可被任何输出清掉的 spinner；轮末一行 `── completed · 2 turn(s) · 3.1s · 6,088 tokens`。
+- `@` 补全工作区路径（一次一层，目录优先，`.` 开头要自己打点）；`/` 补全命令。
+- 一次运行中可以继续打字做 steering；一轮结束后输入的内容是下一个 goal。
+- 行尾 `\` 续行；`Ctrl+C` 第一次提示、第二次停当前轮，空闲时连按两次退出。
+
+斜杠命令（`/help` 列全表，Tab 可补全）：
+
+| 命令 | 作用 |
+|---|---|
+| `/help` | 列出命令 |
+| `/clear` | 清屏；会话本身不丢 |
+| `/new` | 开一个新会话；当前会话仍在磁盘上 |
+| `/model [alias]` | 列出目录，或切到某个 alias |
+| `/cost` | 本终端累计的 token |
+| `/status` | 模型 / 工作区 / 危险等级 / 会话 id / token / 本会话 always 放行的工具 |
+| `/danger <0-3>` | 改当前的危险等级上限，下一次调用即生效 |
+| `/exit` | 退出（`/quit` 同义） |
+
+**审批**：默认 D1 下，`run_shell`（D3）不再直接拒绝，而是问一次：
+
+```
+? allow this call?  tool "run_shell" requires danger level 3, but the allowed maximum is 1
+[y] allow once  [a] always this session  [n] no  ›
+```
+
+`y` 放行这一次，`a` 本会话内不再问这个工具，`n` 拒绝（拒绝原因会带回给模型）。只在真实终端里问：`-p`、管道、ACP 都保持「等级不够就拒绝」。
+
 无头模式（`-p`）的退出码是给集成方看的契约：
 
 | 退出码 | 含义 |
@@ -100,6 +135,7 @@ npm run build
 - `--output-format stream-json`：stdout 每行一个 `{sessionId, update}`，`update` 就是 ACP 的 `session/update` 参数（与 `auriga acp` 同一套编码），最后一轮以 `{sessionId, stopReason, usage}` 收尾。两种格式都隐含非交互模式，stdout 只有 JSON。
 - 危险等级：默认 `--danger-level 1`（只写工作区）；要执行 shell 必须显式 `--danger-level 3`。`--dangerously-skip-permissions` 与 `--permission-mode bypassPermissions` 等价 `--danger-level 3`；`--permission-mode default` 保持当前档位，其他取值退出 2。
 - `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
+- `auriga auth login`：通过浏览器登录 model-hub（loopback 回调 + PKCE S256）；成功后把 access/refresh token 写入 `~/.auriga/identity.json`（0600），不打印 token。需要 `MODEL_HUB_URL` + `MODEL_HUB_TOKEN`（或 hub 形态的 `~/.auriga/model.json`）；未登录时其余命令行为不变。
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
 - 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。
@@ -122,13 +158,41 @@ prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool
 
 开发机可以走 model-hub：`~/.auriga/model.json` 为 hub 形态（`hubUrl=http://127.0.0.1:8791`，`model:"code"`）。外部用户按上面的 BYO-key 配直连端点即可，不需要这个服务。
 
+hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没有发布到 npm，所以它只挂在仓库的 `devDependencies` 上（`file:../model-hub/packages/model-kit`）：从源码跑、或在仓库里 `npm ci` 之后软链出的 `auriga` 能用 hub；`npm i -g @bayjf/auriga` 装出来的全局副本解析不到它，走 hub 会报一句话提示、改配直连端点即可。等 kit 的 usage 契约定稿、且有第二个产品要装它，再发 npm 并改成版本范围。
+
 可选字段 `contextWindowTokens`（正整数）：模型的上下文窗口；配了才会发 `usage_update`（`used` / `size`），不配不发。
 
 可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
 
+## Hooks
+
+宿主和用户可以把生命周期事件接到外部命令。配置只读用户级的 `~/.auriga/settings.json`，**不读仓库级配置**，避免克隆一个仓库就执行任意命令。
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|resume", "hooks": [{ "type": "command", "command": "my-hook session-start", "timeout": 30 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "my-hook prompt" }] }],
+    "PreToolUse": [{ "matcher": "run_shell|write_file", "hooks": [{ "type": "command", "command": "my-hook pre-tool" }] }],
+    "PostToolUse": [{ "matcher": "run_shell|write_file", "hooks": [{ "type": "command", "command": "my-hook post-tool" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "my-hook permission" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "my-hook stop" }] }]
+  }
+}
+```
+
+命令用 `sh -c` 在会话工作目录执行，环境原样继承，事件 JSON 以紧凑格式写到 stdin。公共字段是 `session_id`、`transcript_path`、`cwd`、`hook_event_name`、`permission_mode`；工具事件另带 `tool_name`、`tool_input`、`tool_use_id`，`PostToolUse` 带 `tool_response`。
+
+- `PreToolUse` 可以返回 allow/deny：`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}`。deny 时工具不执行，理由回给模型。
+- `PermissionRequest` 在危险等级拒绝后触发，可返回 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`。
+- `Stop` / `UserPromptSubmit` 可返回 `{"decision":"block","reason":"..."}`。
+- 默认超时 60 秒；超时或非零退出时，信息类事件只报 stderr 并继续，裁决类事件回到危险等级策略。
+
+只改用户级配置意味着 hooks 不会被仓库内容劫持；代价是每个使用该账号的会话共享同一套 hooks。
+
 ## 安全与隐私
 
-- **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。
+- **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。例外：`--eval` / `--improve` 的子进程在一次性 worktree 里默认 D3。
 - **没有 OS 沙箱**：D0–D3 是进程内权限门，`run_shell` 仍以你的用户权限执行。不要在不信任的仓库或提示词上放开 D3。
 - **会话落盘**：`~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 保存完整对话与工具输出（可能包含代码片段）；不需要时直接删除对应文件。
 - **模型密钥**：`~/.auriga/model.json` 是明文，建议 `chmod 600`；不要把密钥写进仓库或 `AGENTS.md`。
@@ -148,6 +212,30 @@ auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json   #
 ```
 
 - 真实仓库集加 `--eval-repo . --eval-link node_modules`：每个用例在独立的 git worktree 里以子进程运行，超时会真的杀掉。
+- eval / improve 的子进程默认 `--danger-level 3`：用例要在一次性 worktree 里跑测试，D1 会把 `run_shell` 全部拒掉；需要收紧时显式传 `--danger-level`。
 - `--eval-compare` 用的是 `--improve` 同一套成本判据。退出码只反映用例是否通过，成本回归不改变退出码，要看 `compare.judgement`。
 - 失败时先看报告里的 `reason` / `lastOutput`：模型请求失败会带完整原因链、耗时与请求体积。用例的事件日志（`--log-dir`，缺省 `.auriga/eval-logs`）里每次模型调用都有一条带时间戳的 `model_call`。
 - **单次采样的成本数字不可信**：同一份代码连跑两次就可能相差两三成，hard 集 5 次采样里耗时的波动达到均值的四成。要下结论就两侧都加 `--eval-runs n`：每个用例采样 n 次，报告带 `spread`（实测的运行间波动），判据只认超出噪声带的成本差异。噪声带由两侧各自的波动和样本数算出，样本越多越窄。只采样一侧时，未采样那一侧按对侧的波动估计，门槛会很宽，结论里会点明。采样数很少时通过率要当「次数」读（`2/5 pass`），不要当比率读，见 [`docs/iteration/2026-12-05-au-51.md`](./docs/iteration/2026-12-05-au-51.md)。
+
+## 自优化（--improve）
+
+`auriga --improve --log-file <失败运行.jsonl>` 读一次失败的运行日志，生成一条改进提案，再用 A/B 判定它是否值得应用：基线与候选各跑一遍同一套用例，通过率不降、成本不超判据才交给你确认（y/n），批准后写回 `--prompt-file`。
+
+```bash
+auriga --improve --log-file .auriga/runs/failed.jsonl \
+  --eval-set evals/hard.json --eval-repo . --eval-runs 3
+```
+
+- A/B 走的就是 `--eval` 的子进程运行器：每个用例是一个 `auriga -p` 子进程，在自己的 git worktree 里跑，超时会真的杀掉。`--eval-repo` / `--eval-link` / `--eval-timeout` / `--eval-retries` / `--eval-runs` 对 `--improve` 同样生效。
+- 两侧的系统提示各自写成一份变体文件，连同每个用例的事件日志一起落在 `--log-dir`（缺省 `.auriga/improve-logs`）：`.auriga/improve-logs/prompts/{baseline-1,candidate-2}.json`。判定之后还能读到当时到底跑的是哪份提示。
+- 进度走 stderr，每行带 `baseline` / `candidate` 标记；提案与判据打印在 stdout。
+- 需要交互终端：批准这一步是人的决定，stdin 不是 TTY 时直接退出 2，不会先花掉整个 A/B 的预算。无人值守请用 `--eval`。
+- 预算硬上限：每侧 20 次运行、单次 50 轮、累计 5 分钟。超预算时打印已花掉的量并退出 1，提示文件保持不变，已跑完的用例日志留在 `--log-dir`。仓库级用例（单例 100–400 秒）在基线侧就会超时间预算，见 [`docs/iteration/2026-12-06-au-60.md`](./docs/iteration/2026-12-06-au-60.md)。
+
+## License
+
+从当前源码（`0.2.1` 起）采用 [Apache-2.0](./LICENSE)。`0.2.0` 及更早的已发布快照没有 LICENSE，不能倒推适用本许可证；需要那些版本的人应使用其原始发布物。
+
+再分发时保留 [`LICENSE`](./LICENSE) 与 [`NOTICE`](./NOTICE)。
+
+外部代码、文档和测试贡献在合并前需要同意 [CLA](./CLA.md)。CLA 不是版权转让：贡献者保留版权，但授予维护者包含再许可的广泛许可，以便项目未来调整许可证。具体流程见 [`CONTRIBUTING.md`](./CONTRIBUTING.md)。

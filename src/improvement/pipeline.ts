@@ -1,7 +1,7 @@
 import type { FailureAnalysis } from "../analysis/failure.js";
 import type { ImprovementProposal, ProposalGenerator } from "../analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../approval/gate.js";
-import { compareEval, runEvalSet, type EvalDiff, type EvalSummary, type RunCase } from "../eval/runner.js";
+import { compareEval, runEvalSet, type EvalDiff, type EvalSuiteOptions, type EvalSummary, type RunCase } from "../eval/runner.js";
 import { judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
 import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "./budget.js";
@@ -15,6 +15,14 @@ import type { VersionedStrategy } from "./versioned-strategy.js";
  * flow itself — not just each step's dependencies — can be replaced.
  */
 
+/**
+ * How both A/B sides are run, minus the budget the pipeline already owns: a
+ * real-repo workspace, a per-case timeout, retries and sampling all belong
+ * here, because a candidate judged on one lucky sample of a tiny set is not a
+ * candidate anyone should approve.
+ */
+export type ImprovementSuiteOptions = Omit<EvalSuiteOptions, "budget">;
+
 export interface ImprovementPipelineInput {
   failure: FailureAnalysis;
   cases: EvalCase[];
@@ -27,6 +35,8 @@ export interface ImprovementPipelineInput {
   strategy?: VersionedStrategy;
   /** Cost tolerance for the A/B verdict; defaults to DEFAULT_COST_POLICY. */
   costPolicy?: CostPolicy;
+  /** Suite options for both sides (repo workspace, timeout, retries, sampling). */
+  suite?: ImprovementSuiteOptions;
 }
 
 export interface ImprovementPipelineResult {
@@ -62,7 +72,9 @@ export class DefaultImprovementPipeline implements ImprovementPipeline {
       const baselinePrompt = input.prompt.current();
       const candidatePrompt = `${baselinePrompt}\n\n${proposal.patch}`;
 
-      const suite = { budget: input.budget };
+      // One suite definition for both sides: only the prompt variant may
+      // differ, or the A/B measures the harness instead of the candidate.
+      const suite: EvalSuiteOptions = { ...input.suite, budget: input.budget };
       const baseline = await runEvalSet(input.cases, input.makeRun(baselinePrompt), suite);
       const candidate = await runEvalSet(input.cases, input.makeRun(candidatePrompt), suite);
       diff = compareEval(baseline, candidate);

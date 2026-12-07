@@ -14,10 +14,14 @@ import type { ModelAdapter } from "../model/adapter.js";
 import type { SemanticMemoryStore } from "../memory/semantic-store.js";
 import type { Skill } from "../skill/types.js";
 import type { DangerLevel, Permission } from "../types.js";
+import type { Hook, Plugin } from "../plugin/types.js";
+import type { HostHooks } from "./hooks/types.js";
 
 export interface RegistryOptions {
   skills?: Skill[];
   memory?: SemanticMemoryStore;
+  /** Extra plugins; built-ins, Skills and memory are always registered first. */
+  plugins?: Plugin[];
 }
 
 /**
@@ -25,14 +29,23 @@ export interface RegistryOptions {
  * each brings its own MCP servers and permission memory, so the registry
  * cannot be a process-wide singleton.
  */
-export function buildRegistry(options: RegistryOptions = {}): MapToolRegistry {
+interface RegistryAssembly {
+  registry: MapToolRegistry;
+  hooks: Hook[];
+}
+
+function assembleRegistry(options: RegistryOptions = {}): RegistryAssembly {
   const registry = new MapToolRegistry();
   const host = new MapPluginHost(registry);
-  const plugins = [builtinToolsPlugin];
+  const plugins = [builtinToolsPlugin, ...(options.plugins ?? [])];
   if (options.skills && options.skills.length > 0) plugins.push(makeSkillPlugin(options.skills));
   if (options.memory) plugins.push(makeMemoryPlugin(options.memory));
   registerPlugins(plugins, host);
-  return registry;
+  return { registry, hooks: host.hooks() };
+}
+
+export function buildRegistry(options: RegistryOptions = {}): MapToolRegistry {
+  return assembleRegistry(options).registry;
 }
 
 export interface RuntimeOptions extends RegistryOptions {
@@ -51,6 +64,8 @@ export interface RuntimeOptions extends RegistryOptions {
   permission?: Permission;
   /** Summarise once the conversation passes this many messages; off by default. */
   compress?: number;
+  /** Host lifecycle hooks (settings.json); passed to the tool executor. */
+  hostHooks?: HostHooks;
 }
 
 export interface Runtime {
@@ -60,6 +75,10 @@ export interface Runtime {
   executor: DefaultToolExecutor;
   assembler: ContextAssembler;
   model: ModelAdapter;
+  /** Plugin hooks collected by the registry; the loop must receive these. */
+  hooks: Hook[];
+  /** Host lifecycle hooks, shared with the executor. */
+  hostHooks?: HostHooks;
 }
 
 /**
@@ -73,9 +92,10 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     maxTurns: options.maxTurns,
     maxOutputTokens: options.maxOutputTokens,
   };
-  const registry = buildRegistry({
+  const { registry, hooks } = assembleRegistry({
     ...(options.skills ? { skills: options.skills } : {}),
     ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.plugins ? { plugins: options.plugins } : {}),
   });
   const permission = options.permission ?? new DangerLevelPermission(options.dangerLevel);
   const base = new FullReplayAssembler(
@@ -99,8 +119,15 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     config,
     registry,
     permission,
-    executor: new DefaultToolExecutor(registry, config.maxOutputTokens, permission),
+    executor: new DefaultToolExecutor(
+      registry,
+      config.maxOutputTokens,
+      permission,
+      options.hostHooks,
+    ),
     assembler,
     model: options.model,
+    hooks,
+    ...(options.hostHooks ? { hostHooks: options.hostHooks } : {}),
   };
 }

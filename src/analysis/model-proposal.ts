@@ -20,7 +20,14 @@ export class ModelProposalGenerator implements ProposalGenerator {
   }
 
   async generate(failure: FailureAnalysis): Promise<ImprovementProposal> {
-    const resp = await this.model.generate([{ role: "user", content: buildPrompt(failure) }], []);
+    const previous = this.model.feature;
+    this.model.feature = "analysis";
+    let resp;
+    try {
+      resp = await this.model.generate([{ role: "user", content: buildPrompt(failure) }], []);
+    } finally {
+      this.model.feature = previous;
+    }
     const parsed = parseProposalJson(resp.content);
     if (!parsed) return proposePromptImprovement(failure, randomUUID(), new Date(), this.strategy);
     return {

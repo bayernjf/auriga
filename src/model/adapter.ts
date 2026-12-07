@@ -1,6 +1,13 @@
 import type { Message, TokenUsage, Tool } from "../types.js";
 
 export interface ModelAdapter {
+  /**
+   * Usage-report label for calls made through this adapter. Callers that are
+   * not the main chat loop set it before calling and restore it afterwards, so
+   * spend can be split by scenario (chat / dream / analysis) instead of all
+   * landing under a hardcoded "chat".
+   */
+  feature?: string | undefined;
   generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message>;
   /**
    * Token usage of the most recent call, when the provider reported it. The

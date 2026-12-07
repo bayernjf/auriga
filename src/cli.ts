@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
 import { Readable, Writable } from "node:stream";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
-import { FullReplayAssembler, type SessionConfig } from "./session.js";
-import { MapToolRegistry } from "./tools/registry.js";
-import { DefaultToolExecutor } from "./tools/executor.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
-import { ModelHubAdapter, fetchHubCatalog, type ModelHubConfig } from "./model/hub.js";
+import {
+  ModelKitAdapter,
+  flushHubUsage,
+  listHubModels,
+  type ModelKitConfig,
+} from "./model/kit.js";
 import { resolveModel, type ModelResolution } from "./model/config.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
@@ -19,21 +21,22 @@ import type { McpServerEntry } from "./mcp/config.js";
 import { closeMcpServers, connectMcpServers } from "./mcp/load.js";
 import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
-import { InMemoryEventLog } from "./log/event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message, Termination } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
-import type { ImprovementBudget } from "./improvement/budget.js";
+import { BudgetExceeded, type ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
-import { loadPromptFile, savePromptFile } from "./improvement/prompt-store.js";
+import { loadPromptFile, savePromptFile, writePromptVariant } from "./improvement/prompt-store.js";
 import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store.js";
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
+import type { ImprovementSuiteOptions } from "./improvement/pipeline.js";
 import {
+  buildEvalRun,
   evalRunSettings,
   finishEvalRun,
   formatEvalComparison,
@@ -46,13 +49,26 @@ import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
-import { buildRegistry, buildRuntime } from "./host/runtime.js";
+import { buildRuntime } from "./host/runtime.js";
+import { loadHookSettings } from "./host/hooks/settings.js";
+import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
+import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
+import { runUpdateCommand } from "./cli/update.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
-import type { DangerLevel } from "./types.js";
+import { DangerLevelPermission } from "./permission/danger-level.js";
+import { InteractivePermission } from "./permission/ask.js";
+import { TextRun } from "./ui/text-run.js";
+import { renderDiff } from "./ui/diff.js";
+import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
+import { TerminalWriter } from "./ui/terminal.js";
+import { themeForStream } from "./ui/theme.js";
+import { completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
+import { atToken, completeAt } from "./ui/complete.js";
+import type { DangerLevel, Permission } from "./types.js";
 
 const PKG = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -69,6 +85,8 @@ Usage:
   auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
+  auriga auth login [--model-config <path>]
+  auriga update
 
 Run:
   -p, --print              Non-interactive; stdout is only the result
@@ -105,6 +123,10 @@ Context and improvement:
   --compress <n>           Compress context after n messages
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
+                           A/B cases run as child processes: --eval-repo,
+                           --eval-link, --eval-timeout, --eval-retries and
+                           --eval-runs apply here too; logs in --log-dir
+                           (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
   --dream                  Review run logs into semantic memory
@@ -127,10 +149,15 @@ Help:
 Doctor:
   doctor                   Check Node, model config and session dir; exits 1 if a check fails
 
+Auth:
+  auth login               Browser login through model-hub (loopback + PKCE);
+                           writes ~/.auriga/identity.json (0600)
+
 Examples:
   auriga "inspect this repo and write a marker file"
   auriga -p --json "summarize the failing tests"
   auriga --improve --log-file .auriga/runs/failed.jsonl
+  auriga --improve --log-file failed.jsonl --eval-set evals/hard.json --eval-repo . --eval-runs 3
   auriga --dream --log-dir .auriga/runs --danger-level 1
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
@@ -190,11 +217,13 @@ function modelSource(args: CliArgs): ModelResolution {
 /** One adapter for one session; `value` overrides the configured model. */
 function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   if (resolved.kind === "hub") {
-    const hubConfig: ModelHubConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
+    const kitConfig: ModelKitConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     const model = value ?? resolved.model;
-    if (model !== undefined) hubConfig.model = model;
-    if (resolved.requestTimeoutMs !== undefined) hubConfig.requestTimeoutMs = resolved.requestTimeoutMs;
-    return new ModelHubAdapter(hubConfig);
+    if (model !== undefined) kitConfig.model = model;
+    if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
+    const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
+    if (feature) kitConfig.feature = feature;
+    return new ModelKitAdapter(kitConfig);
   }
 
   if (resolved.kind === "openai") {
@@ -221,22 +250,17 @@ function modelCatalog(resolved: ModelResolution): ModelCatalog {
   });
 
   if (resolved.kind === "hub") {
-    const base = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
+    const base: ModelKitConfig = {
+      hubUrl: resolved.hubUrl,
+      hubToken: resolved.hubToken,
+      ...(resolved.model !== undefined ? { model: resolved.model } : {}),
+    };
     return {
       load: async () => {
         try {
-          const models = await fetchHubCatalog(base);
-          const primary = models.find((entry) => entry.role === "primary") ?? models[0];
-          if (!primary) return only(resolved.model ?? "default");
-          const options = models.map((entry) => {
-            const value = entry.alias ?? entry.model;
-            return { value, name: value };
-          });
-          const current = resolved.model ?? primary.alias ?? primary.model;
-          // A configured model the catalog does not list stays selectable, or
-          // the client would be stuck with a value it cannot see.
-          const known = options.some((option) => option.value === current);
-          return { current, options: known ? options : [{ value: current, name: current }, ...options] };
+          // Resolution and listing come from one cached catalog, so the option
+          // list and what a session can actually resolve never disagree.
+          return (await listHubModels(base)) ?? only(resolved.model ?? "default");
         } catch {
           return only(resolved.model ?? "default");
         }
@@ -253,23 +277,12 @@ function modelCatalog(resolved: ModelResolution): ModelCatalog {
 }
 
 /**
- * Build a RunCase bound to one system-prompt variant. Each eval case runs in its
- * own isolated workspace (runEvalSet), so this only wires loop deps + prompt.
+ * One side of the A/B as a prompt file a child process can load. The file stays
+ * next to the side's logs, so what was evaluated is still readable after the
+ * verdict.
  */
-function makeEvalRun(model: ModelAdapter, registry: MapToolRegistry, config: SessionConfig): (systemPrompt: string) => RunCase {
-  return (systemPrompt) => async (goal, workspace) => {
-    const log = new InMemoryEventLog();
-    const started = Date.now();
-    const term = await runAgentLoop(goal, {
-      assembler: new FullReplayAssembler(systemPrompt),
-      model,
-      registry,
-      executor: new DefaultToolExecutor(registry, config.maxOutputTokens),
-      config: { cwd: workspace, maxTurns: config.maxTurns, maxOutputTokens: config.maxOutputTokens },
-      log,
-    });
-    return { term, events: [...log.events], elapsedMs: Date.now() - started };
-  };
+function variantPromptPath(dir: string, name: string, systemPrompt: string): string {
+  return writePromptVariant(join(dir, `${name}.json`), systemPrompt);
 }
 
 /**
@@ -277,9 +290,29 @@ function makeEvalRun(model: ModelAdapter, registry: MapToolRegistry, config: Ses
  * mid-run, and use any leftover lines as the next follow-up goal. EOF or
  * "exit"/"quit" stops once the queue is empty.
  */
-async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: boolean, dangerLevel: DangerLevel): Promise<void> {
+interface InteractiveOptions {
+  usingMock: boolean;
+  cwd: string;
+  /** The ceiling the session started with; `/danger` moves it. */
+  dangerLevel: DangerLevel;
+  resolved: ModelResolution;
+  permission: Permission;
+  /** The session the next goal will land in; changes after `/new`. */
+  sessionId: () => string | undefined;
+  /** Start a fresh session log and return its id. */
+  newSession: () => string;
+}
+
+async function runInteractive(initialGoal: string, deps: LoopDeps, options: InteractiveOptions): Promise<void> {
+  const { cwd, permission } = options;
   const steering: Message[] = [];
   const interactive = Boolean(process.stdin.isTTY);
+  const theme = themeForStream(process.stdout);
+  const { style, symbols } = theme;
+  const out = new TerminalWriter(process.stdout, theme, { interactive });
+  // `--progress` already narrates to stderr; keep that contract alive here too.
+  const upstreamToolStart = deps.onToolStart;
+  const upstreamToolSettle = deps.onToolSettle;
   const historyFile = join(homedir(), ".auriga", "history");
   let history: string[] = [];
   try {
@@ -293,17 +326,70 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
     terminal: interactive,
     history,
     historySize: 200,
+    completer: (line: string): [string[], string] => {
+      const typed = line.trimStart();
+      // Only the command word itself is completed; arguments are free text.
+      if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
+      // `@` completes a workspace path wherever it appears in the goal.
+      if (atToken(line) !== null) {
+        const at = completeAt(line, cwd);
+        if (at) return [at.hits, at.replace];
+      }
+      return [[], line];
+    },
   });
-  if (usingMock) process.stdout.write("[auriga] no model configured — running scripted demo\n");
-  process.stdout.write("[auriga] type to steer mid-run, a follow-up goal after completion, /help for commands, or /exit to quit\n");
-  process.stdout.write("[auriga] end a line with \\ for multi-line; Ctrl+C twice stops a running turn\n");
+  if (options.usingMock) out.note("no model configured — running the scripted demo");
+  out.note("type to steer mid-run · a line after completion is the next goal · /help · /exit to quit");
+  out.note("end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
+
+  if (interactive && permission instanceof InteractivePermission) {
+    permission.setAsker(
+      ({ reason }) =>
+        new Promise((resolve) => {
+          out.stopSpinner();
+          out.line();
+          // The card above already named the tool and its argument; repeating
+          // them here would only push the question off the screen.
+          out.line(`${style.yellow("?")} allow this call?  ${style.dim(reason)}`);
+          out.write(
+            `${style.dim("[y]")} allow once  ${style.dim("[a]")} always this session  ${style.dim("[n]")} no  ${style.dim("›")} `,
+          );
+          pendingAsk = (answer) => {
+            const first = answer.trim().toLowerCase().charAt(0);
+            resolve(first === "y" ? "yes" : first === "a" ? "always" : "no");
+          };
+        }),
+    );
+  }
 
   let exiting = false;
   let sigints = 0;
+  let lastStatus = "";
   let pendingLines: string[] = [];
   let activeAbort: AbortController | null = null;
+  // A permission question borrows the next line instead of letting it steer.
+  let pendingAsk: ((answer: string) => void) | undefined;
+  // A single dim line about the session, printed only when it says something
+  // new: a status bar that never changes is just noise between turns.
+  const statusNow = () => {
+    const home = homedir();
+    const place = cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+    const bits = [currentModel, place, `D${levelControl?.ceiling ?? maxDanger}`];
+    if (totals.goals > 0) bits.push(`${tokens(totals.total)} tokens`);
+    return style.dim(bits.join(" · "));
+  };
   const showPrompt = (continuation = false) => {
-    if (interactive) process.stdout.write(continuation ? "\n... " : "\nauriga › ");
+    if (!interactive) return;
+    out.stopSpinner();
+    out.line();
+    if (!continuation) {
+      const status = statusNow();
+      if (status !== lastStatus) {
+        out.line(status);
+        lastStatus = status;
+      }
+    }
+    out.write(continuation ? `${style.dim("...")} ` : `${style.dim("auriga")} ${style.cyan("›")} `);
   };
   const remember = (text: string) => {
     try {
@@ -313,19 +399,138 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
       // History is best-effort; a read-only home must not break the run.
     }
   };
-  const handleInput = (raw: string) => {
-    const text = raw.trim();
-    if (!text) return;
-    if (text === "exit" || text === "quit" || text === "/exit") {
+  let maxDanger = options.dangerLevel;
+  let currentModel = options.resolved.kind === "mock" ? "mock" : options.resolved.model ?? "default";
+  const catalog = modelCatalog(options.resolved);
+  const totals = { prompt: 0, completion: 0, total: 0, goals: 0 };
+  const tokens = (count: number) => count.toLocaleString("en-US");
+
+  const showCost = () => {
+    if (totals.goals === 0) return out.note("no tokens used yet in this terminal");
+    out.note(
+      `${tokens(totals.prompt)} in · ${tokens(totals.completion)} out · ${tokens(totals.total)} total · ${totals.goals} goal(s)`,
+    );
+  };
+
+  // The live ceiling owner: a plain level policy, or the interactive wrapper
+  // around one. Anything else is not level-based and `/danger` cannot move it.
+  const levelControl =
+    permission instanceof InteractivePermission
+      ? permission
+      : permission instanceof DangerLevelPermission
+        ? permission
+        : undefined;
+
+  const showStatus = () => {
+    const rows: Array<[string, string]> = [
+      ["model", currentModel],
+      ["cwd", cwd],
+      ["danger", `D${levelControl?.ceiling ?? maxDanger}`],
+      ["session", options.sessionId() ?? "(none)"],
+      ["tokens", totals.goals === 0 ? "none yet" : `${tokens(totals.total)} total · ${totals.goals} goal(s)`],
+    ];
+    if (permission instanceof InteractivePermission && permission.alwaysAllowed.length > 0) {
+      rows.push(["allowed", `${permission.alwaysAllowed.join(", ")} (this session)`]);
+    }
+    const width = Math.max(...rows.map(([label]) => label.length));
+    for (const [label, value] of rows) out.note(`${style.dim(label.padEnd(width))}  ${value}`);
+  };
+
+  const listModels = async () => {
+    const list = await catalog.load();
+    const width = Math.max(...list.options.map((option) => option.value.length));
+    for (const option of list.options) {
+      const mark = option.value === list.current ? style.cyan("*") : " ";
+      const label = option.value === list.current ? style.bold(option.value) : option.value;
+      out.note(`${mark} ${label.padEnd(width)}  ${style.dim(option.name)}`);
+    }
+  };
+
+  const runCommand = async (name: string, args: string[]) => {
+    out.stopSpinner();
+    if (name === "/exit" || name === "/quit") {
       exiting = true;
       rl.close();
       return;
     }
-    if (text === "/help") {
-      process.stdout.write(
-        "\n[auriga] /exit quit · Ctrl+C twice stops the run or quits when idle · Up/Down recalls history · end a line with \\ for multi-line\n",
-      );
+    if (name === "/help") {
+      out.line();
+      out.line(formatCommands(theme));
+      out.note("Up/Down recalls history · end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
       showPrompt();
+      return;
+    }
+    if (name === "/clear") {
+      out.clearScreen();
+      showPrompt();
+      return;
+    }
+    if (name === "/new") {
+      const id = options.newSession();
+      out.note(`new session ${id}`);
+      showPrompt();
+      return;
+    }
+    if (name === "/model") {
+      const alias = args[0];
+      if (alias === undefined) {
+        await listModels();
+        showPrompt();
+        return;
+      }
+      const list = await catalog.load();
+      if (!list.options.some((option) => option.value === alias)) {
+        out.note(`no model "${alias}" in the catalog; use /model to list them`);
+        showPrompt();
+        return;
+      }
+      deps.model = catalog.make(alias);
+      currentModel = alias;
+      out.note(`model is now ${alias}`);
+      showPrompt();
+      return;
+    }
+    if (name === "/cost") {
+      showCost();
+      showPrompt();
+      return;
+    }
+    if (name === "/status") {
+      showStatus();
+      showPrompt();
+      return;
+    }
+    if (name === "/danger") {
+      const next = Number(args[0]);
+      if (!Number.isInteger(next) || next < 0 || next > 3) {
+        out.note("usage: /danger <0-3>");
+        showPrompt();
+        return;
+      }
+      if (levelControl) {
+        levelControl.setMaxLevel(next as DangerLevel);
+        maxDanger = next as DangerLevel;
+        out.note(`danger ceiling is now D${next}`);
+      } else {
+        out.note("this session's permissions are not level-based; /danger has no effect");
+      }
+      showPrompt();
+      return;
+    }
+    out.note(`unknown command ${name} — /help lists them`);
+    if (findCommand(name) === undefined) out.note("a line starting with / is a command; drop the slash to send it as text");
+    showPrompt();
+  };
+
+  const handleInput = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    const command = parseSlash(text);
+    if (command) {
+      void runCommand(command.name, command.args).catch((err: unknown) => {
+        out.note(err instanceof Error ? err.message : String(err));
+        showPrompt();
+      });
       return;
     }
     remember(text);
@@ -335,15 +540,18 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   rl.on("SIGINT", () => {
     if (activeAbort) {
       if (sigints++ === 0) {
-        process.stdout.write("\n[auriga] press Ctrl+C again to stop the current run\n");
+        out.stopSpinner();
+        out.note("press Ctrl+C again to stop the current run");
         return;
       }
       activeAbort.abort();
-      process.stdout.write("\n[auriga] stopping current run…\n");
+      out.stopSpinner();
+      out.note("stopping current run…");
       return;
     }
     if (sigints++ === 0) {
-      process.stdout.write("\n[auriga] press Ctrl+C again to quit\n");
+      out.stopSpinner();
+      out.note("press Ctrl+C again to quit");
       showPrompt();
       return;
     }
@@ -352,6 +560,12 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   });
   rl.on("line", (line) => {
     sigints = 0;
+    if (pendingAsk) {
+      const answer = pendingAsk;
+      pendingAsk = undefined;
+      answer(line);
+      return;
+    }
     const next = appendInputLine(pendingLines, line);
     if (!next.submit) {
       pendingLines = next.lines;
@@ -365,6 +579,12 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   });
   rl.on("close", () => {
     exiting = true;
+    // Nobody is left to answer: a pending question becomes a refusal.
+    if (pendingAsk) {
+      const answer = pendingAsk;
+      pendingAsk = undefined;
+      answer("n");
+    }
   });
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -377,35 +597,97 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
       if (!goal && steering.length === 0) break;
       if (!goal) goal = steering.splice(0).map((m) => m.content).join("\n");
 
-      let deltaStarted = false;
+      // Model text is rendered a whole line at a time, so a half-written `**bo`
+      // never reaches the screen as markup. One TextRun per message: the deltas
+      // arrive mid-word and mid-fence, so the buffered state has to survive them.
+      const textRun = new TextRun(theme);
+      let sawText = false;
+      const pendingTools = new Map<string, { startedAt: number; before?: string }>();
+      const endText = () => {
+        const rest = textRun.end();
+        if (rest !== "") out.line(rest);
+      };
+      const startText = () => {
+        out.stopSpinner();
+        if (textRun.begin()) out.write(`${style.dim(symbols.bullet)} `);
+      };
+      // A diff or an output body reads as part of the card above it.
+      const inGutter = (text: string) =>
+        text
+          .split("\n")
+          .map((line) => `  ${style.dim(symbols.gutter)} ${line}`)
+          .join("\n");
+
+      const startedAt = Date.now();
       const controller = new AbortController();
       activeAbort = controller;
+      out.startSpinner("thinking");
       try {
-        const term = await runAgentLoop(goal, {
+        const result = await runAgentLoop(goal, {
           ...deps,
           signal: controller.signal,
           getSteeringMessages: async () => steering.splice(0),
           onDelta: (text) => {
-            if (!deltaStarted) {
-              process.stdout.write("\n[model] ");
-              deltaStarted = true;
-            }
-            process.stdout.write(text);
+            sawText = true;
+            startText();
+            out.write(textRun.push(text));
           },
           onToolStart: (call) => {
-            process.stdout.write(`\n[ tool ] → ${call.name}`);
+            endText();
+            out.stopSpinner();
+            const path = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+            const before =
+              editsOneFile(call.name) && path !== undefined ? contentForDiff(cwd, path) : undefined;
+            pendingTools.set(call.id, before === undefined ? { startedAt: Date.now() } : { startedAt: Date.now(), before });
+            out.line(renderToolStart(call, theme));
+            upstreamToolStart?.(call);
           },
-          onToolSettle: (_call, result) => {
-            process.stdout.write(result.ok ? " ✓" : ` ✗ ${result.error ?? ""}`);
-            if (!result.ok) {
-              const hint = permissionHint(result.error ?? "", dangerLevel);
-              if (hint) process.stdout.write(`\n${hint}`);
+          onToolSettle: (call, toolResult) => {
+            const pending = pendingTools.get(call.id);
+            pendingTools.delete(call.id);
+            const elapsedMs = pending === undefined ? 0 : Date.now() - pending.startedAt;
+            out.line(renderToolSettle(call, toolResult, elapsedMs, theme));
+            const path = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+            if (editsOneFile(call.name) && toolResult.ok && pending?.before !== undefined && path !== undefined) {
+              const after = contentForDiff(cwd, path);
+              if (after !== undefined) {
+                const diff = renderDiff(pending.before, after, theme, { context: 2, maxLines: 24 });
+                if (diff.text !== "") out.line(inGutter(diff.text));
+              }
+            } else if (call.name === "run_shell" && toolResult.ok) {
+              // A shell's output is what the user asked for; other tools' output
+              // is summarised on the result line instead of flooding the session.
+              const preview = renderOutputPreview(toolResult.output, theme, 6);
+              if (preview !== "") out.line(preview);
             }
+            if (!toolResult.ok) {
+              const hint = permissionHint(toolResult.error ?? "", maxDanger);
+              if (hint) out.note(hint);
+            }
+            upstreamToolSettle?.(call, toolResult);
+            out.startSpinner("thinking");
           },
         });
-        process.stdout.write(`\n[auriga] ${term.reason} · ${term.turns} turn(s)\n${term.lastOutput}\n`);
+        out.stopSpinner();
+        endText();
+        const summary = [result.reason, `${result.turns} turn(s)`, formatElapsed(Date.now() - startedAt)];
+        if (result.usage) {
+          totals.prompt += result.usage.promptTokens;
+          totals.completion += result.usage.completionTokens;
+          totals.total += result.usage.totalTokens;
+          summary.push(`${tokens(result.usage.totalTokens)} tokens`);
+        }
+        totals.goals += 1;
+        out.line(style.dim(`── ${summary.join(" · ")}`));
+        // Text that streamed is already on screen; anything else (a resume, a
+        // non-streaming adapter, a failure) still has to be shown once.
+        if (!sawText || result.reason !== "completed") {
+          const last = result.lastOutput.trim();
+          if (last !== "") out.line(result.lastOutput);
+        }
         showPrompt();
       } finally {
+        out.stopSpinner();
         activeAbort = null;
         sigints = 0;
       }
@@ -416,13 +698,39 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, usingMock: bo
   }
 }
 
+/** How much of a file is worth reading twice just to draw a diff. */
+const DIFF_MAX_BYTES = 256 * 1024;
+
+/** Tools whose success rewrites one file, so the session can show a gutter diff. */
+function editsOneFile(name: string): boolean {
+  return name === "write_file" || name === "edit_file";
+}
+
+/** The file a write is about to replace, or undefined if unavailable. */
+function contentForDiff(cwd: string, path: string): string | undefined {
+  try {
+    const full = resolve(cwd, path);
+    if (statSync(full).size > DIFF_MAX_BYTES) return undefined;
+    return readFileSync(full, "utf8");
+  } catch {
+    // A new file, a binary, or a path outside the workspace: no diff to show.
+    return undefined;
+  }
+}
+
 const IMPROVE_BUDGET: ImprovementBudget = {
   maxRuns: 20,
   maxTurnsPerRun: 50,
   maxTotalElapsedMs: 5 * 60 * 1000,
 };
 
-async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: MapToolRegistry, usingMock: boolean): Promise<void> {
+/**
+ * The improvement loop (ADR-0008 step ②–⑥) on the `--eval` runner: every A/B
+ * case runs as a child `auriga -p` process, exactly like `--eval`, so a
+ * per-case timeout can kill a runaway run and a repo case works in a real git
+ * worktree. Each side gets its own system prompt through `--prompt-file`.
+ */
+async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -437,12 +745,72 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
     process.exitCode = 2;
     return;
   }
+  // The gate is a person (ADR-0008). Without a terminal to answer in, the loop
+  // would spend the whole A/B budget and then die on the closed prompt, so
+  // refuse before the first model call instead.
+  if (!process.stdin.isTTY) {
+    process.stderr.write(
+      "--improve needs an interactive terminal: a person approves the proposal after the A/B.\n" +
+        "For an unattended run use --eval, which reports pass rate and cost and applies nothing.\n",
+    );
+    process.exitCode = 2;
+    return;
+  }
 
   const prompt = loadPromptFile(args.promptFile);
   const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
   const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
-  const config: SessionConfig = { cwd: args.cwd ?? process.cwd(), maxTurns: args.maxTurns, maxOutputTokens: args.maxOutputTokens };
-  const makeRun = makeEvalRun(model, registry, config);
+  // Absolute: every child runs with -C <its own workspace>, so a relative log
+  // dir would make each child write its event log somewhere else than the place
+  // this process reads it back from.
+  const logDir = resolve(args.logDir ?? join(args.cwd ?? process.cwd(), ".auriga", "improve-logs"));
+  const variantDir = join(logDir, "prompts");
+
+  // The pipeline builds its runs in order — baseline first, then candidate — and
+  // awaits each side before starting the next, so the side recorded here is the
+  // one every progress line below belongs to.
+  let side = "baseline";
+  let variants = 0;
+  const makeRun = (systemPrompt: string): RunCase => {
+    variants += 1;
+    side = variants === 1 ? "baseline" : "candidate";
+    const promptPath = variantPromptPath(variantDir, `${side}-${variants}`, systemPrompt);
+    return buildEvalRun({
+      // This module *is* the built CLI entry, so the child runs the same file.
+      cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
+      logDir,
+      maxTurns: args.maxTurns,
+      // Eval workspaces are disposable worktrees; the default stays D3 so a
+      // case can run the tests it is graded by. The release-prep D1 default is
+      // for interactive use, not the harness.
+      dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
+      ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+      ...(args.compress !== undefined ? { compress: args.compress } : {}),
+      ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      // Absolute: the child runs with -C <workspace>, so a relative prompt path
+      // would resolve inside the case's workspace instead of here.
+      extraArgv: ["--prompt-file", resolve(promptPath)],
+    });
+  };
+
+  const suite: ImprovementSuiteOptions = {
+    ...(args.evalRepo !== undefined ? { repo: { path: args.evalRepo, ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } } : {}),
+    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
+    ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
+    onResult: (r) =>
+      process.stderr.write(
+        `[improve] ${side} ${r.passed ? "PASS" : "FAIL"} ${r.caseName} reason=${r.reason ?? "?"} turns=${r.turns} elapsed=${r.elapsedMs}ms attempts=${r.attempts}` +
+          `${r.timedOut ? " (timed out)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}` +
+          `${r.passRate !== undefined ? ` passRate=${r.passRate}` : ""}\n`,
+      ),
+    onSample: (x) =>
+      process.stderr.write(
+        `[improve]   ${side} ${x.caseName} sample ${x.run}/${x.runs} ${x.passed ? "PASS" : "FAIL"} turns=${x.turns} elapsed=${x.elapsedMs}ms` +
+          `${x.timedOut ? " (timed out)" : ""}${x.usage ? ` tokens=${x.usage.totalTokens}` : ""}\n`,
+      ),
+  };
+
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask: Ask = (question) => new Promise<string>((resolve) => rl.question(question, (answer) => resolve(answer)));
 
@@ -456,6 +824,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
       makeRun,
       reviewer: interactiveReviewer(ask),
       budget: IMPROVE_BUDGET,
+      suite,
     });
 
     if (!result.failure.failed) {
@@ -476,6 +845,18 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, registry: M
       process.stdout.write(`[improve] unchanged\n`);
     }
     process.stdout.write(`[improve] passRateDelta=${result.diff?.passRateDelta ?? "n/a"} turnsDelta=${result.diff?.turnsDelta ?? "n/a"}\n`);
+  } catch (err) {
+    // An exhausted budget is a stop, not a crash: the prompt on disk is
+    // untouched, and the numbers that were collected stay in the logs.
+    if (err instanceof BudgetExceeded) {
+      process.stderr.write(
+        `[improve] budget exhausted: ${err.message}\n` +
+          `[improve] nothing was applied; the prompt at ${args.promptFile} is unchanged. Per-case logs: ${logDir}\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    throw err;
   } finally {
     rl.close();
   }
@@ -539,7 +920,8 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
     logDir,
     maxTurns: args.maxTurns,
-    dangerLevel: resolveDangerLevel(args.dangerLevel),
+    // Same as --improve: the disposable worktree needs D3 to run its tests.
+    dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
@@ -637,6 +1019,13 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
 
+  let hookSettings;
+  try {
+    hookSettings = loadHookSettings();
+  } catch (err) {
+    process.stderr.write(`[hooks] ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+
   let resolved: ModelResolution;
   try {
     resolved = modelSource(args);
@@ -678,6 +1067,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(skills.length > 0 ? { skills } : {}),
       ...(memory ? { memory } : {}),
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
+      ...(hookSettings ? { hookSettings } : {}),
       // Only a configured context window lets the host report usage_update.
       ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
         ? { contextWindowTokens: resolved.contextWindowTokens }
@@ -786,16 +1176,50 @@ async function main(): Promise<void> {
     process.exitCode = report.exitCode;
     return;
   }
+  if (args.command === "auth") {
+    if (args.goal !== "login") {
+      process.stderr.write("Usage: auriga auth login [--model-config <path>]\n");
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      const result = await runAuthLogin({
+        env: process.env,
+        ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+        onAuthorizeUrl: (url) => {
+          process.stderr.write(`Open this URL to log in:\n${url}\n`);
+        },
+      });
+      process.stdout.write(`Logged in as ${result.user.email} (${result.org.slug})\n`);
+      process.stdout.write(`Identity saved to ${result.identityPath}\n`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[auth] ${message}\n`);
+      process.exitCode = err instanceof AuthLoginError ? err.exitCode : 1;
+    }
+    return;
+  }
   if (args.command === "acp") {
     await runAcpCommand(args);
     return;
   }
   if (args.command === "update") {
-    process.stderr.write("auriga update is not available yet (it arrives with H6).\n");
-    process.exitCode = 2;
+    process.exitCode = runUpdateCommand({
+      currentVersion: AURIGA_VERSION,
+      packageRoot: fileURLToPath(new URL("..", import.meta.url)),
+    });
     return;
   }
-  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson) {
+  // With nothing to do, a terminal is a session waiting for its first goal;
+  // anything else (a pipe, --print, an editor) still gets the usage text,
+  // because there is no one there to type.
+  const waitsForGoal =
+    args.command === undefined &&
+    process.stdin.isTTY === true &&
+    !args.nonInteractive &&
+    !args.json &&
+    args.outputFormat !== "json";
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson && !waitsForGoal) {
     printHelp(true);
     process.exitCode = 2;
     return;
@@ -810,11 +1234,19 @@ async function main(): Promise<void> {
   const skills = await loadConfiguredSkills(args, workspaceCwd);
   const agentsMd = (await collectAgentsMd(workspaceCwd)).text;
 
+  // User-level hooks only. A broken settings file is a warning, not a crash:
+  // the run must still work when a hook author makes a typo.
+  let hostHooks: SettingsHooks | undefined;
+  try {
+    hostHooks = new SettingsHooks(loadHookSettings(), { cwd: workspaceCwd });
+    hostHooks.setSession({
+      permissionMode: (args.dangerLevel ?? 0) >= 3 ? "bypassPermissions" : "default",
+    });
+  } catch (err) {
+    process.stderr.write(`[hooks] ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
-  const registry = buildRegistry({
-    ...(skills.length > 0 ? { skills } : {}),
-    ...(memory ? { memory } : {}),
-  });
   let model: ModelAdapter;
   let usingMock: boolean;
   let resolvedSource: ModelResolution;
@@ -834,7 +1266,7 @@ async function main(): Promise<void> {
   }
 
   if (args.improve) {
-    await runImproveCommand(args, model, registry, usingMock);
+    await runImproveCommand(args, model, usingMock);
     return;
   }
 
@@ -858,11 +1290,16 @@ async function main(): Promise<void> {
   }
 
   const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
+  // Only an interactive session may ask for a higher level; a pipe, --print or
+  // an editor keeps the plain policy, so nothing starts prompting a supervisor.
+  const basePermission = new DangerLevelPermission(dangerLevel);
+  const sessionPermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
     maxOutputTokens: args.maxOutputTokens,
     dangerLevel,
+    permission: sessionPermission,
     model,
     systemPrompt: loadPromptFile(args.promptFile).current(),
     ...(agentsMd ? { agentsMd } : {}),
@@ -870,6 +1307,7 @@ async function main(): Promise<void> {
     ...(skills.length > 0 ? { skills } : {}),
     ...(memory ? { memory } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+    ...(hostHooks ? { hostHooks } : {}),
   });
   const { config } = runtime;
   // MCP tools join the session's own registry, so a tool call reaches them the
@@ -882,12 +1320,16 @@ async function main(): Promise<void> {
       registry: runtime.registry,
       executor: runtime.executor,
       config,
+      hooks: runtime.hooks,
+      ...(hostHooks ? { hostHooks } : {}),
     };
     if (args.verify) deps.verifyCommand = args.verify;
     // One source for the event log: --log-file, a stored session, or a new one.
     let sessionId: string | undefined;
+    let transcriptPath: string | undefined;
     if (args.logFile) {
       deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
+      transcriptPath = args.logFile;
     } else if (args.resumeId !== undefined || args.continueLast) {
       const store = new SessionStore({ cwd: config.cwd });
       const id = args.resumeId ?? store.latest()?.sessionId;
@@ -908,6 +1350,7 @@ async function main(): Promise<void> {
         return;
       }
       sessionId = id;
+      transcriptPath = store.pathFor(id);
     } else {
       // Every run is a session: without --log-file it lands in the session
       // directory, so `--resume <id>` and an ACP session/load can pick it up.
@@ -916,11 +1359,22 @@ async function main(): Promise<void> {
         const created = store.create(args.sessionId);
         deps.log = created.log;
         sessionId = created.id;
+        transcriptPath = created.path;
       } catch (err) {
         process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
         process.exitCode = 2;
         return;
       }
+    }
+
+    if (hostHooks) {
+      hostHooks.setSession({
+        ...(sessionId ? { sessionId } : {}),
+        ...(transcriptPath ? { transcriptPath } : {}),
+      });
+      deps.hostHooks = hostHooks;
+      if (sessionId) deps.sessionId = sessionId;
+      if (transcriptPath) deps.transcriptPath = transcriptPath;
     }
 
     // `--output-format stream-json` writes the very payloads an editor receives,
@@ -1020,10 +1474,27 @@ async function main(): Promise<void> {
       return;
     }
 
-    await runInteractive(args.goal, deps, usingMock, dangerLevel);
+    await runInteractive(args.goal, deps, {
+      usingMock,
+      cwd: config.cwd,
+      dangerLevel,
+      resolved: resolvedSource,
+      permission: sessionPermission,
+      sessionId: () => sessionId,
+      newSession: () => {
+        const store = new SessionStore({ cwd: config.cwd });
+        const created = store.create();
+        deps.log = created.log;
+        sessionId = created.id;
+        return created.id;
+      },
+    });
   } finally {
     // The run is over: its MCP children must not outlive the session.
     await closeMcpServers(mcpClients);
+    // Usage reports are fire-and-forget and this process is about to exit;
+    // drain them before the last model call's row is lost.
+    await flushHubUsage();
   }
 }
 

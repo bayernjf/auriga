@@ -1,0 +1,21 @@
+{
+  "id": "auriga",
+  "name": "Auriga",
+  "version": "0.2.1",
+  "description": "A terminal coding agent harness with ACP, lifecycle hooks, MCP tools and an auditable self-improvement loop.",
+  "repository": "https://github.com/bayernjf/auriga",
+  "authors": [
+    "bayernjf"
+  ],
+  "license": "Apache-2.0",
+  "license_url": "https://github.com/bayernjf/auriga/blob/main/LICENSE",
+  "distribution": {
+    "npx": {
+      "package": "@bayjf/auriga@0.2.1",
+      "args": [
+        "acp"
+      ]
+    }
+  },
+  "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/auriga.svg"
+}

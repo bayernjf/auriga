@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadPromptFile, savePromptFile } from "../src/improvement/prompt-store.js";
+import { loadPromptFile, savePromptFile, writePromptVariant } from "../src/improvement/prompt-store.js";
 import { VersionedPrompt } from "../src/improvement/versioned-prompt.js";
 import { SYSTEM_PROMPT } from "../src/session.js";
 
@@ -41,5 +41,18 @@ describe("prompt-store", () => {
     const emptyVersions = join(dir, "empty.json");
     writeFileSync(emptyVersions, '{"versions":[]}', "utf8");
     expect(() => loadPromptFile(emptyVersions)).toThrow(/non-empty array/);
+  });
+
+  it("writes a variant a child process can load as its whole system prompt", () => {
+    // The A/B hands each side its own variant through --prompt-file, so the
+    // file must read back as exactly the prompt that side runs under.
+    const path = join(dir, "nested", "candidate-2.json");
+    const variant = `${SYSTEM_PROMPT}\n\nNever invent tool names.`;
+
+    expect(writePromptVariant(path, variant)).toBe(path);
+
+    const loaded = loadPromptFile(path);
+    expect(loaded.current()).toBe(variant);
+    expect(loaded.history()).toHaveLength(1);
   });
 });

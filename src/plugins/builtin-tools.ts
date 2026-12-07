@@ -1,6 +1,8 @@
 import type { Plugin } from "../plugin/types.js";
+import { editFileTool } from "../tools/builtin/edit-file.js";
 import { readDirTool } from "../tools/builtin/read-dir.js";
 import { readFileTool } from "../tools/builtin/read-file.js";
+import { searchFilesTool } from "../tools/builtin/search-files.js";
 import { writeFileTool } from "../tools/builtin/write-file.js";
 import { runShellTool } from "../tools/builtin/run-shell.js";
 
@@ -10,11 +12,13 @@ import { runShellTool } from "../tools/builtin/run-shell.js";
  */
 export const builtinToolsPlugin: Plugin = {
   name: "builtin-tools",
-  version: "0.1.0",
+  version: "0.2.0",
   register(host) {
     host.registerTool(readDirTool);
     host.registerTool(readFileTool);
+    host.registerTool(searchFilesTool);
     host.registerTool(writeFileTool);
+    host.registerTool(editFileTool);
     host.registerTool(runShellTool);
   },
 };

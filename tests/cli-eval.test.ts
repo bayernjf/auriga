@@ -68,6 +68,16 @@ describe("evalChildArgv", () => {
     expect(argv[argv.length - 2]).toBe("--");
     expect(argv[argv.length - 1]).toBe("--fix the bug");
   });
+
+  it("appends extra flags before the separator, so they never read as a goal", () => {
+    const argv = evalChildArgv(
+      { ...base, extraArgv: ["--prompt-file", "/tmp/variant.json"] },
+      "go",
+      "/ws",
+      "/logs/x.jsonl",
+    );
+    expect(argv.slice(-4)).toEqual(["--prompt-file", "/tmp/variant.json", "--", "go"]);
+  });
 });
 
 describe("readChildRun", () => {

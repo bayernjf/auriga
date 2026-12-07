@@ -6,7 +6,7 @@ import type { EvalJudgement } from "../eval/verdict.js";
 import type { EvalCase } from "../eval/eval-set.js";
 import type { CostPolicy } from "../eval/verdict.js";
 import type { ImprovementBudget } from "../improvement/budget.js";
-import { DefaultImprovementPipeline, type ImprovementPipeline } from "../improvement/pipeline.js";
+import { DefaultImprovementPipeline, type ImprovementPipeline, type ImprovementSuiteOptions } from "../improvement/pipeline.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
 import type { VersionedStrategy } from "../improvement/versioned-strategy.js";
 import { FileEventLog } from "../log/file-event-log.js";
@@ -35,6 +35,8 @@ export interface ImproveOptions {
   pipeline?: ImprovementPipeline;
   /** Cost tolerance for the A/B verdict; defaults to DEFAULT_COST_POLICY. */
   costPolicy?: CostPolicy;
+  /** Suite options for both A/B sides (repo workspace, timeout, retries, sampling). */
+  suite?: ImprovementSuiteOptions;
 }
 
 export interface ImproveResult {
@@ -76,6 +78,7 @@ export async function runImprove(options: ImproveOptions): Promise<ImproveResult
     prompt: options.prompt,
     ...(options.strategy !== undefined ? { strategy: options.strategy } : {}),
     ...(options.costPolicy !== undefined ? { costPolicy: options.costPolicy } : {}),
+    ...(options.suite !== undefined ? { suite: options.suite } : {}),
   });
 
   const result: ImproveResult = {

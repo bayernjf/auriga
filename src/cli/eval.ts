@@ -39,6 +39,11 @@ export interface EvalRunOptions {
   compress?: number;
   modelConfig?: string;
   nodeBin?: string;
+  /**
+   * Extra flags for every child, appended before the `--` separator. The A/B of
+   * `--improve` uses it to hand each side its own prompt variant.
+   */
+  extraArgv?: string[];
 }
 
 /** Child argv for one case; exported so the wiring is unit-testable. */
@@ -58,6 +63,7 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  if (opts.extraArgv) argv.push(...opts.extraArgv);
   // A goal may start with a dash; the separator keeps it out of option parsing.
   argv.push("--", goal);
   return argv;
@@ -113,6 +119,9 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
     const started = Date.now();
     const child = spawn(opts.nodeBin ?? process.execPath, evalChildArgv(opts, goal, workspace, logFile), {
       stdio: ["ignore", "pipe", "pipe"],
+      // The child is still a normal CLI session, but its spend belongs to the
+      // eval feature, not to interactive chat.
+      env: { ...process.env, AURIGA_USAGE_FEATURE: "eval" },
     });
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => {

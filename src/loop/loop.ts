@@ -10,6 +10,7 @@ import { RepeatLoopDetector } from "./loop-detector.js";
 import { describeError } from "./errors.js";
 import { InMemoryEventLog, type EventLog } from "../log/event-log.js";
 import type { Hook, RunContext, TurnContext } from "../plugin/types.js";
+import type { HostHooks } from "../host/hooks/types.js";
 import { runAfterRun, runAfterTurn, runBeforeRun, runBeforeTurn } from "../plugin/hooks.js";
 
 export interface LoopDeps {
@@ -26,15 +27,23 @@ export interface LoopDeps {
   getSteeringMessages?: () => Promise<Message[]>;
   /** Append-only event log; defaults to an in-memory log (M3). */
   log?: EventLog;
-  /** Lifecycle hooks (ADR-0005); optional, called around the run and each turn. */
+  /** Plugin lifecycle hooks (ADR-0005); optional, called around the run and each turn. */
   hooks?: Hook[];
+  /** Host lifecycle hooks from `~/.auriga/settings.json`. */
+  hostHooks?: HostHooks;
+  /** Run log id; defaults to a fresh UUID (the settings hooks report it). */
+  sessionId?: string;
+  /** Run log path, if the caller writes one. */
+  transcriptPath?: string;
+  /** A resumed run reports `resume` to SessionStart. */
+  resumed?: boolean;
   /** Streamed text delta from the model (CLI live output; optional). */
   onDelta?: (text: string) => void;
   /** Tool-call echo: emitted just before a tool runs (CLI presentation; optional). */
   onToolStart?: (call: ToolCall) => void;
   /** Tool-call echo: emitted after a tool settles (CLI presentation; optional). */
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
-  /** Verify command run after each successful write_file (Aider reflected_message). */
+  /** Verify command run after each successful write_file or edit_file (Aider reflected_message). */
   verifyCommand?: string;
 }
 
@@ -42,7 +51,7 @@ export interface LoopDeps {
 export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termination> {
   const log = deps.log ?? new InMemoryEventLog();
   log.append({ type: "goal", message: { role: "user", content: goal } });
-  return driveLoop(log, deps);
+  return driveLoop(log, deps, goal);
 }
 
 /** Resume an interrupted session: reconcile unsettled effects, then drive on. */
@@ -55,7 +64,7 @@ export async function resumeAgentLoop(deps: LoopDeps, goal?: string): Promise<Te
   // A resumed session may also carry a new goal (H3-2): the unfinished tool
   // calls settle first, then the new request joins the same conversation.
   if (goal !== undefined) log.append({ type: "goal", message: { role: "user", content: goal } });
-  return driveLoop(log, deps);
+  return driveLoop(log, { ...deps, resumed: true }, goal);
 }
 
 /** Re-run unsettled tool intents so every effect is settled before continuing (M4-3). */
@@ -117,8 +126,14 @@ function sizeLabel(bytes: number): string {
 }
 
 /** Stateless driver over the event log; the turn count restores from the log. */
-async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
-  const sessionId = randomUUID();
+async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string): Promise<Termination> {
+  const sessionId = deps.sessionId ?? randomUUID();
+  const hookInfo = {
+    sessionId,
+    transcriptPath: deps.transcriptPath ?? "",
+    cwd: deps.config.cwd,
+    permissionMode: "default",
+  };
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
   const ctx: ToolContext = deps.signal
     ? { cwd: deps.config.cwd, signal: deps.signal }
@@ -130,6 +145,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   const hooks = deps.hooks ?? [];
   const runCtx: RunContext = { config: deps.config };
 
+  await deps.hostHooks?.sessionStart?.({ ...hookInfo, resumed: deps.resumed ?? false });
   await runBeforeRun(hooks, runCtx);
 
   let usageTotal: TokenUsage | undefined;
@@ -137,9 +153,23 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
   const terminate = async (term: Termination): Promise<Termination> => {
     const final: Termination = usageTotal ? { ...term, usage: usageTotal } : term;
     log.append({ type: "termination", term: final });
+    // The Stop hook is informational in this release: its `block` decision is
+    // surfaced by the runner, but it does not silently re-enter the loop.
+    await deps.hostHooks?.stop?.(hookInfo, final);
     await runAfterRun(hooks, runCtx, final);
     return final;
   };
+
+  if (initialPrompt !== undefined) {
+    const submitted = await deps.hostHooks?.userPromptSubmit?.(hookInfo, initialPrompt);
+    if (submitted?.block) {
+      return await terminate({
+        reason: "error",
+        turns: 0,
+        lastOutput: submitted.reason ?? "prompt blocked by UserPromptSubmit hook",
+      });
+    }
+  }
 
   while (true) {
     if (deps.signal?.aborted) {
@@ -196,7 +226,17 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
     if (calls.length === 0) {
       const steering = await deps.getSteeringMessages?.();
       if (steering && steering.length > 0) {
-        for (const s of steering) log.append({ type: "steering", message: s });
+        for (const s of steering) {
+          const submitted = await deps.hostHooks?.userPromptSubmit?.(hookInfo, s.content);
+          if (submitted?.block) {
+            return await terminate({
+              reason: "error",
+              turns,
+              lastOutput: submitted.reason ?? "steering prompt blocked by UserPromptSubmit hook",
+            });
+          }
+          log.append({ type: "steering", message: s });
+        }
         continue;
       }
       return await terminate({ reason: "completed", turns, lastOutput: msg.content });
@@ -252,10 +292,11 @@ async function driveLoop(log: EventLog, deps: LoopDeps): Promise<Termination> {
       });
     }
 
-    // Verify-on-edit (Aider reflected_message): after a successful write, run the
-    // configured verify command and feed its outcome back so the agent sees the
-    // lint/test result instead of having to remember to run it.
-    if (deps.verifyCommand && call.name === "write_file" && result.ok) {
+    // Verify-on-edit (Aider reflected_message): after a successful write or
+    // in-place edit, run the configured verify command and feed its outcome back
+    // so the agent sees the lint/test result instead of having to remember it.
+    const rewroteAFile = call.name === "write_file" || call.name === "edit_file";
+    if (deps.verifyCommand && rewroteAFile && result.ok) {
       const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
       log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
     }

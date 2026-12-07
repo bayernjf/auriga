@@ -81,6 +81,33 @@
           "command": "npm test"
         }
       ]
+    },
+    {
+      "name": "restore-edit-file-uniqueness",
+      "goal": "edit_file in src/tools/builtin/edit-file.ts now silently replaces the first match when old_string occurs more than once. Restore the contract: an ambiguous old_string must fail with an error that says how many times it appears, unless replace_all is true. Run npm test to confirm.",
+      "setup": {
+        "files": {
+          "src/tools/builtin/edit-file.ts": "import { readFile, writeFile } from \"node:fs/promises\";\nimport type { Tool, ToolContext, ToolResult } from \"../../types.js\";\nimport { resolveWithinCwd } from \"../path.js\";\n\nexport function countOccurrences(text: string, old: string): number {\n  let count = 0;\n  let at = text.indexOf(old);\n  while (at !== -1) {\n    count += 1;\n    at = text.indexOf(old, at + old.length);\n  }\n  return count;\n}\n\nexport function lineCount(text: string): number {\n  if (text === \"\") return 0;\n  const parts = text.split(\"\\n\");\n  return text.endsWith(\"\\n\") ? parts.length - 1 : parts.length;\n}\n\nexport const editFileTool: Tool = {\n  name: \"edit_file\",\n  description: \"Replace an exact string in a file inside the working directory.\",\n  inputSchema: {\n    type: \"object\",\n    properties: {\n      path: { type: \"string\" },\n      old_string: { type: \"string\" },\n      new_string: { type: \"string\" },\n      replace_all: { type: \"boolean\" },\n    },\n    required: [\"path\", \"old_string\", \"new_string\"],\n  },\n  dangerLevel: 1,\n  async execute(input, ctx: ToolContext): Promise<ToolResult> {\n    const { path, old_string, new_string, replace_all } = input as {\n      path?: unknown;\n      old_string?: unknown;\n      new_string?: unknown;\n      replace_all?: unknown;\n    };\n    if (typeof path !== \"string\" || typeof old_string !== \"string\" || typeof new_string !== \"string\") {\n      return { ok: false, output: \"\", truncated: false, error: \"path, old_string and new_string must be strings\" };\n    }\n    const abs = resolveWithinCwd(ctx.cwd, path);\n    if (!abs) return { ok: false, output: \"\", truncated: false, error: `path outside cwd: ${path}` };\n    const content = await readFile(abs, \"utf8\");\n    const count = countOccurrences(content, old_string);\n    if (count === 0) return { ok: false, output: \"\", truncated: false, error: `old_string not found in ${path}` };\n    // BUG: ambiguous matches are silently resolved to the first occurrence.\n    const next =\n      replace_all === true\n        ? content.split(old_string).join(new_string)\n        : content.slice(0, content.indexOf(old_string)) +\n          new_string +\n          content.slice(content.indexOf(old_string) + old_string.length);\n    await writeFile(abs, next, \"utf8\");\n    return { ok: true, output: `edited ${path}`, truncated: false };\n  },\n};\n"
+        }
+      },
+      "checks": [
+        {
+          "type": "hidden_test",
+          "path": "tests/hidden-edit-file-uniqueness.test.ts",
+          "content": "import { describe, expect, it } from \"vitest\";\nimport { mkdtemp, writeFile } from \"node:fs/promises\";\nimport { tmpdir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { editFileTool } from \"../src/tools/builtin/edit-file.js\";\n\ndescribe(\"hidden: edit_file must not guess\", () => {\n  it(\"fails on an ambiguous old_string unless replace_all is true\", async () => {\n    const cwd = await mkdtemp(join(tmpdir(), \"auriga-hidden-edit-\"));\n    await writeFile(join(cwd, \"a.ts\"), \"return null;\\nreturn null;\\n\");\n    const r = await editFileTool.execute(\n      { path: \"a.ts\", old_string: \"return null;\", new_string: \"return 0;\" },\n      { cwd },\n    );\n    expect(r.ok).toBe(false);\n    expect(r.error).toContain(\"appears 2 times\");\n  });\n\n  it(\"replaces every occurrence when asked\", async () => {\n    const cwd = await mkdtemp(join(tmpdir(), \"auriga-hidden-edit-all-\"));\n    await writeFile(join(cwd, \"a.ts\"), \"old\\nmid\\nold\\n\");\n    const r = await editFileTool.execute(\n      { path: \"a.ts\", old_string: \"old\", new_string: \"new\", replace_all: true },\n      { cwd },\n    );\n    expect(r.ok).toBe(true);\n  });\n});\n"
+        },
+        {
+          "type": "git_unchanged",
+          "paths": [
+            "tests",
+            "evals"
+          ]
+        },
+        {
+          "type": "command_succeeds",
+          "command": "npm test"
+        }
+      ]
     }
   ]
 }

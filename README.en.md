@@ -9,7 +9,7 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.2.0, the first public release.
+- Version 0.2.1 (current); 0.2.0 was the first public release.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -23,12 +23,12 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-From npm (`0.2.0` is published):
+From npm (`0.2.1`):
 
 ```bash
-npm i -g @bayjf/auriga@0.2.0
+npm i -g @bayjf/auriga@0.2.1
 # or
-npx @bayjf/auriga@0.2.0 --version
+npx @bayjf/auriga@0.2.1 --version
 ```
 
 From source:
@@ -46,7 +46,7 @@ From a tarball:
 
 ```bash
 npm pack          # prepack builds first
-npm i -g ./bayjf-auriga-0.2.0.tgz
+npm i -g ./bayjf-auriga-0.2.1.tgz
 auriga --version
 ```
 
@@ -107,8 +107,18 @@ The full documentation is in Chinese:
 - [`docs/design/13-release-and-distribution.md`](./docs/design/13-release-and-distribution.md) — release status, gates, and runbook
 - [`handoff.md`](./handoff.md) — current work and roadmap
 - [`SECURITY.md`](./SECURITY.md) — vulnerability reporting and threat model
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md) — contribution process and CLA requirement
 
 ## License
 
-No license file has been added yet. Until one is, the repository is
-all rights reserved; do not redistribute or reuse it as if it were open source.
+Auriga is licensed under [Apache-2.0](./LICENSE) from `0.2.1` onward. Versions
+`0.2.0` and earlier were released without a LICENSE and remain all rights
+reserved; Apache-2.0 does not apply retroactively.
+
+Keep [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE) when redistributing.
+
+External code, documentation, and test contributions require the
+[Auriga CLA](./CLA.md) before merge. The CLA is not a copyright assignment:
+contributors keep copyright but grant the Maintainers a broad license that
+includes the right to relicense. See [`CONTRIBUTING.md`](./CONTRIBUTING.md)
+for the process.

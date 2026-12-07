@@ -22,4 +22,17 @@ export class DangerLevelPermission implements Permission {
       reason: `tool "${tool.name}" requires danger level ${level}, but the allowed maximum is ${this.maxLevel}`,
     };
   }
+
+  /** The ceiling in force; a session may report it in its status line. */
+  get ceiling(): DangerLevel {
+    return this.maxLevel;
+  }
+
+  /**
+   * Change the ceiling mid-session. The executor holds this object, so a live
+   * `/danger` takes effect on the next call instead of needing a restart.
+   */
+  setMaxLevel(level: DangerLevel): void {
+    this.maxLevel = level;
+  }
 }

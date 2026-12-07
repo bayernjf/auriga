@@ -12,6 +12,8 @@ import type { EventLog } from "../../log/event-log.js";
 import { runAgentLoop } from "../../loop/loop.js";
 import { DangerLevelPermission } from "../../permission/danger-level.js";
 import { buildRuntime } from "../runtime.js";
+import { SettingsHooks } from "../hooks/settings-hooks.js";
+import type { HookSettings } from "../hooks/types.js";
 import type { Runtime } from "../runtime.js";
 import { hostEventFor, tapLog } from "../stream.js";
 import { updateFor } from "../update.js";
@@ -70,6 +72,8 @@ export interface AcpOptions {
   mcpServers?: McpServerEntry[];
   /** Context window of the model; `usage_update` is only sent when it is known. */
   contextWindowTokens?: number;
+  /** User-level hooks (`~/.auriga/settings.json`); absent disables them. */
+  hookSettings?: HookSettings;
 }
 
 /** What a session picks up from its workspace, before any client prompt. */
@@ -273,6 +277,8 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           executor: session.runtime.executor,
           config: { ...session.runtime.config, maxTurns: turnsBefore + options.maxTurns },
           log: stream.log,
+          hooks: session.runtime.hooks,
+          ...(session.runtime.hostHooks ? { hostHooks: session.runtime.hostHooks } : {}),
           onDelta: stream.onDelta,
           signal: abort.signal,
         });
@@ -454,6 +460,9 @@ function sessionRuntime(
   }
   const skills = [...byName.values()];
   const host = [options.appendSystemPrompt, appended].filter((part): part is string => !!part).join("\n\n");
+  const hostHooks = options.hookSettings
+    ? new SettingsHooks(options.hookSettings, { cwd, state: { sessionId } })
+    : undefined;
   return buildRuntime({
     cwd,
     maxTurns: options.maxTurns,
@@ -468,6 +477,7 @@ function sessionRuntime(
     ...(host ? { appendSystemPrompt: host } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(options.memory ? { memory: options.memory } : {}),
+    ...(hostHooks ? { hostHooks } : {}),
   });
 }
 

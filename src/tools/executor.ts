@@ -1,4 +1,5 @@
 import type { Permission, ToolCall, ToolContext, ToolResult } from "../types.js";
+import type { HostHooks } from "../host/hooks/types.js";
 import type { ToolRegistry } from "./registry.js";
 
 export interface ToolExecutor {
@@ -15,11 +16,18 @@ export class DefaultToolExecutor implements ToolExecutor {
   private registry: ToolRegistry;
   private maxOutputTokens: number;
   private permission: Permission | undefined;
+  private hostHooks: HostHooks | undefined;
 
-  constructor(registry: ToolRegistry, maxOutputTokens: number, permission?: Permission) {
+  constructor(
+    registry: ToolRegistry,
+    maxOutputTokens: number,
+    permission?: Permission,
+    hostHooks?: HostHooks,
+  ) {
     this.registry = registry;
     this.maxOutputTokens = maxOutputTokens;
     this.permission = permission;
+    this.hostHooks = hostHooks;
   }
 
   async run(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
@@ -27,23 +35,56 @@ export class DefaultToolExecutor implements ToolExecutor {
     if (!tool) {
       return { ok: false, output: "", truncated: false, error: `unknown tool: ${call.name}` };
     }
-    if (this.permission) {
+
+    const hookInfo = { sessionId: "", transcriptPath: "", cwd: ctx.cwd, permissionMode: "default" };
+    const pre = await this.hostHooks?.preToolUse?.(hookInfo, tool, call);
+    if (pre?.decision === "deny") {
+      return {
+        ok: false,
+        output: "",
+        truncated: false,
+        error: pre.reason ?? `tool "${call.name}" denied by PreToolUse hook`,
+      };
+    }
+
+    // A PreToolUse allow is an explicit user-level decision and skips the
+    // danger-level gate; without one the normal permission chain applies.
+    if (this.permission && pre?.decision !== "allow") {
       const decision = await this.permission.check(tool, call, ctx);
       if (!decision.allowed) {
-        return {
-          ok: false,
-          output: "",
-          truncated: false,
-          error: decision.reason ?? `tool "${call.name}" denied by permission`,
-        };
+        const requested = await this.hostHooks?.permissionRequest?.(
+          hookInfo,
+          tool,
+          call,
+          decision.reason ?? "permission denied",
+        );
+        if (requested?.decision === "allow") {
+          // The hook is the approval surface; fall through to execution.
+        } else if (requested?.decision === "deny") {
+          return {
+            ok: false,
+            output: "",
+            truncated: false,
+            error: requested.reason ?? decision.reason ?? `tool "${call.name}" denied by permission hook`,
+          };
+        } else {
+          return {
+            ok: false,
+            output: "",
+            truncated: false,
+            error: decision.reason ?? `tool "${call.name}" denied by permission`,
+          };
+        }
       }
     }
+
     const raw = await tool.execute(call.arguments, ctx);
     const { output, truncated } = truncateOutput(raw.output, this.maxOutputTokens);
     const result: ToolResult = { ok: raw.ok, output, truncated: raw.truncated || truncated };
     if (raw.error !== undefined) {
       result.error = raw.error;
     }
+    await this.hostHooks?.postToolUse?.(hookInfo, tool, call, result);
     return result;
   }
 }

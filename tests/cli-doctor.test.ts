@@ -121,12 +121,12 @@ describe("auriga doctor", () => {
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 
-  it("does not treat update as a goal", async () => {
+  it("runs update instead of treating it as a goal", async () => {
     const home = tempDir();
     const ws = tempDir();
     const res = await runCli(["update"], isolatedEnv(home, HUB_ENV), ws);
-    expect(res.code).toBe(2);
-    expect(res.stderr).toContain("auriga update is not available yet");
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("source checkout");
   }, 60_000);
 
   it("serves acp over stdio instead of treating it as a goal", async () => {
