@@ -50,6 +50,8 @@ import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
 import { buildRuntime } from "./host/runtime.js";
+import { loadHookSettings } from "./host/hooks/settings.js";
+import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
@@ -1011,6 +1013,13 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
 
+  let hookSettings;
+  try {
+    hookSettings = loadHookSettings();
+  } catch (err) {
+    process.stderr.write(`[hooks] ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+
   let resolved: ModelResolution;
   try {
     resolved = modelSource(args);
@@ -1052,6 +1061,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(skills.length > 0 ? { skills } : {}),
       ...(memory ? { memory } : {}),
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
+      ...(hookSettings ? { hookSettings } : {}),
       // Only a configured context window lets the host report usage_update.
       ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
         ? { contextWindowTokens: resolved.contextWindowTokens }
@@ -1216,6 +1226,18 @@ async function main(): Promise<void> {
   const skills = await loadConfiguredSkills(args, workspaceCwd);
   const agentsMd = (await collectAgentsMd(workspaceCwd)).text;
 
+  // User-level hooks only. A broken settings file is a warning, not a crash:
+  // the run must still work when a hook author makes a typo.
+  let hostHooks: SettingsHooks | undefined;
+  try {
+    hostHooks = new SettingsHooks(loadHookSettings(), { cwd: workspaceCwd });
+    hostHooks.setSession({
+      permissionMode: (args.dangerLevel ?? 0) >= 3 ? "bypassPermissions" : "default",
+    });
+  } catch (err) {
+    process.stderr.write(`[hooks] ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+
   const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
   let model: ModelAdapter;
   let usingMock: boolean;
@@ -1277,6 +1299,7 @@ async function main(): Promise<void> {
     ...(skills.length > 0 ? { skills } : {}),
     ...(memory ? { memory } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+    ...(hostHooks ? { hostHooks } : {}),
   });
   const { config } = runtime;
   // MCP tools join the session's own registry, so a tool call reaches them the
@@ -1289,12 +1312,16 @@ async function main(): Promise<void> {
       registry: runtime.registry,
       executor: runtime.executor,
       config,
+      hooks: runtime.hooks,
+      ...(hostHooks ? { hostHooks } : {}),
     };
     if (args.verify) deps.verifyCommand = args.verify;
     // One source for the event log: --log-file, a stored session, or a new one.
     let sessionId: string | undefined;
+    let transcriptPath: string | undefined;
     if (args.logFile) {
       deps.log = args.resume ? FileEventLog.load(args.logFile) : FileEventLog.create(args.logFile);
+      transcriptPath = args.logFile;
     } else if (args.resumeId !== undefined || args.continueLast) {
       const store = new SessionStore({ cwd: config.cwd });
       const id = args.resumeId ?? store.latest()?.sessionId;
@@ -1315,6 +1342,7 @@ async function main(): Promise<void> {
         return;
       }
       sessionId = id;
+      transcriptPath = store.pathFor(id);
     } else {
       // Every run is a session: without --log-file it lands in the session
       // directory, so `--resume <id>` and an ACP session/load can pick it up.
@@ -1323,11 +1351,22 @@ async function main(): Promise<void> {
         const created = store.create(args.sessionId);
         deps.log = created.log;
         sessionId = created.id;
+        transcriptPath = created.path;
       } catch (err) {
         process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
         process.exitCode = 2;
         return;
       }
+    }
+
+    if (hostHooks) {
+      hostHooks.setSession({
+        ...(sessionId ? { sessionId } : {}),
+        ...(transcriptPath ? { transcriptPath } : {}),
+      });
+      deps.hostHooks = hostHooks;
+      if (sessionId) deps.sessionId = sessionId;
+      if (transcriptPath) deps.transcriptPath = transcriptPath;
     }
 
     // `--output-format stream-json` writes the very payloads an editor receives,
