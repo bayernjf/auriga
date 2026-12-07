@@ -57,6 +57,7 @@ import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
+import { runUpdateCommand } from "./cli/update.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { InteractivePermission } from "./permission/ask.js";
@@ -85,6 +86,7 @@ Usage:
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
+  auriga update
 
 Run:
   -p, --print              Non-interactive; stdout is only the result
@@ -1198,8 +1200,10 @@ async function main(): Promise<void> {
     return;
   }
   if (args.command === "update") {
-    process.stderr.write("auriga update is not available yet (it arrives with H6).\n");
-    process.exitCode = 2;
+    process.exitCode = runUpdateCommand({
+      currentVersion: AURIGA_VERSION,
+      packageRoot: fileURLToPath(new URL("..", import.meta.url)),
+    });
     return;
   }
   // With nothing to do, a terminal is a session waiting for its first goal;
