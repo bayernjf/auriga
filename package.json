@@ -1,6 +1,6 @@
 {
   "name": "@bayjf/auriga",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Self-owned agent harness (Auriga): model + tool loop + terminal/filesystem execution engine.",
   "type": "module",
   "engines": {
@@ -47,13 +47,13 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@bayjf/model-kit": "^0.5.0",
     "@types/node": "^22.10.5",
     "typescript": "^5.7.2",
     "vitest": "^2.1.9"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
+    "@bayjf/model-kit": "^0.5.0",
     "zod": "^4.6.7"
   },
   "license": "Apache-2.0"
