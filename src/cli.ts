@@ -223,6 +223,17 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
     if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
     const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
     if (feature) kitConfig.feature = feature;
+    // The kit swallows report failures by design so billing never breaks a run.
+    // Without an observer the swallow is total: a wrong feature label or a
+    // revoked token would drop a whole session's accounting with no trace,
+    // which is exactly how loom ran for two rounds reporting nothing.
+    kitConfig.onUsageReportError = reason => {
+      const status = /HTTP (\d{3})/.exec(reason)?.[1];
+      const rejected = status !== undefined && status.startsWith("4");
+      process.stderr.write(
+        `[auriga] ${rejected ? "usage report REJECTED" : "usage report failed"}: ${reason}\n`,
+      );
+    };
     return new ModelKitAdapter(kitConfig);
   }
 
