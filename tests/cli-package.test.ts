@@ -35,6 +35,15 @@ describe("installed package shape", () => {
     rmSync(home, { recursive: true, force: true });
   });
 
+  it("declares model-kit as a runtime dependency", () => {
+    const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkg.dependencies?.["@bayjf/model-kit"]).toBeTruthy();
+    expect(pkg.devDependencies?.["@bayjf/model-kit"]).toBeUndefined();
+  });
+
   it("prints its version without the repository files", async () => {
     const res = await runCli(["--version"], isolatedEnv(home), pkgDir, entry);
     expect(res.code).toBe(0);

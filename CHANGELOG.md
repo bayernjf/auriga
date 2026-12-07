@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-07
+
+### Fixed
+
+- Ship `@bayjf/model-kit` as a runtime dependency. The `0.2.1` tarball left it
+  in `devDependencies`, so a clean `npx @bayjf/auriga@0.2.1 --version` failed
+  with `ERR_MODULE_NOT_FOUND` from `dist/cli/auth.js`. `0.2.1` is deprecated;
+  use `0.2.2`.
+
 ## [0.2.1] - 2026-12-07
 
 ### Added

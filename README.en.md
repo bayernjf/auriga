@@ -9,7 +9,7 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.2.1 (current); 0.2.0 was the first public release.
+- Version 0.2.2 (current patch); 0.2.0 was the first public release. 0.2.1 is deprecated because its tarball omitted a runtime dependency.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -23,12 +23,12 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-From npm (`0.2.1`):
+From npm (`0.2.2`):
 
 ```bash
-npm i -g @bayjf/auriga@0.2.1
+npm i -g @bayjf/auriga@0.2.2
 # or
-npx @bayjf/auriga@0.2.1 --version
+npx @bayjf/auriga@0.2.2 --version
 ```
 
 From source:
@@ -46,7 +46,7 @@ From a tarball:
 
 ```bash
 npm pack          # prepack builds first
-npm i -g ./bayjf-auriga-0.2.1.tgz
+npm i -g ./bayjf-auriga-0.2.2.tgz
 auriga --version
 ```
 
