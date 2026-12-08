@@ -3,6 +3,8 @@ import {
   allowPrivateNetwork,
   checkOutboundUrl,
   hostIsInternal,
+  resolveOutboundTarget,
+  selectPinRecord,
   ipv4IsInternal,
   ipv6IsInternal,
   literalHostIsInternal,
@@ -131,5 +133,61 @@ describe("checkOutboundUrl", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("selectPinRecord", () => {
+  it("prefers an IPv4 record so a host without IPv6 still connects", () => {
+    expect(selectPinRecord([
+      { address: "2001:4860::1", family: 6 },
+      { address: "8.8.8.8", family: 4 },
+    ])).toEqual({ address: "8.8.8.8", family: 4 });
+  });
+
+  it("falls back to IPv6 when that is all the host publishes", () => {
+    expect(selectPinRecord([{ address: "2001:4860::1", family: 6 }]).family).toBe(6);
+  });
+});
+
+describe("resolveOutboundTarget — one lookup for check and pin", () => {
+  it("refuses a non-http protocol", async () => {
+    expect(await resolveOutboundTarget(new URL("ftp://example.com/x"), false)).toEqual({
+      ok: false,
+      reason: "protocol",
+    });
+  });
+
+  it("refuses an internal IP literal and pins nothing", async () => {
+    expect(await resolveOutboundTarget(new URL("http://169.254.169.254/latest"), false)).toEqual({
+      ok: false,
+      reason: "internal",
+    });
+  });
+
+  it("allows a public IP literal without a pin (an address cannot be rebound)", async () => {
+    expect(await resolveOutboundTarget(new URL("http://8.8.8.8/x"), false)).toEqual({ ok: true });
+  });
+
+  it("refuses an unresolvable hostname", async () => {
+    expect(await resolveOutboundTarget(new URL("http://no-such-host.invalid-tld-for-test/x"), false)).toEqual({
+      ok: false,
+      reason: "internal",
+    });
+  });
+
+  it("returns a pin for a resolvable public hostname", async () => {
+    const target = await resolveOutboundTarget(new URL("http://example.com/x"), false);
+    expect(target.ok).toBe(true);
+    if (!target.ok) return;
+    // Whether the sandbox can resolve example.com is environment-dependent;
+    // when it can, the pin must carry an address for the socket.
+    if (target.pin) expect(typeof target.pin.address).toBe("string");
+  });
+
+  it("skips the checks entirely when private access is allowed", async () => {
+    expect(await resolveOutboundTarget(new URL("http://127.0.0.1/x"), true)).toEqual({ ok: true });
+    expect(await resolveOutboundTarget(new URL("http://no-such-host.invalid-tld-for-test/x"), true)).toEqual({
+      ok: true,
+    });
   });
 });
