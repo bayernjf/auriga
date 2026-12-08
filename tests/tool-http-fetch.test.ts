@@ -67,7 +67,7 @@ const ctx: ToolContext = { cwd: "/tmp" };
 
 describe("http_fetch — real requests", () => {
   it("fetches a body and reports status plus content type", async () => {
-    const result = await httpFetchTool.execute({ url: `${base}/text` }, ctx);
+    const result = await httpFetchTool.execute({ url: `${base}/text`, allowPrivate: true }, ctx);
     expect(result.ok).toBe(true);
     const payload = JSON.parse(result.output) as { status: number; body: string; contentType: string };
     expect(payload.status).toBe(200);
@@ -77,7 +77,7 @@ describe("http_fetch — real requests", () => {
 
   it("sends a method, body and headers", async () => {
     const result = await httpFetchTool.execute(
-      { url: `${base}/echo`, method: "POST", body: "payload", headers: { "x-probe": "on" } },
+      { url: `${base}/echo`, method: "POST", body: "payload", headers: { "x-probe": "on" }, allowPrivate: true },
       ctx,
     );
     const payload = JSON.parse(result.output) as { body: string };
@@ -88,7 +88,7 @@ describe("http_fetch — real requests", () => {
   });
 
   it("does not follow a redirect, reports the location instead", async () => {
-    const result = await httpFetchTool.execute({ url: `${base}/redirect` }, ctx);
+    const result = await httpFetchTool.execute({ url: `${base}/redirect`, allowPrivate: true }, ctx);
     const payload = JSON.parse(result.output) as { status: number; redirect: boolean; location: string; body: string };
     expect(payload.status).toBe(302);
     expect(payload.redirect).toBe(true);
@@ -97,14 +97,14 @@ describe("http_fetch — real requests", () => {
   });
 
   it("caps the body while reading and says so", async () => {
-    const result = await httpFetchTool.execute({ url: `${base}/big`, maxBodyChars: 50 }, ctx);
+    const result = await httpFetchTool.execute({ url: `${base}/big`, maxBodyChars: 50, allowPrivate: true }, ctx);
     const payload = JSON.parse(result.output) as { body: string; bodyTruncated: boolean };
     expect(payload.body.length).toBe(50);
     expect(payload.bodyTruncated).toBe(true);
   });
 
   it("times out instead of hanging", async () => {
-    const result = await httpFetchTool.execute({ url: `${base}/hang`, timeoutMs: 300 }, ctx);
+    const result = await httpFetchTool.execute({ url: `${base}/hang`, timeoutMs: 300, allowPrivate: true }, ctx);
     expect(result.ok).toBe(false);
     expect(result.error).toContain("timed out");
   });
@@ -130,9 +130,36 @@ describe("http_fetch — refusals before any socket", () => {
   });
 
   it("refuses non-string header values", async () => {
-    const result = await httpFetchTool.execute({ url: `${base}/text`, headers: { "x-num": 1 } }, ctx);
+    const result = await httpFetchTool.execute({ url: `${base}/text`, headers: { "x-num": 1 }, allowPrivate: true }, ctx);
     expect(result.ok).toBe(false);
     expect(result.error).toContain("must be a string");
+  });
+});
+
+describe("http_fetch — internal targets refused by default", () => {
+  it("refuses a loopback target unless allowPrivate is set", async () => {
+    const result = await httpFetchTool.execute({ url: `${base}/text` }, ctx);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("internal or private address");
+  });
+
+  it("refuses a decimal-encoded loopback address", async () => {
+    // 2130706433 is 127.0.0.1 spelled without dots.
+    const result = await httpFetchTool.execute({ url: "http://2130706433/text" }, ctx);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("internal or private address");
+  });
+
+  it("refuses a wildcard-DNS host that encodes an IP", async () => {
+    const result = await httpFetchTool.execute({ url: "http://127.0.0.1.nip.io/text" }, ctx);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("internal or private address");
+  });
+
+  it("rejects a non-boolean allowPrivate", async () => {
+    const result = await httpFetchTool.execute({ url: `${base}/text`, allowPrivate: "yes" }, ctx);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("allowPrivate must be a boolean");
   });
 });
 
@@ -141,7 +168,7 @@ describe("http_fetch — through the executor and registration path", () => {
     const registry = new MapToolRegistry();
     registry.register(httpFetchTool);
     const executor = new DefaultToolExecutor(registry, 8000, new DangerLevelPermission(3));
-    const result = await executor.run({ id: "1", name: "http_fetch", arguments: { url: `${base}/text` } }, ctx);
+    const result = await executor.run({ id: "1", name: "http_fetch", arguments: { url: `${base}/text`, allowPrivate: true } }, ctx);
     expect(result.ok).toBe(true);
     expect(result.output).toContain("hello from the server");
   });
@@ -150,7 +177,7 @@ describe("http_fetch — through the executor and registration path", () => {
     const registry = new MapToolRegistry();
     registry.register(httpFetchTool);
     const executor = new DefaultToolExecutor(registry, 8000, new DangerLevelPermission(1));
-    const result = await executor.run({ id: "1", name: "http_fetch", arguments: { url: `${base}/text` } }, ctx);
+    const result = await executor.run({ id: "1", name: "http_fetch", arguments: { url: `${base}/text`, allowPrivate: true } }, ctx);
     expect(result.ok).toBe(false);
     expect(result.error).toContain("danger level 3");
   });
