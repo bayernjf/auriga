@@ -197,3 +197,68 @@ export async function checkOutboundUrl(url: URL, allowPrivate: boolean): Promise
   if (allowPrivate || allowPrivateNetwork()) return { ok: true };
   return (await hostIsInternal(url.hostname)) ? { ok: false, reason: "internal" } : { ok: true };
 }
+
+/**
+ * Pick the single address the connection must use, preferring IPv4. A pinned
+ * connection never falls back to another record, so pinning a AAAA entry on a
+ * host without IPv6 would fail every request even though IPv4 works.
+ */
+export function selectPinRecord(records: Array<{ address: string; family: number }>): {
+  address: string;
+  family: number;
+} {
+  const chosen = records.find(r => r.family === 4) ?? records[0];
+  if (!chosen) throw new Error("cannot pin an empty DNS answer");
+  return { address: chosen.address, family: chosen.family };
+}
+
+/**
+ * Resolve a target once and return the address to pin the socket to.
+ *
+ * This is the same resolution used for the internal-address decision, which is
+ * the whole point: a separate "check" lookup and "connect" lookup is exactly the
+ * window DNS rebinding exploits.
+ *
+ * - IP literal: validated in place, returned as its own pin (nothing to rebind).
+ * - Hostname, private access not allowed: refused if ANY record is internal.
+ * - Hostname, private access allowed: pin when resolvable, otherwise leave it
+ *   to the platform resolver.
+ * - Unresolvable, private access not allowed: refused ("could not tell" is not
+ *   "safe").
+ */
+export type OutboundTarget =
+  | { ok: true; pin?: { address: string; family: number } }
+  | { ok: false; reason: "protocol" | "internal" };
+
+export async function resolveOutboundTarget(
+  url: URL,
+  allowPrivate: boolean,
+): Promise<OutboundTarget> {
+  if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, reason: "protocol" };
+  if (allowPrivate || allowPrivateNetwork()) return { ok: true };
+
+  const hostname = url.hostname;
+  const family = isIP(hostname);
+  if (family) {
+    const internal = family === 4 ? ipv4IsInternal(hostname) : ipv6IsInternal(hostname);
+    // An IP literal cannot be rebound, so no pin is needed — but it still has
+    // to be public.
+    return internal ? { ok: false, reason: "internal" } : { ok: true };
+  }
+  if (literalHostIsInternal(hostname)) return { ok: false, reason: "internal" };
+
+  let records: Array<{ address: string; family: number }>;
+  try {
+    records = await resolveDnsRecords(hostname);
+  } catch {
+    return { ok: false, reason: "internal" };
+  }
+  // A mixed answer is the classic half-open rebinding setup: refuse the whole
+  // target rather than filtering the bad records out.
+  for (const r of records) {
+    if (r.family === 4 ? ipv4IsInternal(r.address) : ipv6IsInternal(r.address)) {
+      return { ok: false, reason: "internal" };
+    }
+  }
+  return { ok: true, pin: selectPinRecord(records) };
+}

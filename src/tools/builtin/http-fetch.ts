@@ -1,5 +1,6 @@
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
-import { checkOutboundUrl } from "../../net/ssrf.js";
+import { PinnedRequestError, pinnedRequest, type PinnedResponse } from "../../net/pinned-request.js";
+import { resolveOutboundTarget } from "../../net/ssrf.js";
 
 /**
  * HTTP(S) fetch tool — the auriga port of agent-world's `http` node.
@@ -51,38 +52,6 @@ function normalizeHeaders(input: unknown): Record<string, string> | string {
     out[key] = value;
   }
   return out;
-}
-
-/** Read the body up to `maxChars`, cancelling the stream once the cap is hit. */
-async function readCapped(
-  response: Response,
-  maxChars: number,
-  signal: AbortSignal | undefined,
-): Promise<{ text: string; bodyTruncated: boolean; bytesRead: number }> {
-  if (!response.body) return { text: "", bodyTruncated: false, bytesRead: 0 };
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  let bytesRead = 0;
-  let bodyTruncated = false;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytesRead += value.byteLength;
-      text += decoder.decode(value, { stream: true });
-      if (text.length > maxChars) {
-        text = text.slice(0, maxChars);
-        bodyTruncated = true;
-        await reader.cancel().catch(() => undefined);
-        break;
-      }
-    }
-    text += decoder.decode();
-  } finally {
-    if (signal?.aborted) await reader.cancel().catch(() => undefined);
-  }
-  return { text, bodyTruncated, bytesRead };
 }
 
 export const httpFetchTool: Tool = {
@@ -148,60 +117,52 @@ export const httpFetchTool: Tool = {
       return fail("allowPrivate must be a boolean");
     }
 
-    // Internal targets are refused by default: a fetch tool that reaches
-    // loopback or cloud metadata without being asked to is an SSRF primitive.
-    // Checked after cheap local validation so an obvious argument error does
-    // not cost a DNS round trip. This is the cheap half of the guard; the
-    // rebinding window is still open (see net/ssrf.ts) until the sandbox lands.
-    const verdict = await checkOutboundUrl(parsed, args.allowPrivate === true);
-    if (!verdict.ok) {
-      return fail(`refusing to fetch an internal or private address: ${parsed.hostname}`);
+    // One resolution decides both "is this internal?" and "which IP do we
+    // connect to". Splitting those into two lookups is the DNS-rebinding window
+    // this guard exists to close.
+    const target = await resolveOutboundTarget(parsed, args.allowPrivate === true);
+    if (!target.ok) {
+      return fail(
+        target.reason === "protocol"
+          ? `protocol not allowed: ${parsed.protocol} (only http and https)`
+          : `refusing to fetch an internal or private address: ${parsed.hostname}`,
+      );
     }
 
-    // Combine the caller's cancellation with the timeout so neither is lost.
-    const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signals: AbortSignal[] = [timeoutSignal];
-    if (ctx.signal) signals.push(ctx.signal);
-    const signal = AbortSignal.any(signals);
-
-    let response: Response;
+    let outcome: PinnedResponse;
     try {
-      response = await fetch(parsed, {
+      outcome = await pinnedRequest(parsed, {
         method,
         headers,
         ...(args.body !== undefined && method !== "GET" && method !== "HEAD" ? { body: args.body } : {}),
-        redirect: "manual",
-        signal,
+        signal: ctx.signal,
+        timeoutMs,
+        maxBodyChars,
+        ...(target.pin ? { pin: target.pin } : {}),
+        skipBodyWhen: status => status >= 300 && status < 400,
       });
     } catch (e) {
-      const message = (e as Error).message;
-      return fail(signal.aborted && timeoutSignal.aborted ? `request timed out after ${String(timeoutMs)}ms` : message);
-    }
-
-    const isRedirect = response.status >= 300 && response.status < 400;
-    let text = "";
-    let bodyTruncated = false;
-    let bytesRead = 0;
-    if (!isRedirect) {
-      try {
-        const read = await readCapped(response, maxBodyChars, signal);
-        text = read.text;
-        bodyTruncated = read.bodyTruncated;
-        bytesRead = read.bytesRead;
-      } catch (e) {
-        return fail(`failed reading response body: ${(e as Error).message}`);
+      if (e instanceof PinnedRequestError && e.kind === "timeout") {
+        return fail(`request timed out after ${String(timeoutMs)}ms`);
       }
+      if (e instanceof PinnedRequestError && e.kind === "aborted") return fail("request aborted");
+      return fail((e as Error).message);
     }
 
+    const isRedirect = outcome.status >= 300 && outcome.status < 400;
+    const location = outcome.headers["location"];
     const payload = {
-      status: response.status,
+      status: outcome.status,
       url: parsed.toString(),
       ...(isRedirect ? { redirect: true } : {}),
-      ...(isRedirect ? { location: response.headers.get("location") ?? null } : {}),
-      contentType: response.headers.get("content-type"),
-      bytesRead,
-      bodyTruncated,
-      body: text,
+      ...(isRedirect ? { location: typeof location === "string" ? location : null } : {}),
+      contentType: (() => {
+        const ct = outcome.headers["content-type"];
+        return typeof ct === "string" ? ct : null;
+      })(),
+      bytesRead: outcome.bytesRead,
+      bodyTruncated: outcome.bodyTruncated,
+      body: outcome.body,
     };
     return { ok: true, output: JSON.stringify(payload), truncated: false };
   },
