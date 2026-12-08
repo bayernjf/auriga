@@ -379,4 +379,65 @@ describe("kitLoadError", () => {
     expect(message).toContain("failed to load");
     expect(message).toContain("unexpected token");
   });
+
+  it("stamps the org dimensions onto the usage row", async () => {
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({
+        choices: [{ finish_reason: "stop", message: { content: "hi" } }],
+        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+      });
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      {
+        hubUrl: "http://hub",
+        hubToken: "tok",
+        cachePath: freshCachePath(),
+        fetchImpl,
+        usageDimensions: { position_id: "pos_1", department_id: "dep_1", task_id: "task_1" },
+      },
+      fetchImpl,
+    );
+    await adapter.generate(messages, tools);
+
+    const body = report as unknown as Record<string, unknown>;
+    expect(body.position_id).toBe("pos_1");
+    expect(body.department_id).toBe("dep_1");
+    expect(body.task_id).toBe("task_1");
+  });
+
+  it("omits the org keys entirely when no dimensions are configured", async () => {
+    // Absent must not become three empty strings: the hub validates each id
+    // with min(1), so an empty value would 400 the whole row.
+    let report: Record<string, unknown> | null = null;
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith("/pub/v1/models")) return catalog(primary);
+      if (target.endsWith("/pub/v1/usage")) {
+        report = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({
+        choices: [{ finish_reason: "stop", message: { content: "hi" } }],
+        usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+      });
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      { hubUrl: "http://hub", hubToken: "tok", cachePath: freshCachePath(), fetchImpl },
+      fetchImpl,
+    );
+    await adapter.generate(messages, tools);
+    const body = report as unknown as Record<string, unknown>;
+    expect("position_id" in body).toBe(false);
+    expect("department_id" in body).toBe(false);
+    expect("task_id" in body).toBe(false);
+  });
 });

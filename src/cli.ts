@@ -15,6 +15,7 @@ import {
   type ModelKitConfig,
 } from "./model/kit.js";
 import { resolveModel, type ModelResolution } from "./model/config.js";
+import { usageDimensionsFromEnv } from "./model/usage-dimensions.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
 import type { McpServerEntry } from "./mcp/config.js";
@@ -223,6 +224,11 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
     if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
     const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
     if (feature) kitConfig.feature = feature;
+    // Same entry style as the feature label: one env var per field, read once
+    // per session. The ids are the only way the cost board can attribute this
+    // session's spend to a task/position/department instead of the project.
+    const dimensions = usageDimensionsFromEnv(process.env);
+    if (dimensions) kitConfig.usageDimensions = dimensions;
     // The kit swallows report failures by design so billing never breaks a run.
     // Without an observer the swallow is total: a wrong feature label or a
     // revoked token would drop a whole session's accounting with no trace,
