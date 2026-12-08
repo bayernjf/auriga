@@ -38,7 +38,7 @@ describe("registerPlugins", () => {
     const host = new MapPluginHost(registry);
     const failures = registerPlugins([builtinToolsPlugin], host);
     expect(failures).toEqual([]);
-    expect(registry.list()).toHaveLength(10);
+    expect(registry.list()).toHaveLength(11);
     expect(registry.get("read_dir")).toBeDefined();
     expect(registry.get("read_file")).toBeDefined();
     expect(registry.get("search_files")).toBeDefined();
@@ -49,6 +49,7 @@ describe("registerPlugins", () => {
     expect(registry.get("query_sqlite")).toBeDefined();
     expect(registry.get("http_fetch")).toBeDefined();
     expect(registry.get("read_xlsx")).toBeDefined();
+    expect(registry.get("read_pdf")).toBeDefined();
   });
 
   it("isolates a throwing plugin and keeps the others (fail-closed)", () => {

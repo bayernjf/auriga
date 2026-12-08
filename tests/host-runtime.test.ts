@@ -26,6 +26,7 @@ describe("buildRegistry", () => {
       "read_csv",
       "read_dir",
       "read_file",
+      "read_pdf",
       "read_xlsx",
       "run_shell",
       "search_files",
