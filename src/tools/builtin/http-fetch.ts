@@ -1,4 +1,5 @@
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
+import { checkOutboundUrl } from "../../net/ssrf.js";
 
 /**
  * HTTP(S) fetch tool — the auriga port of agent-world's `http` node.
@@ -34,6 +35,7 @@ interface FetchInput {
   body?: unknown;
   timeoutMs?: unknown;
   maxBodyChars?: unknown;
+  allowPrivate?: unknown;
 }
 
 function fail(error: string): ToolResult {
@@ -96,6 +98,10 @@ export const httpFetchTool: Tool = {
       body: { type: "string", description: "Optional request body for non-GET methods." },
       timeoutMs: { type: "number", description: "Request timeout in milliseconds (default 20000, max 60000)." },
       maxBodyChars: { type: "number", description: "Body character cap (default 20000, max 200000)." },
+      allowPrivate: {
+        type: "boolean",
+        description: "Allow a loopback/private target. Defaults to false; refused targets are internal IPs.",
+      },
     },
     required: ["url"],
   },
@@ -117,6 +123,7 @@ export const httpFetchTool: Tool = {
       return fail(`protocol not allowed: ${parsed.protocol} (only http and https)`);
     }
 
+
     const method = typeof args.method === "string" ? args.method.toUpperCase() : "GET";
     if (!ALLOWED_METHODS.has(method)) {
       return fail(`method not allowed: ${method}`);
@@ -135,6 +142,20 @@ export const httpFetchTool: Tool = {
 
     if (args.body !== undefined && typeof args.body !== "string") {
       return fail("body must be a string");
+    }
+
+    if (args.allowPrivate !== undefined && typeof args.allowPrivate !== "boolean") {
+      return fail("allowPrivate must be a boolean");
+    }
+
+    // Internal targets are refused by default: a fetch tool that reaches
+    // loopback or cloud metadata without being asked to is an SSRF primitive.
+    // Checked after cheap local validation so an obvious argument error does
+    // not cost a DNS round trip. This is the cheap half of the guard; the
+    // rebinding window is still open (see net/ssrf.ts) until the sandbox lands.
+    const verdict = await checkOutboundUrl(parsed, args.allowPrivate === true);
+    if (!verdict.ok) {
+      return fail(`refusing to fetch an internal or private address: ${parsed.hostname}`);
     }
 
     // Combine the caller's cancellation with the timeout so neither is lost.
