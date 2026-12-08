@@ -31,7 +31,14 @@ beforeAll(async () => {
       });
       req.on("end", () => {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ method: req.method, body, header: req.headers["x-probe"] ?? null }));
+        res.end(
+          JSON.stringify({
+            method: req.method,
+            body,
+            header: req.headers["x-probe"] ?? null,
+            auth: req.headers.authorization ?? null,
+          }),
+        );
       });
       return;
     }
@@ -44,6 +51,31 @@ beforeAll(async () => {
     }
     if (url === "/redirect") {
       res.writeHead(302, { location: "/text" });
+      res.end();
+      return;
+    }
+    if (url === "/redirect-303") {
+      res.writeHead(303, { location: "/echo" });
+      res.end();
+      return;
+    }
+    if (url === "/redirect-cross") {
+      res.writeHead(302, { location: `http://localhost:${String(req.socket.localPort)}/echo` });
+      res.end();
+      return;
+    }
+    if (url === "/redirect-ftp") {
+      res.writeHead(302, { location: "ftp://example.com/x" });
+      res.end();
+      return;
+    }
+    if (url === "/redirect-no-location") {
+      res.writeHead(302);
+      res.end();
+      return;
+    }
+    if (url === "/loop") {
+      res.writeHead(302, { location: "/loop" });
       res.end();
       return;
     }
@@ -94,6 +126,94 @@ describe("http_fetch — real requests", () => {
     expect(payload.redirect).toBe(true);
     expect(payload.location).toBe("/text");
     expect(payload.body).toBe("");
+  });
+
+  it("follows a redirect when asked and reports the final url", async () => {
+    const result = await httpFetchTool.execute(
+      { url: `${base}/redirect`, followRedirects: true, allowPrivate: true },
+      ctx,
+    );
+    const payload = JSON.parse(result.output) as {
+      status: number;
+      body: string;
+      finalUrl: string;
+      redirects: number;
+    };
+    expect(payload.status).toBe(200);
+    expect(payload.body).toBe("hello from the server");
+    expect(payload.redirects).toBe(1);
+    expect(payload.finalUrl).toBe(`${base}/text`);
+  });
+
+  it("drops credential headers when a hop crosses origins", async () => {
+    // 127.0.0.1 and localhost are different origins despite reaching the same
+    // socket, which is exactly the case the strip exists for.
+    const result = await httpFetchTool.execute(
+      {
+        url: `${base}/redirect-cross`,
+        headers: { authorization: "Bearer secret", "x-probe": "kept" },
+        followRedirects: true,
+        allowPrivate: true,
+      },
+      ctx,
+    );
+    const payload = JSON.parse(result.output) as { body: string };
+    const echoed = JSON.parse(payload.body) as {
+      method: string;
+      header: string | null;
+      auth: string | null;
+    };
+    // The probe header survives; the bearer token does not travel cross-origin.
+    expect(echoed.header).toBe("kept");
+    expect(echoed.auth).toBeNull();
+  });
+
+  it("downgrades a 303 to GET and drops the body", async () => {
+    const result = await httpFetchTool.execute(
+      {
+        url: `${base}/redirect-303`,
+        method: "POST",
+        body: "payload",
+        followRedirects: true,
+        allowPrivate: true,
+      },
+      ctx,
+    );
+    const payload = JSON.parse(result.output) as { status: number; body: string };
+    const echoed = JSON.parse(payload.body) as { method: string; body: string };
+    expect(payload.status).toBe(200);
+    expect(echoed.method).toBe("GET");
+    expect(echoed.body).toBe("");
+  });
+
+  it("stops a redirect loop at the hop budget", async () => {
+    const result = await httpFetchTool.execute(
+      { url: `${base}/loop`, followRedirects: true, allowPrivate: true },
+      ctx,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("too many redirects");
+  });
+
+  it("refuses a redirect to a non-http protocol", async () => {
+    const result = await httpFetchTool.execute(
+      { url: `${base}/redirect-ftp`, followRedirects: true, allowPrivate: true },
+      ctx,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("redirect protocol not allowed");
+  });
+
+  it("hands back a 3xx that carries no location", async () => {
+    const result = await httpFetchTool.execute(
+      { url: `${base}/redirect-no-location`, followRedirects: true, allowPrivate: true },
+      ctx,
+    );
+    expect(result.ok).toBe(true);
+    const payload = JSON.parse(result.output) as { status: number; redirect: boolean; location: string | null };
+    expect(payload.status).toBe(302);
+    expect(payload.redirect).toBe(true);
+    expect(payload.location).toBeNull();
   });
 
   it("caps the body while reading and says so", async () => {

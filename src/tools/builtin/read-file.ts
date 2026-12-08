@@ -1,6 +1,7 @@
+import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
-import { resolveWithinCwd } from "../path.js";
+import { credentialPathReason, resolveWithinCwd } from "../path.js";
 
 export const readFileTool: Tool = {
   name: "read_file",
@@ -20,7 +21,10 @@ export const readFileTool: Tool = {
     }
     const abs = resolveWithinCwd(ctx.cwd, path);
     if (!abs) {
-      return { ok: false, output: "", truncated: false, error: `path outside cwd: ${path}` };
+      // Report a credential refusal as such: telling the caller "outside cwd"
+      // about an in-cwd `.env` would send it looking for a path bug.
+      const reason = credentialPathReason(resolve(ctx.cwd, path));
+      return { ok: false, output: "", truncated: false, error: reason ?? `path outside cwd: ${path}` };
     }
     try {
       const content = await readFile(abs, "utf8");
