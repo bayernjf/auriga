@@ -5,6 +5,7 @@ import { querySqliteTool } from "../tools/builtin/query-sqlite.js";
 import { readCsvTool } from "../tools/builtin/read-csv.js";
 import { readDirTool } from "../tools/builtin/read-dir.js";
 import { readFileTool } from "../tools/builtin/read-file.js";
+import { readPdfTool } from "../tools/builtin/read-pdf.js";
 import { readXlsxTool } from "../tools/builtin/read-xlsx.js";
 import { searchFilesTool } from "../tools/builtin/search-files.js";
 import { writeFileTool } from "../tools/builtin/write-file.js";
@@ -24,6 +25,7 @@ export const builtinToolsPlugin: Plugin = {
     host.registerTool(readCsvTool);
     host.registerTool(querySqliteTool);
     host.registerTool(readXlsxTool);
+    host.registerTool(readPdfTool);
     host.registerTool(httpFetchTool);
     host.registerTool(writeFileTool);
     host.registerTool(editFileTool);
