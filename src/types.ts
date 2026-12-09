@@ -1,5 +1,7 @@
 // Core protocol types shared across the harness (M1-1).
 
+import type { ContractSpec } from "./tools/contract.js";
+
 export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface Message {
@@ -74,6 +76,12 @@ export interface Tool {
   inputSchema: object;
   /** Tool-declared danger level; missing means D3 (fail-closed). */
   dangerLevel?: DangerLevel;
+  /**
+   * Optional shape the output must satisfy. The executor checks it after
+   * `execute` and before truncation, so a malformed result fails at the
+   * boundary instead of reaching the loop (or the next agent) as garbage.
+   */
+  outputContract?: ContractSpec;
   execute(input: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
 

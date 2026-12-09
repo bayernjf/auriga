@@ -4,6 +4,7 @@ import type { ModelKit, ResolvedModel, UsageInput } from "@bayjf/model-kit";
 import type { Message, TokenUsage, Tool } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
 import { OpenAIAdapter } from "./openai.js";
+import type { UsageDimensions } from "./usage-dimensions.js";
 
 /**
  * model-hub access through `@bayjf/model-kit`.
@@ -34,6 +35,12 @@ export interface ModelKitConfig {
   fetchImpl?: typeof fetch;
   /** Usage-report failure observer; reporting itself never throws. */
   onUsageReportError?: (reason: string) => void;
+  /**
+   * Org attribution stamped onto every usage row (position / department /
+   * task). Without it the ledger keeps the tokens but cannot say which org
+   * slot spent them.
+   */
+  usageDimensions?: UsageDimensions;
 }
 
 /** Default catalog cache location: `~/.auriga/hub-catalog.json`. */
@@ -318,6 +325,11 @@ export class ModelKitAdapter implements ModelAdapter {
       httpStatus,
       cached: (usage?.cacheReadTokens ?? 0) > 0,
       degraded: false,
+      // The kit forwards these to position_id / department_id / task_id and
+      // omits each one that is absent; passing an object with no keys would be
+      // harmless, but not passing it at all keeps the body byte-identical to
+      // every pre-F3.1 row.
+      ...(this.config.usageDimensions ? { usageDimensions: this.config.usageDimensions } : {}),
     };
   }
 

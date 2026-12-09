@@ -21,8 +21,15 @@ describe("buildRegistry", () => {
   it("registers the built-in tools", () => {
     expect(toolNames(buildRegistry())).toEqual([
       "edit_file",
+      "http_fetch",
+      "query_sqlite",
+      "read_csv",
       "read_dir",
+      "read_docx",
       "read_file",
+      "read_pdf",
+      "read_pptx",
+      "read_xlsx",
       "run_shell",
       "search_files",
       "write_file",

@@ -1,6 +1,7 @@
 import type { Permission, ToolCall, ToolContext, ToolResult } from "../types.js";
 import type { HostHooks } from "../host/hooks/types.js";
 import type { ToolRegistry } from "./registry.js";
+import { SCHEMA_VIOLATION, describeContractFailure, validateContract } from "./contract.js";
 
 export interface ToolExecutor {
   run(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
@@ -79,6 +80,23 @@ export class DefaultToolExecutor implements ToolExecutor {
     }
 
     const raw = await tool.execute(call.arguments, ctx);
+
+    // Contract check runs on the untruncated output: truncation cuts the middle
+    // out of a string, which would turn a valid JSON payload into an invalid
+    // one and report a violation that the tool never caused. A tool that
+    // already failed has no output worth validating.
+    if (raw.ok && tool.outputContract) {
+      const verdict = validateContract(tool.outputContract, raw.output);
+      if (!verdict.ok) {
+        return {
+          ok: false,
+          output: "",
+          truncated: false,
+          error: `${SCHEMA_VIOLATION}: ${describeContractFailure(verdict)}`,
+        };
+      }
+    }
+
     const { output, truncated } = truncateOutput(raw.output, this.maxOutputTokens);
     const result: ToolResult = { ok: raw.ok, output, truncated: raw.truncated || truncated };
     if (raw.error !== undefined) {
