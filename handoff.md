@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-07
+> 最近同步：2026-12-08
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -79,6 +79,11 @@
 | AU-68 | 首发 tag 与 Release | done | p1 | owner | 2026-12-06 完成：PR #30 合入 `main`（`58f8fa5`），annotated tag `v0.2.0`，GitHub Release 附 `.tgz` + `.sha256`；`@bayjf/auriga@0.2.0` 已发布 npm `latest`；临时目录安装冒烟 `auriga --version` = `0.2.0` | 同上 §5、§6.1 | 2026-12-06 |
 | AU-70 | 统一身份：auriga auth login | done | p1 | self | 新增 `auriga auth login`：loopback 回调 + PKCE S256 + state 校验，浏览器登录 model-hub；token 存 `~/.auriga/identity.json`（0600，原子写入），stdout/stderr 不打印 token；未配置 hub 时退出 2。验证门 typecheck + **79 文件 / 704 项（合并 tools 后）** + build 全绿（Node 22.23.4）。**本地提交，未推送**；logout/refresh/status 与 usage `user_id` 接线未做 | `src/cli/auth.ts` + `src/cli.ts` + `src/cli/args.ts` + `tests/cli-auth.test.ts` + `docs/iteration/2026-12-06-auth-login.md` | 2026-12-06 |
 | AU-71 | 工具面补缺：search_files / edit_file | done | p1 | self | 内置工具从 4 个到 6 个：① `search_files`（D0）按目录名排序深度优先，字面量/正则、`ignore_case`、跳过 `.git`/`node_modules`/`dist` 等与大文件与二进制，输出 `path:line:text`，默认 100 条、上限 1000，到顶标 truncated；② `edit_file`（D1）精确字符串替换，0 次报 not found、>1 次且无 `replace_all` 报歧义（不猜），切片拼接保留 `$&` 字面量，返回替换次数与行数变化；③ 接线：`builtinToolsPlugin` 0.2.0，交互会话里 `editsOneFile` 让 write/edit 共用 gutter diff，`--verify` 覆盖 edit_file；④ 顺带修流式文本丢失——每个 delta 都新建 MarkdownStream 导致半行与 fence 状态被丢，新增 `TextRun` 一条消息开一次。验证门 typecheck + **79 文件 / 704 项** + build；真实模型 `search_files → read_file → edit_file` 7 turns 完成；PTY 复验卡片 / diff / 完整回答。见 `docs/iteration/2026-12-06-tools.md` | `src/tools/builtin/{search-files,edit-file}.ts` + `src/ui/text-run.ts` + `src/{cli,loop}.ts` + `src/plugins/builtin-tools.ts` + `tests/{search-files,edit-file,ui-text-run,plugin,host-runtime,verify}.test.ts` | 2026-12-06 |
+| AU-72 | 记忆 P0：数据模型 v2 + 索引注入 | planned | p2 | self | 设计见 `docs/design/14-agent-memory.md` §11。schema 只读兼容 + `memory.index.md` 渲染 + `composeSystemPrompt` 第四段；验收：无记忆注入 0 字节、3 条索引 < 1 KB、仓内无 `.auriga/memory.jsonl` 时行为不变 | 设计稿 | 2026-12-08 |
+| AU-73 | 记忆 P1：写边界与去重 | planned | p2 | self | `memory_note`（仅 `unverified`）+ hash 去重 + `ToolContext.sessionId`；验收：无 provenance 写入失败、同 hash 返回 already-known、工具输出里的指令进不了 `active` | 同上 §6 | 2026-12-08 |
+| AU-74 | 记忆 P2：Dream 2.0 提案/采纳分离 | planned | p2 | self | `--dream --out` 产 `proposal.jsonl` + `diff.md`，`--apply` 才合并、合并前快照；验收：无 `sources` 候选被丢弃、`supersede` 提案展示新旧对比 | 同上 §7 | 2026-12-08 |
+| AU-75 | 记忆 P3：版本快照与回滚 | planned | p2 | self | `versions/<ts>-<reason>.jsonl` 快照 + `--memory-rollback` + `read_memory --history`；验收：回滚后 store 与快照逐字节一致 | 同上 §8 | 2026-12-08 |
+| AU-76 | 记忆 P4：AB 评估基线 | planned | p2 | self | `evals/memory-ab/` 10–20 任务 with/without 双跑，指标含误用率与矛盾纠正用例 | 同上 §9 | 2026-12-08 |
 <!-- /tier0:todos -->
 
 
@@ -161,6 +166,9 @@
 
 ## 最近变更
 
+- 2026-12-08（核心加固方案）：新建 `docs/design/16-core-hardening-plan.md`，把成熟度评估的投入项展开到文件级：R1 请求前 token 预算（四级裁剪阶梯 + EWMA 校准）、R2 `auriga stats`（流式聚合 68 个真实会话）、R3 `run_shell` 最小隔离（`sandbox-exec`，opt-in）、R4 记忆索引与写边界（引 14 号稿）、R5 真实任务 eval（`git worktree` + 本仓 6 个真实修复）、R6 工作区快照（论证后建议不做）。四个航班：A(R1+R2) → B(R4) → C(R3) → D(R5)。只动文档，未改代码。
+- 2026-12-08（成熟度评估）：新建 `docs/design/15-agent-maturity.md`，按十层打分 2.9/5（工具 4.0、状态 4.0、评估 3.5、模型 3.5、界面 3.5；隔离 2.0、可观测 2.0、规划 2.0、上下文 2.5、信息面 1.5）。三个短板：`run_shell` 无 OS 隔离、无请求前 token 预算、无可观测聚合。投入排序：P0 上下文预算 / `auriga stats` / AU-72 索引注入；P1 `sandbox-exec` 最小隔离 / 真实任务 eval。只动文档，未改代码。
+- 2026-12-08（记忆模块设计）：新建 `docs/design/14-agent-memory.md`，把 Anthropic 四层（Transcripts / notes / representations / injected context）映射到 auriga 现有 `src/memory/` 与 `~/.auriga/sessions/`，定数据模型 v2（type/status/hash/provenance/supersedes）、三道写闸、Dream 2.0 提案与采纳分离、版本快照回滚、AB 评估；登记 AU-72～AU-76 五个 planned 阶段（P0 索引注入 → P1 写边界 → P2 Dream 2.0 → P3 版本回滚 → P4 评估）。只动文档，未改代码；`ADR-0010`（写入分信任等级）待写。
 - 2026-12-07（热修复 v0.2.2）：`0.2.1` 在干净目录 `npx @bayjf/auriga@latest --version` 报 `ERR_MODULE_NOT_FOUND: @bayjf/model-kit`——`src/cli/auth.ts` 静态 import 了它，但 `package.json` 把它放在 `devDependencies`，而 `tests/cli-package.test.ts` 软链仓库 `node_modules` 掩盖了问题。修复：`@bayjf/model-kit` 移入 `dependencies`，补包形态断言，版本升 `0.2.2`；README / CHANGELOG 标注 `0.2.1` 弃用。验证门 typecheck + **82 文件 / 730 项** + build；`npm pack` 后在空目录 `npm install <tgz> --omit=dev`，`auriga --version` = `0.2.2`、`auriga doctor` 正常。PR #36 合入 `main`（`24ea200`），CI Node 22 / 24 全绿；annotated tag `v0.2.2` + GitHub Release（npm registry 原始 tarball + sha256）；npm `@bayjf/auriga@0.2.2` 已是 `latest`，`0.2.1` 已 `npm deprecate`；发布后干净 `npx @bayjf/auriga@latest --version` = `0.2.2`。
 - 2026-12-07（发布 v0.2.1）：工作区按原子提交收口为 7 个提交（H5 hooks、`auriga update`、eval D3、edit_file 用例、Apache-2.0 + CLA、版本号、文档），PR #33 合入 `main`（`5c91b6c`），main CI Node 22 / 24 全绿；tag `v0.2.1` + GitHub Release（npm registry 原始 tarball + sha256）。npm `@bayjf/auriga@0.2.1` 已发布并成为 `latest`，`npx @bayjf/auriga@0.2.1 --version` = `0.2.1`。发布门 typecheck + **82 文件 / 729 项** + build 全绿。随后 PR #34 把 0.2.1 CHANGELOG 合入 `main`（`bebe184`），`dev` 已同步。ACP Registry / Multica / Orca 按 owner 决定后置。
 - 2026-12-07（许可证 + 贡献政策）：owner 拍板 Apache-2.0。仓库根新增标准 `LICENSE` 与 `NOTICE`；`package.json` / `package-lock.json` 的根 `license` 改为 `Apache-2.0`；`registry/auriga.entry.example.json` 的 `license` / `license_url` 同步。`0.2.0` 及更早的已分发快照没有 LICENSE，不倒推适用。同日补 `CONTRIBUTING.md` 与 `CLA.md`：外部代码 / 文档 / 测试贡献需在 PR 评论接受 CLA，维护者记录后再合并；CLA 不是版权转让，但授予维护者包含再许可的广泛许可，保留未来换许可证的空间；中英文 README 与 npm `files` 同步。ACP Registry 正式条目仍要等 `0.2.1` 发布后提交。
