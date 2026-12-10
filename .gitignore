@@ -4,3 +4,6 @@ dist/
 .DS_Store
 materials/
 .auriga/
+
+# themis audit output (T0-M2 gate)
+.themis/

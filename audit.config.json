@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "profiles": {
+    "fast": ["typecheck"],
+    "release": ["typecheck", "test"]
+  },
+  "checks": [
+    {
+      "id": "typecheck",
+      "title": "TypeScript typecheck",
+      "kind": "build",
+      "argv": ["npm", "run", "typecheck"],
+      "required": true,
+      "timeoutMs": 180000
+    },
+    {
+      "id": "test",
+      "title": "Unit tests (vitest)",
+      "kind": "test",
+      "argv": ["npm", "test"],
+      "required": true,
+      "timeoutMs": 300000
+    }
+  ]
+}
