@@ -75,6 +75,33 @@ describe("buildRuntime", () => {
     expect(messages[1]).toEqual({ role: "user", content: "hi" });
   });
 
+  it("puts the memory index into the system prompt after AGENTS.md", async () => {
+    const runtime = buildRuntime({
+      ...base,
+      systemPrompt: "be brief",
+      agentsMd: "repo rules",
+      memoryIndex: "# Memory index · 1 active\n\n## user (1)\n\n- [m_1] 附信心指数 (2026-12-02)",
+    });
+    const messages = await runtime.assembler.build(
+      { id: "s", config: runtime.config, messages: [{ role: "user", content: "hi" }], turns: 0 },
+      runtime.registry.list(),
+    );
+    const system = String(messages[0]?.content);
+    expect(system).toContain("repo rules");
+    expect(system).toContain("Memory (index only; read_memory for the full entry):");
+    expect(system).toContain("[m_1] 附信心指数");
+    expect(system.indexOf("repo rules")).toBeLessThan(system.indexOf("Memory (index only"));
+  });
+
+  it("adds no memory section when the index is absent", async () => {
+    const runtime = buildRuntime({ ...base, systemPrompt: "be brief" });
+    const messages = await runtime.assembler.build(
+      { id: "s", config: runtime.config, messages: [{ role: "user", content: "hi" }], turns: 0 },
+      runtime.registry.list(),
+    );
+    expect(String(messages[0]?.content)).not.toContain("Memory (index only");
+  });
+
   it("falls back to the danger-level threshold", async () => {
     const dir = makeTempDir("auriga-runtime-");
     const file = join(dir, "note.txt");

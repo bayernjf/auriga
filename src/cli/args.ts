@@ -58,6 +58,8 @@ export interface CliArgs {
   skillDirs?: string[];
   dangerLevel?: number;
   memoryFile?: string;
+  /** `--no-memory`: skip the default `.auriga/memory.jsonl` index and tool. */
+  noMemory?: boolean;
   logDir?: string;
   cwd?: string;
   modelConfig?: string;
@@ -179,6 +181,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let skipPermissions = false;
   let permissionMode: "default" | "bypassPermissions" | undefined;
   let memoryFile: string | undefined;
+  let noMemory = false;
   let logDir: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
@@ -261,6 +264,7 @@ export function parseArgs(argv: string[]): CliArgs {
       else usageError ??= `--permission-mode: unknown value "${value}" (expected default | bypassPermissions)`;
     }
     else if (a === "--memory-file") memoryFile = optionArgv[++i];
+    else if (a === "--no-memory") noMemory = true;
     else if (a === "--log-dir") logDir = optionArgv[++i];
     else if (a === "--model-config") modelConfig = optionArgv[++i];
     else if (a === "--model") {
@@ -309,6 +313,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (skillDirs !== undefined) args.skillDirs = skillDirs;
   if (dangerLevel !== undefined) args.dangerLevel = dangerLevel;
   if (memoryFile !== undefined) args.memoryFile = memoryFile;
+  if (noMemory) args.noMemory = true;
   if (logDir !== undefined) args.logDir = logDir;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;

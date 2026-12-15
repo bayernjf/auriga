@@ -29,6 +29,7 @@ import { collectAgentsMd, discoverSkillDirs } from "../../context/workspace.js";
 import { loadSkills } from "../../skill/load.js";
 import type { ModelCatalog, ModelOption } from "../../model/catalog.js";
 import type { SemanticMemoryStore } from "../../memory/semantic-store.js";
+import { renderMemoryIndex } from "../../memory/index-render.js";
 import type { Skill } from "../../skill/types.js";
 import type { DangerLevel } from "../../types.js";
 
@@ -477,6 +478,9 @@ function sessionRuntime(
     ...(host ? { appendSystemPrompt: host } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.memory && options.memory.activeMemories.length > 0
+      ? { memoryIndex: renderMemoryIndex(options.memory.activeMemories) }
+      : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
 }

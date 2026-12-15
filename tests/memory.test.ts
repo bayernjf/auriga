@@ -2,15 +2,15 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SemanticMemoryStore } from "../src/memory/semantic-store.js";
+import { SemanticMemoryStore, migrateMemory } from "../src/memory/semantic-store.js";
 import { makeReadMemoryTool, searchMemories } from "../src/memory/read-memory.js";
 
 function makeStore(): SemanticMemoryStore {
   const dir = mkdtempSync(join(tmpdir(), "auriga-memtool-"));
   const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
-  store.append({ id: "1", content: "avoid rm -rf", source: "a", createdAt: "2026-01-01" });
-  store.append({ id: "2", content: "prefer atomic writes", source: "b", createdAt: "2026-01-02" });
-  store.append({ id: "3", content: "always test before build", source: "c", createdAt: "2026-01-03" });
+  store.append(migrateMemory({ id: "1", content: "avoid rm -rf", source: "a", createdAt: "2026-01-01" }));
+  store.append(migrateMemory({ id: "2", content: "prefer atomic writes", source: "b", createdAt: "2026-01-02" }));
+  store.append(migrateMemory({ id: "3", content: "always test before build", source: "c", createdAt: "2026-01-03" }));
   return store;
 }
 
