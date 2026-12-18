@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { SemanticMemoryStore } from "../src/memory/semantic-store.js";
+import { SemanticMemoryStore, migrateMemory } from "../src/memory/semantic-store.js";
 import { parseMemories, runDream, listLogFiles, runDreamBatch, type DreamReviewer } from "../src/memory/dream.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 
@@ -18,7 +18,7 @@ describe("SemanticMemoryStore", () => {
     const dir = mkdtempSync(join(tmpdir(), "auriga-memory-"));
     const path = join(dir, "memory.jsonl");
     const store = SemanticMemoryStore.create(path);
-    store.append({ id: "1", content: "lesson a", source: "s", createdAt: "t" });
+    store.append(migrateMemory({ id: "1", content: "lesson a", source: "s", createdAt: "t" }));
 
     expect(store.memories).toHaveLength(1);
     const reloaded = SemanticMemoryStore.load(path);

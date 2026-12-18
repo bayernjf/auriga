@@ -49,10 +49,10 @@ describe("schema v2 migration", () => {
     const store = SemanticMemoryStore.load(path);
     const [entry] = store.memories;
 
-    expect(entry.type).toBe("technique");
-    expect(entry.status).toBe("active");
-    expect(entry.hash).toBe(hashContent("keep it simple"));
-    expect(entry.provenance).toEqual({ logPath: "/logs/x.jsonl" });
+    expect(entry!.type).toBe("technique");
+    expect(entry!.status).toBe("active");
+    expect(entry!.hash).toBe(hashContent("keep it simple"));
+    expect(entry!.provenance).toEqual({ logPath: "/logs/x.jsonl" });
     expect(readFileSync(path, "utf8")).toBe(before);
   });
 
