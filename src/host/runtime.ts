@@ -58,6 +58,11 @@ export interface RuntimeOptions extends RegistryOptions {
   systemPrompt?: string;
   /** `AGENTS.md` text for this workspace, placed above the versioned prompt. */
   agentsMd?: string;
+  /**
+   * Rendered memory index (design 14 §5.1), placed after AGENTS.md and before
+   * `appendSystemPrompt`. Empty store → omit, so the prompt keeps zero extra bytes.
+   */
+  memoryIndex?: string;
   /** What the host appends (`--append-system-prompt`, an ACP client's prompt). */
   appendSystemPrompt?: string;
   /** Ask the host instead of the danger-level threshold (ACP does this). */
@@ -102,6 +107,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     composeSystemPrompt({
       base: options.systemPrompt ?? SYSTEM_PROMPT,
       ...(options.agentsMd !== undefined ? { agentsMd: options.agentsMd } : {}),
+      ...(options.memoryIndex !== undefined ? { memoryIndex: options.memoryIndex } : {}),
       ...(options.appendSystemPrompt !== undefined ? { appended: options.appendSystemPrompt } : {}),
     }),
     options.skills ?? [],

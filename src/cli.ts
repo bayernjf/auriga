@@ -49,7 +49,11 @@ import { loadSkills } from "./skill/load.js";
 import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
+import { renderMemoryIndex } from "./memory/index-render.js";
 import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
+
+/** Workspace-relative default for the semantic memory store (design 14 §5.1). */
+const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
 import { buildRuntime } from "./host/runtime.js";
 import { loadHookSettings } from "./host/hooks/settings.js";
 import { SettingsHooks } from "./host/hooks/settings-hooks.js";
@@ -117,7 +121,8 @@ Output:
 
 Context and improvement:
   --prompt-file <path>     Versioned prompt JSON (default: .auriga/prompt.json)
-  --memory-file <path>     Semantic memory JSONL
+  --memory-file <path>     Semantic memory JSONL (default: .auriga/memory.jsonl)
+  --no-memory              Skip the memory file (no prompt index, no read_memory)
   --skills <dirs>          Comma-separated skill directories (plus .agents/skills)
   --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
@@ -1032,7 +1037,7 @@ function mcpEntriesFor(args: CliArgs): McpServerEntry[] | null {
  */
 async function runAcpCommand(args: CliArgs): Promise<void> {
   const skills = await loadConfiguredSkills(args, args.cwd ?? process.cwd());
-  const memory = args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+  const memory = args.noMemory ? undefined : SemanticMemoryStore.load(args.memoryFile ?? DEFAULT_MEMORY_FILE);
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
 
@@ -1263,7 +1268,12 @@ async function main(): Promise<void> {
     process.stderr.write(`[hooks] ${err instanceof Error ? err.message : String(err)}\n`);
   }
 
-  const memory = !args.dream && args.memoryFile ? SemanticMemoryStore.load(args.memoryFile) : undefined;
+  // Memory loads by default (design 14 §5.1): `.auriga/memory.jsonl` in the
+  // workspace, `--memory-file` to point elsewhere, `--no-memory` to opt out. A
+  // missing file loads an empty store, so a repo without memory behaves exactly
+  // as before and the prompt gains zero bytes.
+  const memory = !args.dream && !args.noMemory ? SemanticMemoryStore.load(args.memoryFile ?? DEFAULT_MEMORY_FILE) : undefined;
+  const memoryIndex = memory && memory.activeMemories.length > 0 ? renderMemoryIndex(memory.activeMemories) : undefined;
   let model: ModelAdapter;
   let usingMock: boolean;
   let resolvedSource: ModelResolution;
@@ -1323,6 +1333,7 @@ async function main(): Promise<void> {
     ...(args.appendSystemPrompt !== undefined ? { appendSystemPrompt: args.appendSystemPrompt } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(memory ? { memory } : {}),
+    ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });

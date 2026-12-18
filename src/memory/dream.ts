@@ -5,6 +5,7 @@ import type { ModelAdapter } from "../model/adapter.js";
 import type { Message } from "../types.js";
 import { FileEventLog } from "../log/file-event-log.js";
 import type { SemanticMemory } from "./types.js";
+import { hashContent } from "./semantic-store.js";
 import type { SemanticMemoryStore } from "./semantic-store.js";
 
 /**
@@ -51,9 +52,16 @@ export async function runDream(options: DreamOptions): Promise<DreamResult> {
       rejected++;
       continue;
     }
+    // Schema v2 (design 14 §4): Dream only proposes `technique` lessons, and its
+    // reviewer already is the human gate, so approved entries land `active` with
+    // the log path as provenance (the coordinate §5.3 requires).
     const entry: SemanticMemory = {
       id: randomUUID(),
+      type: "technique",
       content,
+      status: "active",
+      hash: hashContent(content),
+      provenance: { logPath: options.logFile },
       source: options.logFile,
       createdAt: new Date().toISOString(),
     };
