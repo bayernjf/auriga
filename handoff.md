@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-10
+> 最近同步：2026-12-24
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -85,6 +85,11 @@
 | AU-75 | 记忆 P3：版本快照与回滚 | planned | p2 | self | `versions/<ts>-<reason>.jsonl` 快照 + `--memory-rollback` + `read_memory --history`；验收：回滚后 store 与快照逐字节一致 | 同上 §8 | 2026-12-08 |
 | AU-76 | 记忆 P4：AB 评估基线 | planned | p2 | self | `evals/memory-ab/` 10–20 任务 with/without 双跑，指标含误用率与矛盾纠正用例 | 同上 §9 | 2026-12-08 |
 | AU-77 | T0-M2 门输入：`audit.config.json`（fast=typecheck） | done | p2 | self | 根目录新增 `audit.config.json`：`fast=[typecheck]`、`release=[typecheck,test]`，argv 数组、无 shell、超时 180s/300s；themis 0.3.0 `--profile fast` 实测 `1/1 passed`（1866ms，overall passed），report 落 `.themis/fast/report.json`，`.themis/` 已 gitignore；**剩**：zeus run 收尾钩子尚未接 | `audit.config.json`、`.gitignore` | 2026-12-10 |
+| AU-78 | 收口小修（S0）：6 项已确认缺陷 | planned | p1 | self | 方案见 `docs/design/17-hardening-execution-plan.md` §2：CLI 续接 `maxTurns` 补偿、ACP 退出 `flushHubUsage`、ACP 透传 `compress`、`resolveWithinCwd` realpath、摘要 usage 入账、死代码文档标注；另含 CHANGELOG/版本发布收口 | 同上 §2 | 2026-12-24 |
+| AU-79 | R1 请求前 token 预算（含 ACP 接线） | planned | p1 | self | 方案见 `docs/design/17-hardening-execution-plan.md` §3（承接 16 号 §2）：`src/context/budget.ts`、四级裁剪阶梯、EWMA 校准、`budget` 事件、`--context-window`/`--no-budget`；ACP 侧透传 `contextWindowTokens` 与 `compress` | 同上 §3 | 2026-12-24 |
+| AU-80 | R2 `auriga stats` 汇总 | planned | p1 | self | 方案见 `docs/design/17-hardening-execution-plan.md` §4（承接 16 号 §3）：`src/stats/aggregate.ts` + `src/cli/stats.ts`，`stats [--since] [--json] [--cwd]`，流式逐行聚合，不 replay | 同上 §4 | 2026-12-24 |
+| AU-81 | R3 `run_shell` 最小隔离（sandbox-exec，opt-in） | planned | p2 | self | 方案见 `docs/design/17-hardening-execution-plan.md` §6（承接 16 号 §4）：`src/tools/sandbox.ts` + `run_shell` 包装 + `--sandbox`/`--sandbox-network`，默认 off，非 macOS 直通提示 | 同上 §6 | 2026-12-24 |
+| AU-82 | R5 真实任务 eval（6 例） | planned | p2 | self | 方案见 `docs/design/17-hardening-execution-plan.md` §7（承接 16 号 §6）：`evals/real/<case>/case.json` + `src/eval/real.ts`，per-case baseCommit worktree、testFile 注入、allowPaths 校验 | 同上 §7 | 2026-12-24 |
 <!-- /tier0:todos -->
 
 
@@ -167,6 +172,7 @@
 
 ## 最近变更
 
+- 2026-12-24（续作方案）：新建 `docs/design/17-hardening-execution-plan.md`，把第二轮评审的 6 条缺陷与 16 号方案的 R1/R2/R3/R5、记忆 P1（AU-73）拆成 S0–S3 四个批次；登记 AU-78（S0 收口小修）、AU-79（R1 token 预算）、AU-80（R2 stats）、AU-81（R3 沙箱）、AU-82（R5 真实 eval），AU-73 从 planned 起本轮实施。只动文档，未改代码。
 - 2026-12-10（T0-M2 门输入）：新增根 `audit.config.json`（fast=`typecheck`、release=`typecheck`+`test`，argv 数组、无 shell）；`node ../themis/dist/cli.js --repo . --config audit.config.json --profile fast --out .themis/fast` 实测 `1/1 passed`、1866ms、`overall: passed`，`report.json` 落 `.themis/fast/`，`.themis/` 已入 `.gitignore`。只加配置与忽略项，未改代码。
 - 2026-12-08（核心加固方案）：新建 `docs/design/16-core-hardening-plan.md`，把成熟度评估的投入项展开到文件级：R1 请求前 token 预算（四级裁剪阶梯 + EWMA 校准）、R2 `auriga stats`（流式聚合 68 个真实会话）、R3 `run_shell` 最小隔离（`sandbox-exec`，opt-in）、R4 记忆索引与写边界（引 14 号稿）、R5 真实任务 eval（`git worktree` + 本仓 6 个真实修复）、R6 工作区快照（论证后建议不做）。四个航班：A(R1+R2) → B(R4) → C(R3) → D(R5)。只动文档，未改代码。
 - 2026-12-08（成熟度评估）：新建 `docs/design/15-agent-maturity.md`，按十层打分 2.9/5（工具 4.0、状态 4.0、评估 3.5、模型 3.5、界面 3.5；隔离 2.0、可观测 2.0、规划 2.0、上下文 2.5、信息面 1.5）。三个短板：`run_shell` 无 OS 隔离、无请求前 token 预算、无可观测聚合。投入排序：P0 上下文预算 / `auriga stats` / AU-72 索引注入；P1 `sandbox-exec` 最小隔离 / 真实任务 eval。只动文档，未改代码。
