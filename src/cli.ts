@@ -63,6 +63,7 @@ import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
 import { runUpdateCommand } from "./cli/update.js";
+import { runStatsCommand } from "./cli/stats.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { InteractivePermission } from "./permission/ask.js";
@@ -91,6 +92,7 @@ Usage:
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
+  auriga stats [--since 7d] [--json] [--cwd <dir>]
   auriga update
 
 Run:
@@ -156,6 +158,11 @@ Help:
 
 Doctor:
   doctor                   Check Node, model config and session dir; exits 1 if a check fails
+
+Stats:
+  stats                    Aggregate sessions in ~/.auriga/sessions
+  --since <window>         Only sessions newer than 7d / 24h / 30m / YYYY-MM-DD
+  --json                   Machine-readable StatsReport (version 1)
 
 Auth:
   auth login               Browser login through model-hub (loopback + PKCE);
@@ -1240,6 +1247,10 @@ async function main(): Promise<void> {
       currentVersion: AURIGA_VERSION,
       packageRoot: fileURLToPath(new URL("..", import.meta.url)),
     });
+    return;
+  }
+  if (args.command === "stats") {
+    await runStatsCommand(args);
     return;
   }
   // With nothing to do, a terminal is a session waiting for its first goal;
