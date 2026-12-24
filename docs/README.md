@@ -30,6 +30,7 @@
 | [`design/14-agent-memory.md`](design/14-agent-memory.md) | 记忆模块：Anthropic 四层在 auriga 的落点、数据模型 v2、索引注入、三道写闸、Dream 2.0 与 P0–P4 排期；动 `src/memory/` 之前读（active） |
 | [`design/15-agent-maturity.md`](design/15-agent-maturity.md) | Agent 成熟度评估：十层打分（2.9/5）、三个短板、影响×成本投入排序；决定先投哪块之前读（active） |
 | [`design/16-core-hardening-plan.md`](design/16-core-hardening-plan.md) | 核心加固方案：预算 / stats / 沙箱 / 记忆 / 真实 eval 六项的文件级设计与验收；开工前读（active） |
+| [`design/17-hardening-execution-plan.md`](design/17-hardening-execution-plan.md) | 续作落地方案：S0 收口小修、R1 token 预算、R2 stats、记忆 P1、R3 沙箱、R5 真实 eval 的文件级设计与验收；本轮开工前读（active） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
 | [`iteration/2026-12-05-au-53.md`](iteration/2026-12-05-au-53.md) | 方案详尽版与落地排期这一轮的过程：读码与联网核对的发现、更正清单、由 agent 定下的决策、待 owner 的两项 |
@@ -49,7 +50,7 @@
 | 目录 | 说明 |
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
-| [`design/`](design/) | 子目录；共 13 个 Markdown 文件 |
+| [`design/`](design/) | 子目录；共 17 个 Markdown 文件 |
 | [`iteration/`](iteration/) | 子目录；共 17 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
