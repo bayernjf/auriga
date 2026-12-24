@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,5 +83,54 @@ describe("file tools on a credential path", () => {
   it("keeps the plain out-of-cwd refusal for escaping paths", () => {
     expect(resolveWithinCwd("/work", "../etc/passwd")).toBeNull();
     expect(resolveWithinCwd("/work", "/etc/passwd")).toBeNull();
+  });
+});
+
+describe("symlinks cannot escape the cwd", () => {
+  let root: string;
+  let cwd: string;
+  let outside: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "auriga-symlink-"));
+    cwd = join(root, "cwd");
+    outside = join(root, "outside");
+    mkdirSync(cwd);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "secret.txt"), "outside secret\n");
+    symlinkSync(outside, join(cwd, "link"), "dir");
+    symlinkSync(join(outside, "secret.txt"), join(cwd, "file-link.txt"), "file");
+    mkdirSync(join(cwd, "inner"));
+    writeFileSync(join(cwd, "inner", "ok.txt"), "inside\n");
+    symlinkSync(join(cwd, "inner"), join(cwd, "inside-link"), "dir");
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("refuses a path that traverses a symlink to outside the cwd", async () => {
+    expect(resolveWithinCwd(cwd, "link/secret.txt")).toBeNull();
+    expect(resolveWithinCwd(cwd, "link/new-file.txt")).toBeNull();
+    expect(resolveWithinCwd(cwd, "file-link.txt")).toBeNull();
+
+    const read = await readFileTool.execute({ path: "link/secret.txt" }, { cwd });
+    expect(read.ok).toBe(false);
+    expect(read.output).toBe("");
+
+    const write = await writeFileTool.execute({ path: "link/pwn.txt", content: "x" }, { cwd });
+    expect(write.ok).toBe(false);
+    expect(existsSync(join(outside, "pwn.txt"))).toBe(false);
+
+    const overwrite = await writeFileTool.execute({ path: "file-link.txt", content: "pwn" }, { cwd });
+    expect(overwrite.ok).toBe(false);
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("outside secret\n");
+  });
+
+  it("still allows a symlink whose target stays inside the cwd", async () => {
+    expect(resolveWithinCwd(cwd, "inside-link/ok.txt")).toBe(join(cwd, "inside-link", "ok.txt"));
+    const read = await readFileTool.execute({ path: "inside-link/ok.txt" }, { cwd });
+    expect(read.ok).toBe(true);
+    expect(read.output).toContain("inside");
   });
 });
