@@ -73,6 +73,8 @@ export interface AcpOptions {
   mcpServers?: McpServerEntry[];
   /** Context window of the model; `usage_update` is only sent when it is known. */
   contextWindowTokens?: number;
+  /** Context compression threshold (`--compress`), same as the CLI. */
+  compress?: number;
   /** User-level hooks (`~/.auriga/settings.json`); absent disables them. */
   hookSettings?: HookSettings;
 }
@@ -481,6 +483,7 @@ function sessionRuntime(
     ...(options.memory && options.memory.activeMemories.length > 0
       ? { memoryIndex: renderMemoryIndex(options.memory.activeMemories) }
       : {}),
+    ...(options.compress !== undefined && options.compress > 0 ? { compress: options.compress } : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
 }

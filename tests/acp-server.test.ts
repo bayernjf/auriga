@@ -357,6 +357,23 @@ describe("ACP session/prompt", () => {
     harness.connection.close();
   });
 
+  it("honours --compress on the ACP path", async () => {
+    // Prompt 2 crosses the 2-message threshold: the summariser consumes the
+    // second scripted reply, and the main call sees the compressed history.
+    const harness = await connect([assistant("first"), assistant("summary"), assistant("second")], {
+      compress: 2,
+    });
+    const sessionId = await newSession(harness, makeDir());
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("one")] });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("two")] });
+
+    const seen = harness.models[0]?.seen ?? [];
+    expect(JSON.stringify(seen[1] ?? [])).toContain("Summarize this conversation");
+    expect(JSON.stringify(seen[2] ?? [])).toContain("compressed summary of 2 earlier message(s)");
+    harness.connection.close();
+  });
+
   it("refuses a second prompt while one is running", async () => {
     const harness = await connect([hangUntilAborted]);
     const sessionId = await newSession(harness, makeDir());

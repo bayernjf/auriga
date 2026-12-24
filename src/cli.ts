@@ -1094,11 +1094,18 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
         ? { contextWindowTokens: resolved.contextWindowTokens }
         : {}),
+      ...(args.compress !== undefined ? { compress: args.compress } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
   );
-  await connection.closed;
+  try {
+    await connection.closed;
+  } finally {
+    // Usage reports are fire-and-forget; drain them before the process exits
+    // (ACP returns before main's try/finally and used to skip this flush).
+    await flushHubUsage();
+  }
 }
 
 async function main(): Promise<void> {
@@ -1393,6 +1400,14 @@ async function main(): Promise<void> {
         process.exitCode = 2;
         return;
       }
+    }
+
+    // A resumed session already has turns in its log; `--max-turns` is this
+    // run's budget on top of them, the same way ACP counts from where the
+    // session already is. Without this a session past the cap dies on turn one.
+    if (args.resume || args.resumeId !== undefined || args.continueLast) {
+      const turnsBefore = deps.log.events.filter((e) => e.type === "assistant").length;
+      if (turnsBefore > 0) config.maxTurns = turnsBefore + config.maxTurns;
     }
 
     if (hostHooks) {
