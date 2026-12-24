@@ -121,7 +121,7 @@
 ## 剩余待办（第⑥项远期 + 已拍板后置）
 
 - **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
-- **主线遗留（已拍板后置）**：LLM 策略提案生成器、CLI 策略回滚命令、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map 见 §迭代路线图 P1（触发条件：出现真实代码库级任务）。
+- **主线遗留（已拍板后置）**：LLM 策略提案生成器、「改流程」proposal 类型 + CLI 动态加载 pipeline；repo map 见 §迭代路线图 P1（触发条件：出现真实代码库级任务）。
 - **条件触发后置**：ACP server（已转入宿主接入主线，见 AU-55）、MCP resources/prompts + 协议版本协商 + HTTP/SSE transport、Skill 内脚本执行（需 OS 沙箱）、OS 沙箱隔离 + zeus 交互审批、diff 高亮、PTY/ANSI 渲染。
 
 ## 迭代路线图（优先级排序，2026-12-05）
@@ -146,7 +146,7 @@
 ### P2 — RSI 元改进补完（L5 收尾）
 
 - LLM 策略提案生成器（「改策略」走「模型提案→人审」，非人写 JSON）。
-- CLI 策略回滚命令（strategy 回滚尚无 CLI 入口）。
+- CLI 策略回滚命令 ✅（`--strategy-rollback` 已落地，2026-12-25）。
 - 「改流程」proposal 类型 + CLI 动态加载 pipeline。
 
 ### P2 — 产品化外壳
@@ -172,6 +172,7 @@
 
 ## 最近变更
 
+- 2026-12-25（CLI 策略回滚命令）：补上 L5 收尾缺口——新增 `--strategy-rollback <version>`，配合 `--strategy <path>` 把策略文件回滚到历史版本（`VersionedStrategy.rollback` 把目标版本 apply 成新版本后 `saveStrategyFile` 落盘，历史可审计）；缺 `--strategy` 或坏版本号退出 2、未知版本退出 1 并列出可用版本。新增 `runStrategyRollbackCommand` + args 解析 + help 文案，测试 4 项（args 1 + CLI 集成 3，覆盖回滚成功/未知版本/缺 `--strategy`）。验证门 typecheck + 106 文件 / 995 项 + build 全绿。
 - 2026-12-25（模型上游诊断 + eval 透传 context-window）：AU-76 基线仍被模型卡住，但定位推进——owner 提供中国站直连端点 `https://api.agnes-ai.cn/v1`（`agnes-3.0-flash`），无需代理、单请求 200 返回 OK；建 `~/.auriga/model.agnes-cn.json`（0600 直连配置，不覆盖原 `model.json`、不在 Git），`-p` 冒烟 `turns=1` 通过。用该端点跑 `--eval-memory-ab` 冒烟（`--eval-runs 1`）：前 2 例 `build-command`/`test-command` with 侧 PASS、without 侧 FAIL（初步印证记忆有助），第 3 例起全部命中免费档 429 限流，72 子进程正式基线跑不完——基线数字仍不可得、未伪造。另一处不依赖模型的收口：`--eval`/`--improve`/`--eval-memory-ab` 三条子进程路径此前不透传 `--context-window`/`--no-budget`（子进程预算恒 off），本轮在 `EvalRunOptions`/`evalChildArgv` 加两个字段并在三处调用点透传，补 2 项测试；验证门 typecheck + 106 文件 / 991 项 + build 全绿。
 - 2026-12-25（记忆 P2–P3 完成、P4 实现完成但基线待跑）：AU-74（Dream 2.0 提案/采纳分离，`967f3b5`+`2f5ddf5`）与 AU-75（版本快照/回滚 `--memory-rollback`，`7f3d8f2`+`7edd593`）已推送 `dev`；AU-76 的评估集与运行器/CLI 已落地，验证门 typecheck + **106 文件 / 989 项** + build 全绿，但本机 model-hub 三个上游实测均不可用（agnes-flash 连接超时、Ark Plan 订阅过期、Ark 按量欠费），真实基线未跑出、未伪造数字。另修一处 `--mock` bug：`modelSource` 忽略 `args.mock` 导致有 `model.json` 时 `--mock` 静默走真实模型，已改为 `--mock` 强制 mock 并补 CLI 回归测试。详见 `docs/iteration/2026-12-25-memory-ab-baseline.md`。
 - 2026-12-25（AU-75 记忆 P3 版本快照与回滚）：`src/memory/versions.ts` 从单一 `snapshotStore` 扩成完整快照/回滚模块——`listSnapshots`（versions 目录按名排序）、`pruneSnapshots`（保留最近 20）、`readSnapshot`（坏行带行号报错）、`rollbackToSnapshot`（先读目标再拍 pre-rollback 快照再 `store.rewrite`，保证回滚可撤销且 prune 不会误删目标）；`snapshotStore` 写完后内建 prune 到 20。CLI `--memory-rollback <snapshot>`（`args.ts` 加 value flag + 缺值 usageError，`cli.ts` 加 `runMemoryRollbackCommand` 支持完整路径或文件名、失败时列出可用快照、帮助文本更新）。测试 `tests/versions.test.ts` 6 项（逐字节一致、pre-rollback 可逆、prune 保留 20、坏行报错）+ `tests/cli-args.test.ts` 加 1 项。验收达成：回滚逐字节一致（测试锁定）、`read_memory --history` 拉完整链（P1 已实现并有 `memory-note.test.ts` 覆盖）。topics 分文件（`memory.topics/<type>.md`）设计正文无 spec，本轮未实现，留待按需。验证门 typecheck + build 全绿；test 978 过、2 项 `sandbox-exec` 环境失败（与 AU-74 同批，无关）。
