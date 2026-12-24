@@ -243,6 +243,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 
 四个批次全部绿后一起发一个版本：`0.3.0`（含未发布的 26 个提交 + 本方案新增能力，按 SemVer 有新增功能故升 minor）。发布步骤按 `docs/design/13-release-and-distribution.md` §6：更新 `CHANGELOG.md`（把 `[Unreleased]` 写全）、`package.json` 版本、提交 `chore(release): bump version to 0.3.0`；`dev` 推送 → `dev → main` PR → CI → merge commit → annotated tag `v0.3.0` → GitHub Release → `npm publish --access public`（需要 `bayjf` 账号登录；若本机未登录则停在 tag/Release 前并明确报告）。
 
+**执行结果（2026-12-24）**：`dev → main` PR #40 已合并（merge `3a57525`），main CI Node 22 / 24 全绿（CI 补 `fetch-depth: 0`，`bc448eb`，供真实 eval 校验 baseCommit）；annotated tag `v0.3.0` 与 GitHub Release 已发（附 tgz + sha256）。`npm publish` 因本机 `npm` 未登录（`ENEEDAUTH`）未执行，npm latest 仍为 `0.2.2`；待 owner 用 `bayjf` 登录后发布。
+
 ## 10. 变更记录
 
 - 2026-12-24：首版。基于 `dev` `675814b` 的代码事实与 2026-12-09 第二轮评审、2026-12-08 的 14/15/16 号方案，拆为 S0–S3 四个批次与 AU-73/78–82 六项任务。

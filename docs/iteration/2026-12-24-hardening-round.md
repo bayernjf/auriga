@@ -84,3 +84,10 @@
 
 - 收口验证门：`npm run typecheck` + `npm test`（104 文件 / 966 项）+ `npm run build` 全绿。
 - 未做/后置：真实模型 eval 跑分；记忆 P2–P4（AU-74～76）；`--eval` 子进程透传 `--context-window`；非 macOS 沙箱（按设计直通并提示）；`npm publish` 需要 `bayjf` 登录（本机 `npm whoami` 未登录）。
+
+## 发布与收口
+
+- 版本提交：`39d9a8c chore(release): bump version to 0.3.0`（`CHANGELOG.md` 把 `[Unreleased]` 收口为 `[0.3.0] - 2026-12-24`，`package.json` / `package-lock.json` 升 0.3.0）。
+- PR #40 `Release v0.3.0: hardening batch`：首次 CI 因 Actions 浅克隆缺少 `evals/real` 引用的 baseCommit，在 `tests/eval-real.test.ts` 失败；补 `.github/workflows/ci.yml` 的 `fetch-depth: 0`（`bc448eb`）后 Node 22 / 24 通过。
+- 合并与发布：PR #40 以 merge commit 合入 `main`（`3a57525`），main CI 绿（run 51588361575）；annotated tag `v0.3.0` 推送；GitHub Release 创建并附 `bayjf-auriga-0.3.0.tgz`（375 文件）与 `.sha256`：https://github.com/bayernjf/auriga/releases/tag/v0.3.0 。tarball SHA-256：`f4784e5afdacacc16470e644fe9036fc22185c3a7ea3ffa19ff69044afdead1b`。
+- **npm 发布阻塞**：本机 `npm whoami` 与 `npm publish --access public` 均报 `ENEEDAUTH`，`@bayjf/auriga` 的 npm latest 仍为 `0.2.2`。待 owner 用 `bayjf` 账号 `npm login` 后在 `v0.3.0` 提交执行 `npm publish --access public`。
