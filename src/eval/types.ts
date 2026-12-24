@@ -22,4 +22,8 @@ export interface EvalCase {
   goal: string;
   setup?(workspace: string): void;
   check(ctx: EvalContext): boolean | Promise<boolean>;
+  /** Per-case git ref for the suite's repo worktree (real-task eval). */
+  repoRef?: string;
+  /** Per-case timeout override, in ms. */
+  timeoutMs?: number;
 }

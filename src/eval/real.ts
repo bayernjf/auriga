@@ -1,0 +1,156 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { EvalCase } from "./types.js";
+import { hiddenTest } from "./asserts.js";
+
+/**
+ * Real-task eval sets (design 16 §6, design 17 §7): each case checks out the
+ * repository at the commit before a real fix, gives the agent the original
+ * goal, then grades by (1) running the fixed test file from HEAD inside the
+ * worktree and (2) requiring every changed path to be in `allowPaths` so the
+ * agent cannot rewrite the yardstick.
+ */
+
+export interface RealCaseSpec {
+  name: string;
+  goal: string;
+  baseCommit: string;
+  testFile: string;
+  timeoutSec: number;
+  allowPaths: string[];
+}
+
+const SAFE_RELATIVE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+function isNonEmptyString(x: unknown): x is string {
+  return typeof x === "string" && x.length > 0;
+}
+
+function assertSafeRelativePath(value: unknown, where: string): asserts value is string {
+  if (!isNonEmptyString(value) || !SAFE_RELATIVE_PATH.test(value) || value.split("/").includes("..")) {
+    throw new Error(`${where}: expected a safe relative path`);
+  }
+}
+
+/** Parse and validate one `case.json` document. */
+export function parseRealCase(data: unknown, where: string): RealCaseSpec {
+  if (!isRecord(data)) throw new Error(`${where}: expected an object`);
+  if (!isNonEmptyString(data.name)) throw new Error(`${where}.name: expected a non-empty string`);
+  if (!isNonEmptyString(data.goal)) throw new Error(`${where}.goal: expected a non-empty string`);
+  if (!isNonEmptyString(data.baseCommit)) throw new Error(`${where}.baseCommit: expected a non-empty string`);
+  assertSafeRelativePath(data.testFile, `${where}.testFile`);
+  if (typeof data.timeoutSec !== "number" || !Number.isFinite(data.timeoutSec) || data.timeoutSec <= 0) {
+    throw new Error(`${where}.timeoutSec: expected a positive number`);
+  }
+  if (!Array.isArray(data.allowPaths) || data.allowPaths.length === 0) {
+    throw new Error(`${where}.allowPaths: expected a non-empty array`);
+  }
+  data.allowPaths.forEach((p, i) => assertSafeRelativePath(p, `${where}.allowPaths[${i}]`));
+  return {
+    name: data.name,
+    goal: data.goal,
+    baseCommit: data.baseCommit,
+    testFile: data.testFile,
+    timeoutSec: data.timeoutSec,
+    allowPaths: data.allowPaths as string[],
+  };
+}
+
+/** Paths changed or added in a worktree relative to HEAD (`git status --porcelain`). */
+export function changedPaths(workspace: string): string[] {
+  const out = execFileSync("git", ["-C", workspace, "status", "--porcelain"], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  const paths: string[] = [];
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    const raw = line.slice(3).trim();
+    if (!raw) continue;
+    // Untracked symlinks are harness-provided dependency links (node_modules),
+    // not edits made by the agent; `node_modules/` in .gitignore does not cover
+    // a symlink.
+    if (line.startsWith("??") && !raw.includes(" -> ")) {
+      try {
+        if (lstatSync(join(workspace, raw.replace(/^"|"$/g, ""))).isSymbolicLink()) continue;
+      } catch {
+        // vanished between status and lstat; count it below
+      }
+    }
+    // Rename/copy lines look like `old -> new`; both sides count as changed.
+    for (const part of raw.includes(" -> ") ? raw.split(" -> ") : [raw]) {
+      paths.push(part.replace(/^"|"$/g, ""));
+    }
+  }
+  return paths;
+}
+
+/** True when a path equals an allowed file or lives under an allowed directory. */
+export function pathAllowed(path: string, allowPaths: readonly string[]): boolean {
+  return allowPaths.some((allowed) => {
+    const prefix = allowed.endsWith("/") ? allowed : `${allowed}/`;
+    return path === allowed || path.startsWith(prefix);
+  });
+}
+
+export function changesAllowed(workspace: string, allowPaths: readonly string[]): boolean {
+  return changedPaths(workspace).every((path) => pathAllowed(path, allowPaths));
+}
+
+/** Load `evals/real/` (one subdirectory per case with a `case.json`). */
+export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    throw new Error(`real eval set is not a directory: ${dir}`);
+  }
+  const caseDirs = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  if (caseDirs.length === 0) throw new Error(`real eval set has no cases: ${dir}`);
+
+  const cases: EvalCase[] = [];
+  for (const caseDir of caseDirs) {
+    const where = join(dir, caseDir, "case.json");
+    if (!existsSync(where)) throw new Error(`${where}: missing case.json`);
+    const spec = parseRealCase(JSON.parse(readFileSync(where, "utf8")) as unknown, where);
+    // Validate the commit and read the fixed test file from the current tree.
+    try {
+      execFileSync("git", ["-C", repoPath, "rev-parse", "--verify", `${spec.baseCommit}^{commit}`], {
+        stdio: "ignore",
+        timeout: 30_000,
+      });
+    } catch {
+      throw new Error(`${where}.baseCommit: not a commit in ${repoPath}: ${spec.baseCommit}`);
+    }
+    const testSource = join(repoPath, spec.testFile);
+    if (!existsSync(testSource)) {
+      throw new Error(`${where}.testFile: not found in ${repoPath}: ${spec.testFile}`);
+    }
+    const testContent = readFileSync(testSource, "utf8");
+    const runTest = hiddenTest({
+      path: spec.testFile,
+      content: testContent,
+      command: `node_modules/.bin/vitest run ${spec.testFile}`,
+      timeoutMs: spec.timeoutSec * 1000,
+    });
+    const result: EvalCase = {
+      name: spec.name,
+      goal: spec.goal,
+      repoRef: spec.baseCommit,
+      timeoutMs: spec.timeoutSec * 1000,
+      check: async (ctx) => {
+        // Grade the diff before injecting the test file so the injected file
+        // never counts as an unauthorised change.
+        if (!changesAllowed(ctx.workspace, spec.allowPaths)) return false;
+        return runTest(ctx);
+      },
+    };
+    cases.push(result);
+  }
+  return cases;
+}

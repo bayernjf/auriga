@@ -89,6 +89,8 @@ export interface HiddenTestSpec {
   content: string;
   /** Runner prefix; defaults to `node_modules/.bin/vitest run`. */
   command?: string;
+  /** Per-test timeout in ms; defaults to 180000. */
+  timeoutMs?: number;
 }
 
 /**
@@ -108,7 +110,7 @@ export function hiddenTest(spec: HiddenTestSpec) {
         cwd: workspace,
         shell: true,
         stdio: "ignore",
-        timeout: 180_000,
+        timeout: spec.timeoutMs ?? 180_000,
       });
       return true;
     } catch {

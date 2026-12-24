@@ -1,0 +1,11 @@
+{
+  "name": "package-model-kit",
+  "goal": "A clean install of the published package fails at startup with ERR_MODULE_NOT_FOUND for @bayjf/model-kit because it is listed in devDependencies. Move @bayjf/model-kit from devDependencies to dependencies in package.json and update package-lock.json so it remains a runtime dependency.",
+  "baseCommit": "06c284e^",
+  "testFile": "tests/cli-package.test.ts",
+  "timeoutSec": 180,
+  "allowPaths": [
+    "package.json",
+    "package-lock.json"
+  ]
+}

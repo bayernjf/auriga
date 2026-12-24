@@ -1,0 +1,10 @@
+{
+  "name": "usage-swallow",
+  "goal": "Stop swallowing model-hub usage report failures in the CLI hub adapter (src/cli.ts). When the hub rejects a usage report with a 4xx, write a stderr line containing 'usage report REJECTED' and the HTTP status such as 'HTTP 400'; for other failures write 'usage report failed'; the run must still exit 0. Wire onUsageReportError on the ModelKitAdapter config.",
+  "baseCommit": "66016c9^",
+  "testFile": "tests/cli-usage-report-failure.test.ts",
+  "timeoutSec": 180,
+  "allowPaths": [
+    "src/cli.ts"
+  ]
+}

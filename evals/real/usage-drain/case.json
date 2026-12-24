@@ -1,0 +1,11 @@
+{
+  "name": "usage-drain",
+  "goal": "Drain in-flight model-hub usage reports before the CLI exits: export flushHubUsage() from src/model/kit.ts that returns immediately if the kit was never loaded and otherwise waits for the kit's tracked usage reports; route usage reporting through the tracked reporter and call flushHubUsage() in the CLI run's finally block.",
+  "baseCommit": "13e4c4d^",
+  "testFile": "tests/kit-flush.test.ts",
+  "timeoutSec": 180,
+  "allowPaths": [
+    "src/cli.ts",
+    "src/model/kit.ts"
+  ]
+}

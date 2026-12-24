@@ -145,8 +145,8 @@ Context and improvement:
   --log-dir <dir>          Batch logs for --dream
 
 Eval (runs each case against a real model, reports pass rate + cost):
-  --eval <path>            Eval set JSON to run
-  --eval-repo <path>       Run each case in a git worktree of this repo
+  --eval <path>            Eval set JSON or real-eval directory to run
+  --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
   --eval-timeout <ms>      Per-case wall-clock cap (default: none)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
