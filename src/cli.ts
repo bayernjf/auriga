@@ -144,6 +144,7 @@ Context and improvement:
                            (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
+  --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
   --dream                  Review run logs into semantic memory (propose → adopt)
   --log-dir <dir>          Batch logs for --dream --out
   --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
@@ -1010,6 +1011,40 @@ async function runMemoryRollbackCommand(args: CliArgs): Promise<void> {
   );
 }
 
+/** `--strategy-rollback <version>`: restore a strategy file to an earlier version. */
+async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
+  const path = args.strategy;
+  if (!path) {
+    process.stderr.write("--strategy-rollback requires --strategy <path>: the strategy file to roll back\n");
+    process.exitCode = 2;
+    return;
+  }
+  const version = Number(args.strategyRollback);
+  if (!Number.isInteger(version) || version < 1) {
+    process.stderr.write(`--strategy-rollback requires a positive integer version (got "${args.strategyRollback}")\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const strategy = loadStrategyFile(path);
+  const target = strategy.history().find((v) => v.version === version);
+  if (!target) {
+    process.stderr.write(`[strategy-rollback] version ${version} not found in ${path}\n`);
+    process.stderr.write(
+      "Available versions:\n" +
+        strategy
+          .history()
+          .map((v) => `  v${v.version} (${v.appliedAt})${v.proposalId ? ` proposal=${v.proposalId}` : ""}`)
+          .join("\n") +
+        "\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const restored = strategy.rollback(version);
+  saveStrategyFile(path, strategy);
+  process.stdout.write(`[strategy-rollback] restored ${path} to v${version} as v${restored}\n`);
+}
+
 /**
  * Run an eval set end to end. Each case runs as a child `auriga -p` process in
  * its own workspace, so a per-case timeout can actually kill the run.
@@ -1377,6 +1412,10 @@ async function main(): Promise<void> {
   }
   if (args.memoryRollback !== undefined) {
     await runMemoryRollbackCommand(args);
+    return;
+  }
+  if (args.strategyRollback !== undefined) {
+    await runStrategyRollbackCommand(args);
     return;
   }
   // With nothing to do, a terminal is a session waiting for its first goal;

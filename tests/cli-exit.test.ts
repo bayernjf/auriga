@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
 
@@ -66,5 +66,53 @@ describe("exit codes", () => {
     const res = await runCli(["--eval-memory-ab", "evals/memory-ab", "--mock"], isolatedEnv(home), ws);
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("--eval-memory-ab requires a real model");
+  }, 60_000);
+
+  it("rolls a strategy file back to an earlier version", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const path = join(tempDir(), "strategy.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        versions: [
+          { version: 1, strategy: { name: "v1", directives: {} }, appliedAt: "2026-01-01T00:00:00.000Z" },
+          { version: 2, strategy: { name: "v2", directives: {} }, appliedAt: "2026-01-02T00:00:00.000Z" },
+        ],
+      }),
+      "utf8",
+    );
+    const res = await runCli(["--strategy", path, "--strategy-rollback", "1"], isolatedEnv(home), ws);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("restored");
+    const after = JSON.parse(readFileSync(path, "utf8"));
+    expect(after.versions).toHaveLength(3);
+    expect(after.versions[2].strategy.name).toBe("v1");
+  }, 60_000);
+
+  it("exits 1 and lists versions when the strategy version is unknown", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const path = join(tempDir(), "strategy.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        versions: [
+          { version: 1, strategy: { name: "v1", directives: {} }, appliedAt: "2026-01-01T00:00:00.000Z" },
+        ],
+      }),
+      "utf8",
+    );
+    const res = await runCli(["--strategy", path, "--strategy-rollback", "9"], isolatedEnv(home), ws);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("version 9 not found");
+  }, 60_000);
+
+  it("exits 2 when --strategy-rollback is used without --strategy", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const res = await runCli(["--strategy-rollback", "1"], isolatedEnv(home), ws);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("requires --strategy");
   }, 60_000);
 });

@@ -60,6 +60,11 @@ describe("parseArgs", () => {
     expect(parseArgs(["--memory-rollback"]).usageError).toContain("requires a value");
   });
 
+  it("parses --strategy-rollback and requires a value", () => {
+    expect(parseArgs(["--strategy", "s.json", "--strategy-rollback", "2"]).strategyRollback).toBe("2");
+    expect(parseArgs(["--strategy-rollback"]).usageError).toContain("requires a value");
+  });
+
   it("parses --eval-memory-ab as a value flag", () => {
     expect(parseArgs(["--eval-memory-ab", "evals/memory-ab"]).evalMemoryAb).toBe("evals/memory-ab");
     expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();

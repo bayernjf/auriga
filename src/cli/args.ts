@@ -79,6 +79,8 @@ export interface CliArgs {
   apply?: string;
   /** `--memory-rollback <snapshot>`: replace the store with a snapshot (path or filename). */
   memoryRollback?: string;
+  /** `--strategy-rollback <version>`: restore a strategy file to an earlier version. */
+  strategyRollback?: string;
   cwd?: string;
   modelConfig?: string;
   /** `--model`: the model this run uses, overriding the configured one. */
@@ -123,6 +125,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-compare",
   "--eval-memory-ab",
   "--strategy",
+  "--strategy-rollback",
   "--compress",
   "--context-window",
   "--skills",
@@ -218,6 +221,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let out: string | undefined;
   let apply: string | undefined;
   let memoryRollback: string | undefined;
+  let strategyRollback: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
   let model: string | undefined;
@@ -279,6 +283,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-compare") evalCompare = optionArgv[++i];
     else if (a === "--eval-memory-ab") evalMemoryAb = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
+    else if (a === "--strategy-rollback") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--strategy-rollback requires a value: a strategy version number";
+      else strategyRollback = value;
+    }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
     else if (a === "--no-budget") noBudget = true;
@@ -360,6 +369,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalCompare !== undefined) args.evalCompare = evalCompare;
   if (evalMemoryAb !== undefined) args.evalMemoryAb = evalMemoryAb;
   if (strategy !== undefined) args.strategy = strategy;
+  if (strategyRollback !== undefined) args.strategyRollback = strategyRollback;
   if (compress !== undefined) args.compress = compress;
   if (since !== undefined) args.since = since;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;
