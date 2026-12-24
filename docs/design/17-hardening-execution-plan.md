@@ -99,6 +99,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 3. `compress`：若提供 `summarizer`，把可丢弃组的前一半交给 `ModelSummarizer`，替换为一条 system 摘要（`[budget summary of N earlier message(s)]`）；摘要 usage 写 `usage` 事件并入 `usageTotal`。
 4. `abort`：仍超预算则不请求模型，`terminate({ reason: "error", lastOutput: "context budget exceeded: estimated X > available Y (window Z, reserve R, margin M)" })`。
 
+**实现注记（2026-12-24）**：`drop-turns` 至少保留 2 个非 system 消息组（不只留最后一组），否则单测里 `compress` 阶梯不可达；`--eval` 子进程暂未透传 `--context-window`。
+
 ### 3.2 事件与接线
 
 - `src/log/events.ts` 新增：
@@ -186,6 +188,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 - `ToolContext` 增加可选 `sandbox?: { mode: "workspace"; allowNetwork: boolean }`；`SessionConfig`/`RuntimeOptions` 增加 `sandbox?`；`driveLoop` 把 `config.sandbox` 放进 ctx。
 - CLI：`--sandbox <off|workspace>`（默认 off）、`--sandbox-network`；非法值 usageError；help 同步。不做 ACP 默认开启（ACP 默认保持 D0 且不配沙箱）。
 
+**实现注记（2026-12-24）**：实测 SBPL 规则顺序确为后写生效；但子路径匹配内核看到的真实路径，macOS 的 `/var/folders` 必须 `realpathSync` 成 `/private/var/folders`，否则 cwd 内的写入也会被拒。`buildSandboxProfile` 因此对可写目录统一 canonicalize 并去重（`/tmp` 与 `/private/tmp` 合并为一条）。
+
 **验收**：
 - profile 快照 / 转义单测；非 macOS 直通单测。
 - macOS 实施用例：临时 cwd + 外部文件，`touch <cwd>/x` 通过；`rm -f <外部文件>` 失败且文件仍在；`curl`/`node fetch` 到本地 HTTP 服务默认失败，加 `allowNetwork` 通过；错误 stderr 原样回给模型（通过 run_shell 返回的 error/output）。
@@ -213,6 +217,7 @@ async function applyBudget(input): Promise<BudgetDecision>
 - `EvalCase` 增加可选 `repoRef?: string`（本 case 的 worktree 检出 ref）与 `timeoutMs?: number`（覆盖套件超时）；`runEvalSet` 的 workspace 工厂按 case 取 ref，`sampleCase` 按 case 取 timeout；保持 `makeWorkspace(caseName)` 外部 API 兼容。
 - 判分（`real.ts` 构造的 check）：先 `git status --porcelain` 枚举改动/新增路径，要求全部落在 `allowPaths`（路径等于或位于某前缀目录下）；再把 repo 中 `testFile` 的当前内容注入 worktree（覆盖可能的改动）并跑 `node_modules/.bin/vitest run <testFile>`，exit 0 才算过；最后删除注入文件。timeout 取 `timeoutSec * 1000`。
 - CLI `--eval <path>`：`path` 是目录时走 `loadRealEvalSet`，并默认以 `--eval-repo` 或当前目录作为 git 仓库；`--eval-repo` 必填时可省略（默认 cwd）；帮助文本更新。
+- **实现注记（2026-12-24）**：harness 在 worktree 里软链 `node_modules`，`.gitignore` 的 `node_modules/` 不匹配软链，`git status --porcelain` 会报 `?? node_modules`；`changedPaths` 因此忽略未跟踪的软链（`tests/eval-real.test.ts` 固定）。
 
 **验收与证据**：
 - 单测：loader 校验（坏字段 / 不存在 baseCommit / 不存在 testFile 报错）、`allowPaths` 判定、`git status` 解析。
@@ -241,3 +246,4 @@ async function applyBudget(input): Promise<BudgetDecision>
 ## 10. 变更记录
 
 - 2026-12-24：首版。基于 `dev` `675814b` 的代码事实与 2026-12-09 第二轮评审、2026-12-08 的 14/15/16 号方案，拆为 S0–S3 四个批次与 AU-73/78–82 六项任务。
+- 2026-12-24（续）：S0–S3 四批全部落地并验证（104 文件 / 966 项）；补 §3.1、§6、§7.2 的实现注记。过程与证据见 `docs/iteration/2026-12-24-hardening-round.md`。
