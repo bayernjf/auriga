@@ -104,7 +104,9 @@ export function resolveWithinCwd(cwd: string, input: string): string | null {
   try {
     realCwd = realpathSync(cwd);
   } catch {
-    realCwd = cwd;
+    // The cwd may not exist yet (tests use synthetic paths): resolve its
+    // existing prefix the same way as the target so /tmp and /private/tmp agree.
+    realCwd = realTargetOf(resolve(cwd)) ?? resolve(cwd);
   }
   const realAbs = realTargetOf(abs);
   if (realAbs === null) return null;
