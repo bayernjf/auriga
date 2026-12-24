@@ -63,6 +63,7 @@ import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
 import { runUpdateCommand } from "./cli/update.js";
+import { runStatsCommand } from "./cli/stats.js";
 import { appendInputLine, composedText } from "./cli/interactive-input.js";
 import { DangerLevelPermission } from "./permission/danger-level.js";
 import { InteractivePermission } from "./permission/ask.js";
@@ -91,6 +92,7 @@ Usage:
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
+  auriga stats [--since 7d] [--json] [--cwd <dir>]
   auriga update
 
 Run:
@@ -127,6 +129,10 @@ Context and improvement:
   --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
+  --context-window <n>     Model context window in tokens (enables request budget)
+  --no-budget              Disable the pre-request token budget
+  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off)
+  --sandbox-network        Allow network inside the sandbox (default: denied)
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
                            A/B cases run as child processes: --eval-repo,
@@ -139,8 +145,8 @@ Context and improvement:
   --log-dir <dir>          Batch logs for --dream
 
 Eval (runs each case against a real model, reports pass rate + cost):
-  --eval <path>            Eval set JSON to run
-  --eval-repo <path>       Run each case in a git worktree of this repo
+  --eval <path>            Eval set JSON or real-eval directory to run
+  --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
   --eval-timeout <ms>      Per-case wall-clock cap (default: none)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
@@ -154,6 +160,11 @@ Help:
 
 Doctor:
   doctor                   Check Node, model config and session dir; exits 1 if a check fails
+
+Stats:
+  stats                    Aggregate sessions in ~/.auriga/sessions
+  --since <window>         Only sessions newer than 7d / 24h / 30m / YYYY-MM-DD
+  --json                   Machine-readable StatsReport (version 1)
 
 Auth:
   auth login               Browser login through model-hub (loopback + PKCE);
@@ -1069,6 +1080,8 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
     return;
   }
 
+  const contextWindow = args.contextWindow ?? (resolved.kind !== "mock" ? resolved.contextWindowTokens : undefined);
+
   // Loaded here rather than at startup: the SDK is only needed to serve ACP,
   // and every other command should start without paying for it.
   const { serveAcp } = await import("./host/acp/server.js");
@@ -1091,14 +1104,20 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
       ...(hookSettings ? { hookSettings } : {}),
       // Only a configured context window lets the host report usage_update.
-      ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
-        ? { contextWindowTokens: resolved.contextWindowTokens }
-        : {}),
+      ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
+      ...(args.noBudget ? { noBudget: true } : {}),
+      ...(args.compress !== undefined ? { compress: args.compress } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
   );
-  await connection.closed;
+  try {
+    await connection.closed;
+  } finally {
+    // Usage reports are fire-and-forget; drain them before the process exits
+    // (ACP returns before main's try/finally and used to skip this flush).
+    await flushHubUsage();
+  }
 }
 
 async function main(): Promise<void> {
@@ -1232,6 +1251,10 @@ async function main(): Promise<void> {
     });
     return;
   }
+  if (args.command === "stats") {
+    await runStatsCommand(args);
+    return;
+  }
   // With nothing to do, a terminal is a session waiting for its first goal;
   // anything else (a pipe, --print, an editor) still gets the usage text,
   // because there is no one there to type.
@@ -1302,6 +1325,15 @@ async function main(): Promise<void> {
     return;
   }
 
+  // Pre-request token budget: an explicit window wins, then the model config's
+  // contextWindowTokens. Without one the budget stays off (unchanged behavior).
+  const contextWindow = args.noBudget
+    ? undefined
+    : args.contextWindow ?? (resolvedSource.kind !== "mock" ? resolvedSource.contextWindowTokens : undefined);
+  if (!args.noBudget && contextWindow === undefined && resolvedSource.kind !== "mock") {
+    process.stderr.write("[budget] off: no context window configured (use --context-window <n> or --no-budget)\n");
+  }
+
   // A scripted demo in --print mode is indistinguishable from a real run to a
   // supervising process: it exits 0 and writes files. Refuse it unless the
   // caller asked for the demo explicitly, so an integration that forgot to
@@ -1335,6 +1367,10 @@ async function main(): Promise<void> {
     ...(memory ? { memory } : {}),
     ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+    ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
+    ...(args.sandbox === "workspace"
+      ? { sandbox: { mode: "workspace" as const, allowNetwork: args.sandboxNetwork === true } }
+      : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
   const { config } = runtime;
@@ -1395,14 +1431,22 @@ async function main(): Promise<void> {
       }
     }
 
+    // A resumed session already has turns in its log; `--max-turns` is this
+    // run's budget on top of them, the same way ACP counts from where the
+    // session already is. Without this a session past the cap dies on turn one.
+    if (args.resume || args.resumeId !== undefined || args.continueLast) {
+      const turnsBefore = deps.log.events.filter((e) => e.type === "assistant").length;
+      if (turnsBefore > 0) config.maxTurns = turnsBefore + config.maxTurns;
+    }
+
+    if (sessionId) deps.sessionId = sessionId;
+    if (transcriptPath) deps.transcriptPath = transcriptPath;
     if (hostHooks) {
       hostHooks.setSession({
         ...(sessionId ? { sessionId } : {}),
         ...(transcriptPath ? { transcriptPath } : {}),
       });
       deps.hostHooks = hostHooks;
-      if (sessionId) deps.sessionId = sessionId;
-      if (transcriptPath) deps.transcriptPath = transcriptPath;
     }
 
     // `--output-format stream-json` writes the very payloads an editor receives,
@@ -1514,6 +1558,7 @@ async function main(): Promise<void> {
         const created = store.create();
         deps.log = created.log;
         sessionId = created.id;
+        deps.sessionId = created.id;
         return created.id;
       },
     });

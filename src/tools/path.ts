@@ -1,4 +1,5 @@
-import { resolve, relative, isAbsolute, basename, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { resolve, relative, isAbsolute, basename, sep, dirname, join } from "node:path";
 
 /**
  * Path safety for the builtin file tools.
@@ -60,16 +61,56 @@ export function credentialPathReason(abs: string): string | null {
   return null;
 }
 
+function isOutside(base: string, target: string): boolean {
+  const rel = relative(base, target);
+  return rel === ".." || rel.startsWith("../") || isAbsolute(rel);
+}
+
+/**
+ * Resolve symlinks along the deepest existing prefix of `abs` and append the
+ * part that does not exist yet. A path that does not exist is checked through
+ * its nearest existing ancestor, so mkdir + write cannot walk out via a link.
+ */
+function realTargetOf(abs: string): string | null {
+  let current = abs;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return tail.length > 0 ? join(real, ...tail.reverse()) : real;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+      const parent = dirname(current);
+      if (parent === current) return null;
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
 /**
  * Resolve an input path against the working directory and fail closed when it
  * escapes the cwd or lands on a credential carrier.
+ *
+ * The lexical check alone is not enough: a symlink inside the cwd can point
+ * outside it. The real path is therefore checked against the real cwd too.
  */
 export function resolveWithinCwd(cwd: string, input: string): string | null {
   const abs = resolve(cwd, input);
-  const rel = relative(cwd, abs);
-  if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
-    return null;
-  }
+  if (isOutside(cwd, abs)) return null;
   if (credentialPathReason(abs) !== null) return null;
+  let realCwd: string;
+  try {
+    realCwd = realpathSync(cwd);
+  } catch {
+    // The cwd may not exist yet (tests use synthetic paths): resolve its
+    // existing prefix the same way as the target so /tmp and /private/tmp agree.
+    realCwd = realTargetOf(resolve(cwd)) ?? resolve(cwd);
+  }
+  const realAbs = realTargetOf(abs);
+  if (realAbs === null) return null;
+  if (isOutside(realCwd, realAbs)) return null;
+  if (credentialPathReason(realAbs) !== null) return null;
   return abs;
 }

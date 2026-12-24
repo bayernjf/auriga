@@ -357,6 +357,23 @@ describe("ACP session/prompt", () => {
     harness.connection.close();
   });
 
+  it("honours --compress on the ACP path", async () => {
+    // Prompt 2 crosses the 2-message threshold: the summariser consumes the
+    // second scripted reply, and the main call sees the compressed history.
+    const harness = await connect([assistant("first"), assistant("summary"), assistant("second")], {
+      compress: 2,
+    });
+    const sessionId = await newSession(harness, makeDir());
+
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("one")] });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("two")] });
+
+    const seen = harness.models[0]?.seen ?? [];
+    expect(JSON.stringify(seen[1] ?? [])).toContain("Summarize this conversation");
+    expect(JSON.stringify(seen[2] ?? [])).toContain("compressed summary of 2 earlier message(s)");
+    harness.connection.close();
+  });
+
   it("refuses a second prompt while one is running", async () => {
     const harness = await connect([hangUntilAborted]);
     const sessionId = await newSession(harness, makeDir());
@@ -1211,13 +1228,25 @@ describe("ACP usage update (H3-9)", () => {
 
   it("sends usage_update when the context window is configured", async () => {
     const harness = await connect([assistant("hi")], {
-      contextWindowTokens: 1000,
+      contextWindowTokens: 50_000,
       modelCatalog: usageModel([assistant("hi")]),
     });
     const sessionId = await newSession(harness, makeDir());
     await harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] });
 
-    expect(usageUpdates(harness)).toEqual([{ sessionUpdate: "usage_update", used: 15, size: 1000 }]);
+    expect(usageUpdates(harness)).toEqual([{ sessionUpdate: "usage_update", used: 15, size: 50_000 }]);
+    harness.connection.close();
+  });
+
+  it("fails the prompt when the configured context window cannot hold the request", async () => {
+    const harness = await connect([assistant("hi")], {
+      contextWindowTokens: 1000,
+      modelCatalog: usageModel([assistant("hi")]),
+    });
+    const sessionId = await newSession(harness, makeDir());
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] }),
+    ).rejects.toMatchObject({ code: -32603 });
     harness.connection.close();
   });
 

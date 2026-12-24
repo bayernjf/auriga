@@ -1,6 +1,7 @@
 // Core protocol types shared across the harness (M1-1).
 
 import type { ContractSpec } from "./tools/contract.js";
+import type { SandboxOptions } from "./tools/sandbox.js";
 
 export type Role = "system" | "user" | "assistant" | "tool";
 
@@ -57,6 +58,12 @@ export interface ToolContext {
   cwd: string;
   /** Set by the loop so long-running tools can stop on Ctrl+C twice. */
   signal?: AbortSignal;
+  /** Session id of the run; memory_note records it as provenance. */
+  sessionId?: string;
+  /** Current turn of the run (1-based), set by the loop before each tool call. */
+  turn?: number;
+  /** Opt-in workspace sandbox for run_shell (design 16 §4). */
+  sandbox?: SandboxOptions;
 }
 
 /**

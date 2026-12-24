@@ -48,6 +48,7 @@
 - **auriga 取舍**：薄内核 + 扩展点注册表，**loop 是内核一等公民、不插件化**。理由：RSI 需要一个稳定、可观测、可审计的内核；DSH 式"loop 可替换"换来极致灵活，却牺牲可预测性，与 RSI 相悖。
 - **四类扩展点**：`Tool`（工具注册）、`Hook`（生命周期钩子：run 前/后、每轮前/后）、`ModelAdapter`（模型接入）、`ContextAssembler`（上下文装配）、`Store`（会话/证据存储）。
 - **阶段**：M1 落 Tool + ModelAdapter；M2 落 Hook；M3 落 Store/证据。
+- **2026-12-24 现状标注**：插件级 `Hook`（`src/plugin/host.ts` 的 `registerHook`）已接入 loop 但**无任何内置或外部贡献者**（全仓 `src/` 无调用者，仅测试覆盖）；当前真正在生产上跑的是宿主级 hooks（`src/host/hooks/`，来自 `~/.auriga/settings.json`）。两者是独立系统，勿混读。
 
 ### 2.2 知识库
 
@@ -78,6 +79,7 @@
 - **M1**：全量回喂（ADR-0001）+ 工具输出截断 8K（ADR-0004）。
 - **M2+（装配层演进，不动内核）**：repo map（Aider，tree-sitter 抽符号按相关性排序）、compaction/summarize（Gemini CLI / Codex）、相关性排序。
 - **扩展点**：`ContextAssembler` 接口——内核不关心"喂了什么、怎么压缩"。
+- **2026-12-24 现状标注**：日志级 `compactLog` / `FileEventLog.rotate`（`src/log/event-log.ts`、`src/log/file-event-log.ts`）已实现并有测试，但**无生产调用者**；当前生效的压缩是装配层 `CompressingAssembler`（`--compress`）与 R1 的请求前 token 预算。接入 `rotate` 会改变日志回放行号语义，启用前需先修 provenance 坐标。
 
 ### 2.6 工具调用
 

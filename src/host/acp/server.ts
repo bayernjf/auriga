@@ -73,6 +73,10 @@ export interface AcpOptions {
   mcpServers?: McpServerEntry[];
   /** Context window of the model; `usage_update` is only sent when it is known. */
   contextWindowTokens?: number;
+  /** `--no-budget`: keep the window for usage_update but disable the request budget. */
+  noBudget?: boolean;
+  /** Context compression threshold (`--compress`), same as the CLI. */
+  compress?: number;
   /** User-level hooks (`~/.auriga/settings.json`); absent disables them. */
   hookSettings?: HookSettings;
 }
@@ -277,6 +281,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           registry: session.runtime.registry,
           executor: session.runtime.executor,
           config: { ...session.runtime.config, maxTurns: turnsBefore + options.maxTurns },
+          sessionId: session.id,
           log: stream.log,
           hooks: session.runtime.hooks,
           ...(session.runtime.hostHooks ? { hostHooks: session.runtime.hostHooks } : {}),
@@ -480,6 +485,10 @@ function sessionRuntime(
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.memory && options.memory.activeMemories.length > 0
       ? { memoryIndex: renderMemoryIndex(options.memory.activeMemories) }
+      : {}),
+    ...(options.compress !== undefined && options.compress > 0 ? { compress: options.compress } : {}),
+    ...(options.contextWindowTokens !== undefined && !options.noBudget
+      ? { contextWindowTokens: options.contextWindowTokens }
       : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });

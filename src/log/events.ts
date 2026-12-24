@@ -22,6 +22,20 @@ export type LogEvent = EventMeta &
     | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
     | { type: "usage"; usage: TokenUsage }
     | {
+        /**
+         * Pre-request context budget decision (design 16 §2). `actual` is
+         * appended after the response for calibration replay.
+         */
+        type: "budget";
+        estimated: number;
+        actual?: number;
+        available: number;
+        action: "none" | "trim-tools" | "drop-turns" | "compress" | "abort";
+        droppedMessages: number;
+        droppedChars: number;
+        factor?: number;
+      }
+    | {
         /** Diagnostics for one model request; never replayed into the conversation. */
         type: "model_call";
         elapsedMs: number;

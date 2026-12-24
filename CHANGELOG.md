@@ -4,7 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-24
+
+### Added
+
+- Pre-request token budget: `src/context/budget.ts` estimates the request with
+  a calibrated EWMA factor and trims in four steps (`trim-tools` → `drop-turns`
+  → `compress` → `abort`), recording `budget` events. Enabled with
+  `--context-window <n>` or `contextWindowTokens`, disabled with `--no-budget`;
+  passed through to ACP sessions.
+- `auriga stats [--since <Nd|Nh|Nm|YYYY-MM-DD>] [--cwd <path>] [--json]`:
+  streams session logs line by line and reports sessions, terminations, turn
+  percentiles, tokens, tool calls, memory reads, and bad lines.
+- Memory write boundary (P1): `memory_note` writes only `unverified` entries
+  with session provenance, exact-hash and near-duplicate detection (writes
+  `disputed` when similar), `read_memory` filters and history, and ADR-0010.
+- Opt-in `run_shell` sandbox on macOS: `--sandbox workspace` wraps commands in
+  `sandbox-exec` with writes limited to the workspace, temp dirs and
+  `~/.auriga`; `--sandbox-network` allows network. Default remains off.
+- Real-task eval set `evals/real/` with six cases and `auriga --eval <dir>`
+  support: per-case base commit worktree, `allowPaths` diff gate, and the HEAD
+  test file injected and run for grading.
+- Outbound fetch SSRF guard and connection pinning; `http_fetch` follows
+  redirects and file tools refuse credential paths; tool output contracts and
+  a declarative permission policy layer.
+- Tools for CSV, XLSX, SQLite, HTTP, PDF, DOCX and PPTX; bounded zip
+  decompression with entry-count and byte ceilings.
+- Memory P0: v2 entry model (type/status/hash/provenance/supersedes) and memory
+  index injection into the system prompt.
+- `audit.config.json` with `fast` and `release` profiles for themis.
+
+### Fixed
+
+- Resumed CLI sessions (`--resume` / `--continue`) now compensate `maxTurns`
+  for turns already spent.
+- ACP runs flush pending hub usage reports before exit and honor `--compress`.
+- `resolveWithinCwd` resolves symlinks and missing cwd prefixes, closing a
+  symlink escape.
+- Compressing summaries report their usage so it counts toward session totals.
+- CLI usage report failures are no longer swallowed: 4xx reports `usage report
+  REJECTED` with the HTTP status, other failures report `usage report failed`.
+- `@bayjf/model-kit` bumped to 0.5.1 and kept a runtime dependency.
 
 ## [0.2.2] - 2026-12-07
 

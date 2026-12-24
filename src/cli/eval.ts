@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { FileEventLog } from "../log/file-event-log.js";
 import { loadEvalSet } from "../eval/load.js";
+import { loadRealEvalSet } from "../eval/real.js";
 import {
   compareEval,
   estimateSpread,
@@ -505,10 +506,12 @@ export interface EvalCommandOptions {
 
 /** Load a set, run it, and return the summary. */
 export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSummary> {
-  const cases = loadEvalSet(options.setPath);
+  const isRealDir = statSync(options.setPath).isDirectory();
+  const repoPath = options.repo ?? (isRealDir ? process.cwd() : undefined);
+  const cases = isRealDir ? loadRealEvalSet(options.setPath, repoPath!) : loadEvalSet(options.setPath);
   const suiteOptions: Parameters<typeof runEvalSet>[2] = {
-    ...(options.repo !== undefined
-      ? { repo: { path: options.repo, ...(options.linkDirs ? { linkDirs: options.linkDirs } : {}) } }
+    ...(repoPath !== undefined
+      ? { repo: { path: repoPath, ...(options.linkDirs ? { linkDirs: options.linkDirs } : {}) } }
       : {}),
     ...(options.caseTimeoutMs !== undefined ? { caseTimeoutMs: options.caseTimeoutMs } : {}),
     ...(options.retries !== undefined ? { retries: options.retries } : {}),

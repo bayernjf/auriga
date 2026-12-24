@@ -1,0 +1,10 @@
+{
+  "name": "zip-bomb-bound",
+  "goal": "Bound zip decompression in src/tools/zip.ts. readZip currently inflates entries without any ceiling, so a crafted archive can allocate without limit. Add ceilings at entry count (20,000), declared uncompressed total (500 MB) and actual inflated byte total (500 MB), capping each inflate call at the remaining budget so an under-declared header still cannot exceed it. Export MAX_ZIP_ENTRIES = 20000 and accept injectable limits readZip(buf, { maxEntries?, maxTotalUncompressed? }); entry count errors should contain 'entries, above the <n> limit' and byte-ceiling errors 'possible decompression bomb'.",
+  "baseCommit": "75f3853^",
+  "testFile": "tests/zip-guards.test.ts",
+  "timeoutSec": 180,
+  "allowPaths": [
+    "src/tools/zip.ts"
+  ]
+}

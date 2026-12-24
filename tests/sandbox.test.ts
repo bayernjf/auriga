@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "../src/cli/args.js";
+import { runShellTool } from "../src/tools/builtin/run-shell.js";
+import {
+  SANDBOX_EXEC,
+  buildSandboxProfile,
+  escapeSchemeString,
+  sandboxAvailable,
+  wrapShellCommand,
+} from "../src/tools/sandbox.js";
+
+const dirs: string[] = [];
+function makeDir(prefix = "auriga-sandbox-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("sandbox profile", () => {
+  it("denies network and file writes outside the workspace by default", () => {
+    const profile = buildSandboxProfile({ cwd: "/work/project", allowNetwork: false, home: "/Users/me" });
+    expect(profile).toContain("(version 1)");
+    expect(profile).toContain("(allow default)");
+    expect(profile).toContain("(deny network*)");
+    expect(profile).toContain("(deny file-write*)");
+    expect(profile).toContain('(subpath "/work/project")');
+    expect(profile).toContain('(subpath "/private/tmp")');
+    expect(profile.match(/\(subpath "\/private\/tmp"\)/g)).toHaveLength(1);
+    expect(profile).toContain('(subpath "/Users/me/.auriga")');
+    // Last matching rule wins: allows come after the deny.
+    expect(profile.indexOf("(deny file-write*)")).toBeLessThan(profile.indexOf("(allow file-write*"));
+  });
+
+  it("omits the network deny when network is allowed", () => {
+    const profile = buildSandboxProfile({ cwd: "/work", allowNetwork: true, home: "/home/me" });
+    expect(profile).not.toContain("(deny network*)");
+    expect(profile).toContain("(allow file-write*");
+  });
+
+  it("escapes quotes and backslashes in paths", () => {
+    expect(escapeSchemeString('/tmp/a"b\\c')).toBe('/tmp/a\\"b\\\\c');
+    const profile = buildSandboxProfile({ cwd: '/tmp/a"b', allowNetwork: false, home: "/home/me" });
+    expect(profile).toContain('(subpath "/tmp/a\\"b")');
+  });
+
+  it("wraps the command in sandbox-exec with sh -c", () => {
+    const wrapped = wrapShellCommand("echo hi", { cwd: "/work", allowNetwork: false, home: "/home/me" });
+    expect(wrapped.file).toBe(SANDBOX_EXEC);
+    expect(wrapped.args.slice(0, 3)).toEqual(["-p", expect.stringContaining("(version 1)"), "/bin/sh"]);
+    expect(wrapped.args.slice(3)).toEqual(["-c", "echo hi"]);
+  });
+
+  it("reports availability by platform", () => {
+    expect(sandboxAvailable("linux")).toBe(false);
+    expect(sandboxAvailable("win32")).toBe(false);
+    expect(sandboxAvailable("darwin")).toBe(existsSync(SANDBOX_EXEC));
+  });
+
+  it("parses --sandbox and --sandbox-network, rejecting bad modes", () => {
+    const args = parseArgs(["--sandbox", "workspace", "--sandbox-network", "go"]);
+    expect(args.sandbox).toBe("workspace");
+    expect(args.sandboxNetwork).toBe(true);
+    const off = parseArgs(["--sandbox", "off", "go"]);
+    expect(off.sandbox).toBe("off");
+    const bad = parseArgs(["--sandbox", "chroot", "go"]);
+    expect(bad.usageError).toContain("--sandbox");
+  });
+});
+
+const macSandbox = process.platform === "darwin" && existsSync(SANDBOX_EXEC);
+
+describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
+  it("allows writes inside the workspace and refuses writes outside it", async () => {
+    const root = makeDir();
+    const cwd = join(root, "ws");
+    const outside = join(root, "outside");
+    mkdirSync(cwd);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "keep", "utf8");
+    const ctx = { cwd, sandbox: { mode: "workspace" as const, allowNetwork: false } };
+
+    const inside = await runShellTool.execute({ command: "touch inside.txt" }, ctx);
+    expect(inside.ok).toBe(true);
+    expect(existsSync(join(cwd, "inside.txt"))).toBe(true);
+
+    const denied = await runShellTool.execute({ command: `touch "${join(outside, "pwn.txt")}"` }, ctx);
+    expect(denied.ok).toBe(false);
+    expect(existsSync(join(outside, "pwn.txt"))).toBe(false);
+
+    const kept = await runShellTool.execute({ command: `rm -f "${join(outside, "keep.txt")}"` }, ctx);
+    expect(kept.ok).toBe(false);
+    expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+  }, 60_000);
+
+  it("denies network unless allowNetwork is set", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const cwd = makeDir("auriga-sandbox-net-");
+    const command = `node -e "fetch('http://127.0.0.1:${port}').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(2))"`;
+    try {
+      const denied = await runShellTool.execute(
+        { command },
+        { cwd, sandbox: { mode: "workspace", allowNetwork: false } },
+      );
+      expect(denied.ok).toBe(false);
+
+      const allowed = await runShellTool.execute(
+        { command },
+        { cwd, sandbox: { mode: "workspace", allowNetwork: true } },
+      );
+      expect(allowed.ok).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 60_000);
+});

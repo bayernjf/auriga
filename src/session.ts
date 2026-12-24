@@ -1,10 +1,15 @@
-import type { Message, Tool } from "./types.js";
+import type { Message, TokenUsage, Tool } from "./types.js";
 import type { Skill } from "./skill/types.js";
+import type { SandboxOptions } from "./tools/sandbox.js";
 
 export interface SessionConfig {
   maxTurns: number;
   maxOutputTokens: number;
   cwd: string;
+  /** Context window of the model; enables the pre-request token budget when set. */
+  contextWindowTokens?: number;
+  /** Opt-in workspace sandbox for run_shell. */
+  sandbox?: SandboxOptions;
 }
 
 export interface Session {
@@ -16,6 +21,11 @@ export interface Session {
 
 export interface ContextAssembler {
   build(session: Session, tools: Tool[]): Promise<Message[]>;
+  /**
+   * Usage spent while assembling (an active compression summarises a slice of
+   * history). The loop logs it as a `usage` event; absent means nothing to add.
+   */
+  takeUsage?(): TokenUsage | undefined;
 }
 
 export const SYSTEM_PROMPT =

@@ -27,7 +27,7 @@ export interface CliArgs {
   appendSystemPrompt?: string;
   /** A flag that was given an illegal or missing value; reported as a usage error. */
   usageError?: string;
-  /** `doctor` today; `acp` and `update` are recognised so they fail clearly instead of becoming a goal. */
+  /** `doctor`, `stats`, `acp`, `auth` and `update`; other tokens become the goal. */
   command?: Subcommand;
   progress: boolean;
   quiet: boolean;
@@ -50,6 +50,16 @@ export interface CliArgs {
   evalCompare?: string;
   strategy?: string;
   compress?: number;
+  /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
+  since?: string;
+  /** `--context-window`: model context window in tokens; enables the request budget. */
+  contextWindow?: number;
+  /** `--no-budget`: disable the pre-request token budget. */
+  noBudget?: boolean;
+  /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS). */
+  sandbox?: "off" | "workspace";
+  /** `--sandbox-network`: allow network inside the workspace sandbox. */
+  sandboxNetwork?: boolean;
   resume?: boolean;
   /** `--resume <uuid>`: continue that stored session with a new goal. */
   resumeId?: string;
@@ -84,8 +94,8 @@ const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
 export type InputFormat = "text" | "stream-json";
 const INPUT_FORMATS: readonly InputFormat[] = ["text", "stream-json"];
 
-export type Subcommand = "doctor" | "acp" | "update" | "auth";
-const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth"];
+export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats";
+const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats"];
 
 /** Flags that consume the next token, so a value is never mistaken for a subcommand. */
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -105,6 +115,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-compare",
   "--strategy",
   "--compress",
+  "--context-window",
   "--skills",
   "--danger-level",
   "--memory-file",
@@ -117,6 +128,9 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--verify",
   "--output-format",
   "--permission-mode",
+  "--context-window",
+  "--sandbox",
+  "--since",
   "-C",
   "--cwd",
 ]);
@@ -173,6 +187,11 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalCompare: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
+  let since: string | undefined;
+  let contextWindow: number | undefined;
+  let noBudget = false;
+  let sandboxMode: "off" | "workspace" | undefined;
+  let sandboxNetwork = false;
   let resume = false;
   let resumeId: string | undefined;
   let continueLast = false;
@@ -244,6 +263,16 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-compare") evalCompare = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
+    else if (a === "--no-budget") noBudget = true;
+    else if (a === "--sandbox") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
+      else if (value === "off" || value === "workspace") sandboxMode = value;
+      else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace)`;
+    }
+    else if (a === "--sandbox-network") sandboxNetwork = true;
+    else if (a === "--since") since = optionArgv[++i];
     else if (a === "--resume") {
       // A UUID right after --resume is a session id; any other token keeps the
       // old valueless form and stays part of the goal.
@@ -307,6 +336,11 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalCompare !== undefined) args.evalCompare = evalCompare;
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
+  if (since !== undefined) args.since = since;
+  if (contextWindow !== undefined) args.contextWindow = contextWindow;
+  if (noBudget) args.noBudget = true;
+  if (sandboxMode !== undefined) args.sandbox = sandboxMode;
+  if (sandboxNetwork) args.sandboxNetwork = true;
   if (resume) args.resume = true;
   if (resumeId !== undefined) args.resumeId = resumeId;
   if (continueLast) args.continueLast = true;

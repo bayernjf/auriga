@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cwdKey } from "../src/host/session/store.js";
 import { parseArgs } from "../src/cli/args.js";
@@ -73,6 +73,33 @@ describe("--resume <uuid>", () => {
     const res = await runCli(["-p", "--mock", "-C", ws, "--resume", randomUUID(), "go on"], isolatedEnv(home), ws);
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("session not found");
+  }, 60_000);
+
+  it("gives a resumed session its own --max-turns budget on top of the turns it already used", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const id = randomUUID();
+    const path = sessionPath(home, ws, id);
+    mkdirSync(join(path, ".."), { recursive: true });
+    const seeded = [
+      JSON.stringify({ type: "goal", message: { role: "user", content: "old goal" } }),
+      ...Array.from({ length: 50 }, () =>
+        JSON.stringify({ type: "assistant", message: { role: "assistant", content: "old" } }),
+      ),
+    ];
+    writeFileSync(path, `${seeded.join("\n")}\n`, "utf8");
+
+    const res = await runCli(
+      ["-p", "--mock", "-C", ws, "--json", "--max-turns", "4", "--resume", id, "continue"],
+      isolatedEnv(home),
+      ws,
+    );
+    expect(res.code).toBe(0);
+    const parsed = JSON.parse(res.stdout.trim()) as { reason: string; turns: number };
+    // 50 from the log plus the 4 turns this run was allowed; without the
+    // compensation the first turn would already hit max_turns.
+    expect(parsed.reason).toBe("completed");
+    expect(parsed.turns).toBe(54);
   }, 60_000);
 
   it("exits 2 without a goal", async () => {

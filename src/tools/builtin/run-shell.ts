@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
+import { noteSandboxUnavailable, sandboxAvailable, wrapShellCommand } from "../sandbox.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -23,7 +24,19 @@ export const runShellTool: Tool = {
       return Promise.resolve({ ok: false, output: "", truncated: false, error: "aborted by user" });
     }
     return new Promise<ToolResult>((resolve) => {
-      const child = spawn(command, { shell: true, cwd: ctx.cwd });
+      const sandbox = ctx.sandbox;
+      let child: ChildProcessWithoutNullStreams;
+      if (sandbox && sandbox.mode === "workspace") {
+        if (sandboxAvailable()) {
+          const wrapped = wrapShellCommand(command, { cwd: ctx.cwd, allowNetwork: sandbox.allowNetwork });
+          child = spawn(wrapped.file, wrapped.args, { cwd: ctx.cwd });
+        } else {
+          noteSandboxUnavailable();
+          child = spawn(command, { shell: true, cwd: ctx.cwd });
+        }
+      } else {
+        child = spawn(command, { shell: true, cwd: ctx.cwd });
+      }
       let stdout = "";
       let stderr = "";
       let settled = false;

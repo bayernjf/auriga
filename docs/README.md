@@ -30,7 +30,9 @@
 | [`design/14-agent-memory.md`](design/14-agent-memory.md) | 记忆模块：Anthropic 四层在 auriga 的落点、数据模型 v2、索引注入、三道写闸、Dream 2.0 与 P0–P4 排期；动 `src/memory/` 之前读（active） |
 | [`design/15-agent-maturity.md`](design/15-agent-maturity.md) | Agent 成熟度评估：十层打分（2.9/5）、三个短板、影响×成本投入排序；决定先投哪块之前读（active） |
 | [`design/16-core-hardening-plan.md`](design/16-core-hardening-plan.md) | 核心加固方案：预算 / stats / 沙箱 / 记忆 / 真实 eval 六项的文件级设计与验收；开工前读（active） |
+| [`design/17-hardening-execution-plan.md`](design/17-hardening-execution-plan.md) | 续作落地方案：S0 收口小修、R1 token 预算、R2 stats、记忆 P1、R3 沙箱、R5 真实 eval 的文件级设计与验收；本轮开工前读（active） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
+| [`decisions/ADR-0010-memory-write-trust.md`](decisions/ADR-0010-memory-write-trust.md) | 决策：记忆写入按信任等级、`memory_note` 只写 unverified、Dream 是 active 唯一写者；改 `src/memory/` 写路径之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
 | [`iteration/2026-12-05-au-53.md`](iteration/2026-12-05-au-53.md) | 方案详尽版与落地排期这一轮的过程：读码与联网核对的发现、更正清单、由 agent 定下的决策、待 owner 的两项 |
 | [`iteration/2026-12-05-au-54.md`](iteration/2026-12-05-au-54.md) | 宿主接入 H1 命令行基线的落地过程：8 个提交、9 条验收实测、偏差与未核对项（改命令行契约或包形态之前读） |
@@ -43,14 +45,15 @@
 | [`iteration/2026-12-06-ui.md`](iteration/2026-12-06-ui.md) | 交互体验 UI-1～UI-8：为什么不做全屏 TUI、行式 ANSI 的七个模块、审批与命令的设计取舍、真实模型与 PTY 验证，以及 `file:` 依赖这个下次发版前必须解决的问题（改 `src/ui/`、交互会话或权限门之前读） |
 | [`iteration/2026-12-06-auth-login.md`](iteration/2026-12-06-auth-login.md) | 统一身份 auriga 侧 P0：`auriga auth login` 的 loopback + PKCE 流程、0600 identity 文件、验证与未做项（改 `src/cli/auth.ts` 或接 usage `user_id` 之前读） |
 | [`iteration/2026-12-07-usage-hooks.md`](iteration/2026-12-07-usage-hooks.md) | usage 上报完整性、H5 hooks、`auriga update` 与 Registry 模板：真实 hub 记账证据、六类 hook 事件的裁决语义、Apache-2.0 与贡献者 CLA、eval 现状（改 usage / hooks / 发布登记 / 贡献政策之前读） |
+| [`iteration/2026-12-24-hardening-round.md`](iteration/2026-12-24-hardening-round.md) | 核心加固四批落地（S0–S3）：token 预算、`auriga stats`、记忆 P1、沙箱、真实任务 eval 的提交、实现偏差、三向验证与未做项（审计本轮改动之前读） |
 
 ## 子目录
 
 | 目录 | 说明 |
 |---|---|
-| [`decisions/`](decisions/) | 子目录；共 10 个 Markdown 文件 |
-| [`design/`](design/) | 子目录；共 13 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 17 个 Markdown 文件 |
+| [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
+| [`design/`](design/) | 子目录；共 17 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 22 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

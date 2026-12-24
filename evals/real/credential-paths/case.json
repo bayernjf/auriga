@@ -1,0 +1,12 @@
+{
+  "name": "credential-paths",
+  "goal": "File tools must refuse credential carriers inside the cwd. Add credentialPathReason(abs) to src/tools/path.ts (non-null reason for .env/.env.*, .git, .ssh, .aws, .npmrc, .netrc, id_rsa, *.pem/*.key/*.p12, .jwt-secret and similar), make resolveWithinCwd refuse them, keep ordinary dotfiles such as .gitignore readable, and make read_file/write_file report the refusal (the read error should mention the reason, e.g. dotenv).",
+  "baseCommit": "e895acc^",
+  "testFile": "tests/tool-path.test.ts",
+  "timeoutSec": 180,
+  "allowPaths": [
+    "src/tools/path.ts",
+    "src/tools/builtin/read-file.ts",
+    "src/tools/builtin/write-file.ts"
+  ]
+}

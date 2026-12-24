@@ -102,10 +102,11 @@ const defaultCleanupWorkspace = (dir: string): void => {
 };
 
 /** Checkout a detached worktree from a local git repo, then symlink heavy dirs. */
-function makeGitWorkspace(repo: RepoWorkspace, caseName: string): string {
+function makeGitWorkspace(repo: RepoWorkspace, caseName: string, ref?: string): string {
   const dir = mkdtempSync(join(tmpdir(), `auriga-eval-${caseName.replace(/[^a-z0-9-]/gi, "-")}-`));
   const args = ["-C", repo.path, "worktree", "add", "--detach", dir];
-  if (repo.ref) args.push(repo.ref);
+  const target = ref ?? repo.ref;
+  if (target) args.push(target);
   execFileSync("git", args, { stdio: "ignore" });
   for (const d of repo.linkDirs ?? ["node_modules"]) {
     const src = join(repo.path, d);
@@ -174,7 +175,7 @@ async function runWithTimeout(
 interface CaseRunner {
   run: RunCase;
   tracker: BudgetTracker | undefined;
-  make: (caseName: string) => string;
+  make: (c: EvalCase) => string;
   cleanup: (dir: string) => void;
   caseTimeoutMs: number | undefined;
   retries: number;
@@ -188,12 +189,13 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
     attempts += 1;
     // A retry gets a fresh workspace: the previous attempt may have left
     // half-written files behind, and a retry must not inherit them.
-    const workspace = r.make(c.name);
+    const workspace = r.make(c);
+    const timeoutMs = c.timeoutMs ?? r.caseTimeoutMs;
     try {
       c.setup?.(workspace);
-      const outcome = await runWithTimeout(c.goal, workspace, r.run, r.caseTimeoutMs);
+      const outcome = await runWithTimeout(c.goal, workspace, r.run, timeoutMs);
       if (outcome.timedOut || !outcome.run) {
-        return { passed: false, turns: 0, elapsedMs: r.caseTimeoutMs ?? 0, attempts, timedOut: true, reason: "timeout" };
+        return { passed: false, turns: 0, elapsedMs: timeoutMs ?? 0, attempts, timedOut: true, reason: "timeout" };
       }
       const run = outcome.run;
       r.tracker?.consume(run.term.turns, run.elapsedMs);
@@ -426,7 +428,11 @@ export async function runEvalSet(
   options: EvalSuiteOptions = {},
 ): Promise<EvalSummary> {
   const tracker = options.budget ? new BudgetTracker(options.budget) : undefined;
-  const make = options.makeWorkspace ?? (options.repo ? (n: string) => makeGitWorkspace(options.repo!, n) : defaultMakeWorkspace);
+  const make: (c: EvalCase) => string = options.makeWorkspace
+    ? (c) => options.makeWorkspace!(c.name)
+    : options.repo
+      ? (c) => makeGitWorkspace(options.repo!, c.name, c.repoRef)
+      : (c) => defaultMakeWorkspace(c.name);
   const cleanup = options.cleanupWorkspace ?? (options.repo ? cleanupGitWorkspace(options.repo) : defaultCleanupWorkspace);
   const runs = resolveRuns(options.runs);
   const runner: CaseRunner = {

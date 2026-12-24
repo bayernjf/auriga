@@ -10,6 +10,11 @@ export class ModelSummarizer implements Summarizer {
     this.model = model;
   }
 
+  /** Usage of the last summary call, straight from the adapter. */
+  get lastUsage() {
+    return this.model.lastUsage;
+  }
+
   async summarize(messages: Message[]): Promise<string> {
     const text = messages.map((m) => `${m.role}: ${m.content}`).join("\n");
     const resp = await this.model.generate(
