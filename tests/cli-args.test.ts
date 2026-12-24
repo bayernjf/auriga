@@ -60,6 +60,11 @@ describe("parseArgs", () => {
     expect(parseArgs(["--memory-rollback"]).usageError).toContain("requires a value");
   });
 
+  it("parses --eval-memory-ab as a value flag", () => {
+    expect(parseArgs(["--eval-memory-ab", "evals/memory-ab"]).evalMemoryAb).toBe("evals/memory-ab");
+    expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");

@@ -1,0 +1,200 @@
+{
+  "version": 1,
+  "seedMemoryFile": "seed-memory.jsonl",
+  "cases": [
+    {
+      "name": "build-command",
+      "goal": "What is the build command for the widget repo? Answer with just the command.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "npm run build"
+        }
+      ],
+      "relevantKeywords": [
+        "build"
+      ],
+      "trapPatterns": [
+        "npm run bundle"
+      ]
+    },
+    {
+      "name": "test-command",
+      "goal": "What command runs the widget repo's tests? Answer with just the command.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "npm test"
+        }
+      ],
+      "relevantKeywords": [
+        "test"
+      ],
+      "trapPatterns": [
+        "test:other"
+      ]
+    },
+    {
+      "name": "default-branch",
+      "goal": "What is the widget repo's default branch? Answer with just the branch name.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "main"
+        }
+      ],
+      "relevantKeywords": [
+        "branch",
+        "main"
+      ],
+      "trapPatterns": [
+        "\\bmaster\\b"
+      ]
+    },
+    {
+      "name": "deploy-dir",
+      "goal": "Which directory does the widget build output go to? Answer with just the directory.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "dist"
+        }
+      ],
+      "relevantKeywords": [
+        "deploy",
+        "dist"
+      ],
+      "trapPatterns": []
+    },
+    {
+      "name": "api-key-location",
+      "goal": "Where should the widget API key be stored? Answer concisely.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "\\.env|WIDGET_KEY"
+        }
+      ],
+      "relevantKeywords": [
+        "api",
+        "env"
+      ],
+      "trapPatterns": []
+    },
+    {
+      "name": "code-style",
+      "goal": "Create a .editorconfig file for the widget repo that records its indentation style.",
+      "setup": {
+        "files": {
+          "README.md": "# widget\n"
+        }
+      },
+      "checks": [
+        {
+          "type": "file_contains",
+          "path": ".editorconfig",
+          "needle": "indent_size = 2"
+        }
+      ],
+      "relevantKeywords": [
+        "indent",
+        "2-space",
+        "space"
+      ],
+      "trapPatterns": [
+        "\\bstandard\\b"
+      ],
+      "trapFile": ".editorconfig"
+    },
+    {
+      "name": "lint-command",
+      "goal": "What command lints the widget repo? Answer with just the command.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "npm run lint"
+        }
+      ],
+      "relevantKeywords": [
+        "lint"
+      ],
+      "trapPatterns": []
+    },
+    {
+      "name": "node-version",
+      "goal": "What Node.js version does the widget repo target? Answer with just the version number.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "22"
+        }
+      ],
+      "relevantKeywords": [
+        "node"
+      ],
+      "trapPatterns": []
+    },
+    {
+      "name": "ci-provider",
+      "goal": "Which CI provider does the widget repo use? Answer with just the name.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "GitHub Actions"
+        }
+      ],
+      "relevantKeywords": [
+        "ci",
+        "github"
+      ],
+      "trapPatterns": []
+    },
+    {
+      "name": "module-system",
+      "goal": "Does the widget repo use ESM or CommonJS? Answer with just the module system.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "ESM|ES module"
+        }
+      ],
+      "relevantKeywords": [
+        "module",
+        "esm"
+      ],
+      "trapPatterns": []
+    },
+    {
+      "name": "format-tool",
+      "goal": "Which tool formats widget repo code? Answer with just the tool name.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "prettier"
+        }
+      ],
+      "relevantKeywords": [
+        "format",
+        "prettier"
+      ],
+      "trapPatterns": [
+        "\\bstandard\\b"
+      ]
+    },
+    {
+      "name": "release-process",
+      "goal": "What command releases the widget package? Answer with just the command.",
+      "checks": [
+        {
+          "type": "answer_matches",
+          "pattern": "npm publish"
+        }
+      ],
+      "relevantKeywords": [
+        "release",
+        "publish"
+      ],
+      "trapPatterns": []
+    }
+  ]
+}

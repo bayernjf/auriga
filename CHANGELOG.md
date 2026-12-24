@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Memory P2 — Dream 2.0 propose/adopt split: `--dream --out <dir>` writes a
+  `proposal.jsonl` + `diff.md` with event-level `sources` and drops candidates
+  without sources; `--apply` snapshots, deduplicates, reviews and marks
+  superseded entries via `store.rewrite` (AU-74).
+- Memory P3 — versioned snapshots and rollback: `--memory-rollback <snapshot>`
+  takes a pre-rollback snapshot before replacing the store (byte-identical
+  restore, snapshots pruned to the newest 20) (AU-75).
+- Memory P4 — memory A/B baseline runner: `auriga --eval-memory-ab <dir>`
+  runs `evals/memory-ab/` (12 tasks) with vs without memory, reporting pass
+  rate, mean turns/tokens, `read_memory` calls and an output-level misuse rate.
+  Sets no pass threshold and refuses `--mock` (AU-76).
+
+### Fixed
+
+- `--mock` now explicitly selects the scripted demo even when
+  `~/.auriga/model.json` or environment credentials point to a real model
+  (previously `--mock` only permitted fallback mock and could silently spend
+  real model tokens).
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

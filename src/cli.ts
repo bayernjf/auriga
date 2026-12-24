@@ -52,6 +52,7 @@ import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { renderMemoryIndex } from "./memory/index-render.js";
 import { applyDream, proposeDream, type DreamReviewer } from "./memory/dream.js";
 import { listSnapshots, rollbackToSnapshot } from "./memory/versions.js";
+import { formatMemoryAbReport, formatMemoryAbSummary, loadMemoryAbSet, runMemoryAb } from "./eval/memory-ab.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -158,6 +159,7 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
   --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
+  --eval-memory-ab <dir>   Run a memory A/B set (with vs without memory, misuse rate)
 
 Help:
   -h, --help               Show this help
@@ -1061,6 +1063,45 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
   }
 }
 
+/** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
+async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+  if (usingMock) {
+    process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const setDir = args.evalMemoryAb!;
+  const logDir = args.logDir ?? join(args.cwd ?? process.cwd(), ".auriga", "memory-ab-logs");
+  const base = {
+    cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
+    logDir,
+    maxTurns: args.maxTurns,
+    // Memory A/B tasks only write inside the workspace (D1), never run tests.
+    dangerLevel: resolveDangerLevel(args.dangerLevel ?? 1),
+    ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+    ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+  };
+  try {
+    const set = loadMemoryAbSet(setDir);
+    const modelArgv = args.model !== undefined ? ["--model", args.model] : [];
+    const runWith = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--memory-file", set.seedMemoryFile] });
+    const runWithout = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--no-memory"] });
+    const report = await runMemoryAb(set, runWith, runWithout, {
+      ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
+      caseTimeoutMs: args.evalTimeout ?? 120_000,
+      onProgress: (line) => process.stderr.write(`${line}\n`),
+    });
+    const text = formatMemoryAbReport(report);
+    process.stderr.write(formatMemoryAbSummary(report));
+    process.stdout.write(text);
+    if (args.evalOut) writeEvalReport(args.evalOut, text);
+  } catch (err) {
+    process.stderr.write(`[memory-ab] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+  }
+}
+
 /**
  * Skills for a run: the explicit `--skills` directories first, then the
  * conventional `<git root>/.agents/skills`, then `~/.agents/skills`. A name
@@ -1341,7 +1382,7 @@ async function main(): Promise<void> {
     !args.nonInteractive &&
     !args.json &&
     args.outputFormat !== "json";
-  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson && !waitsForGoal) {
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !args.evalMemoryAb && !inputStreamJson && !waitsForGoal) {
     printHelp(true);
     process.exitCode = 2;
     return;
@@ -1384,6 +1425,11 @@ async function main(): Promise<void> {
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
+    return;
+  }
+
+  if (args.evalMemoryAb) {
+    await runMemoryAbCommand(args, usingMock);
     return;
   }
 

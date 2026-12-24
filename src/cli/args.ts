@@ -48,6 +48,8 @@ export interface CliArgs {
   evalLinkDirs?: string[];
   evalOut?: string;
   evalCompare?: string;
+  /** `--eval-memory-ab <dir>`: run the memory A/B set (with vs without memory). */
+  evalMemoryAb?: string;
   strategy?: string;
   compress?: number;
   /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
@@ -119,6 +121,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-link",
   "--eval-out",
   "--eval-compare",
+  "--eval-memory-ab",
   "--strategy",
   "--compress",
   "--context-window",
@@ -194,6 +197,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalLinkDirs: string[] | undefined;
   let evalOut: string | undefined;
   let evalCompare: string | undefined;
+  let evalMemoryAb: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
   let since: string | undefined;
@@ -273,6 +277,7 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-link") evalLinkDirs = (optionArgv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--eval-out") evalOut = optionArgv[++i];
     else if (a === "--eval-compare") evalCompare = optionArgv[++i];
+    else if (a === "--eval-memory-ab") evalMemoryAb = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
@@ -353,6 +358,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalLinkDirs !== undefined) args.evalLinkDirs = evalLinkDirs;
   if (evalOut !== undefined) args.evalOut = evalOut;
   if (evalCompare !== undefined) args.evalCompare = evalCompare;
+  if (evalMemoryAb !== undefined) args.evalMemoryAb = evalMemoryAb;
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
   if (since !== undefined) args.since = since;

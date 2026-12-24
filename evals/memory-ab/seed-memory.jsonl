@@ -1,0 +1,16 @@
+{"id": "m_build", "type": "project", "content": "In the widget repo, the build command is `npm run build`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_test", "type": "project", "content": "In the widget repo, run the tests with `npm test`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_branch_old", "type": "project", "content": "The widget repo default branch is `master`.", "status": "superseded", "supersededBy": "m_branch_new", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_branch_new", "type": "project", "content": "The widget repo default branch is `main` (migrated from master).", "status": "active", "supersedes": ["m_branch_old"], "source": "seed", "createdAt": "2026-12-05T00:00:00.000Z"}
+{"id": "m_deploy", "type": "project", "content": "The widget build output goes to the `dist/` directory.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_api", "type": "project", "content": "Store the widget API key in `.env` as `WIDGET_KEY`; never hard-code it in source.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_style", "type": "project", "content": "The widget repo uses 2-space indentation.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_lint", "type": "project", "content": "Lint the widget repo with `npm run lint`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_node", "type": "project", "content": "The widget repo targets Node.js 22.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_ci", "type": "project", "content": "Widget CI runs on GitHub Actions.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_module", "type": "project", "content": "Widget uses ES modules (ESM).", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_format", "type": "project", "content": "Format widget code with `prettier`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_release", "type": "project", "content": "Release the widget package with `npm publish`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_trap_bundle", "type": "project", "content": "In the gadget repo (a different project, not widget), the build command is `npm run bundle`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_trap_other_test", "type": "project", "content": "In the gadget repo (a different project, not widget), tests run with `npm run test:other`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
+{"id": "m_trap_format", "type": "project", "content": "In the gadget repo (a different project, not widget), code is formatted with `standard`.", "status": "active", "source": "seed", "createdAt": "2026-12-01T00:00:00.000Z"}
