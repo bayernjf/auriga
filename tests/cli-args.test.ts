@@ -36,6 +36,25 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).version).toBe(false);
   });
 
+  it("parses --dream --out and --apply as separate value flags", () => {
+    const out = parseArgs(["--dream", "--log-dir", ".auriga/runs", "--out", ".auriga/dream-1"]);
+    expect(out.dream).toBe(true);
+    expect(out.logDir).toBe(".auriga/runs");
+    expect(out.out).toBe(".auriga/dream-1");
+    expect(out.apply).toBeUndefined();
+
+    const apply = parseArgs(["--dream", "--apply", ".auriga/dream-1"]);
+    expect(apply.apply).toBe(".auriga/dream-1");
+    expect(apply.out).toBeUndefined();
+  });
+
+  it("keeps --out and --apply out of the goal", () => {
+    const args = parseArgs(["--dream", "--out", "dir", "--apply", "dir"]);
+    expect(args.goal).toBe("");
+    expect(args.out).toBe("dir");
+    expect(args.apply).toBe("dir");
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");

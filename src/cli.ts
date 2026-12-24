@@ -4,7 +4,7 @@ import { Readable, Writable } from "node:stream";
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
@@ -50,7 +50,7 @@ import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { renderMemoryIndex } from "./memory/index-render.js";
-import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
+import { applyDream, proposeDream, type DreamReviewer } from "./memory/dream.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -88,7 +88,8 @@ function helpText(): string {
 Usage:
   auriga [options] "<goal>"
   auriga --improve --log-file <failed-run.jsonl> [options]
-  auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
+  auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> --out <dir> [options]
+  auriga --dream --apply <dir> [options]
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
@@ -141,8 +142,10 @@ Context and improvement:
                            (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
-  --dream                  Review run logs into semantic memory
-  --log-dir <dir>          Batch logs for --dream
+  --dream                  Review run logs into semantic memory (propose → adopt)
+  --log-dir <dir>          Batch logs for --dream --out
+  --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
+  --apply <dir>            Adopt a proposal directory (snapshot, gate, merge)
 
 Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
@@ -175,7 +178,8 @@ Examples:
   auriga -p --json "summarize the failing tests"
   auriga --improve --log-file .auriga/runs/failed.jsonl
   auriga --improve --log-file failed.jsonl --eval-set evals/hard.json --eval-repo . --eval-runs 3
-  auriga --dream --log-dir .auriga/runs --danger-level 1
+  auriga --dream --log-dir .auriga/runs --out .auriga/dream-2026-12-08
+  auriga --dream --apply .auriga/dream-2026-12-08
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
   auriga --eval evals/hard.json --eval-out .auriga/baseline.json
@@ -901,36 +905,71 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
     process.exitCode = 2;
     return;
   }
+
+  // Adopt a proposal directory (design 14 §7): snapshot → gate → merge.
+  if (args.apply) {
+    if (args.out) {
+      process.stderr.write("--dream cannot take both --out and --apply; they are two separate steps.\n");
+      process.exitCode = 2;
+      return;
+    }
+    const memoryFile = args.memoryFile ?? DEFAULT_MEMORY_FILE;
+    const store = SemanticMemoryStore.load(memoryFile);
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const reviewer: DreamReviewer = async (proposal) => {
+      let text = `\n[memory] (${proposal.type}${proposal.confidence ? `, ${proposal.confidence}` : ""}) ${proposal.content}\n`;
+      for (const id of proposal.supersedes) {
+        const old = store.memories.find((m) => m.id === id);
+        text += `  supersedes [${id}] ${old ? old.content : "(unknown id)"}\n`;
+      }
+      text += `  sources: ${proposal.sources.map((s) => `${basename(s.logPath)}#${s.eventIndex}`).join(", ")}\nKeep? [y/N] `;
+      const answer = await new Promise<string>((resolve) => rl.question(text, (a) => resolve(a)));
+      return answer.trim().toLowerCase() === "y" || answer.trim().toLowerCase() === "yes";
+    };
+    try {
+      const result = await applyDream({ proposalDir: args.apply, store, reviewer });
+      process.stdout.write(
+        `\n[dream] apply snapshot=${result.snapshotPath} proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} skipped=${result.skippedAlreadyKnown} → ${memoryFile}\n`,
+      );
+    } finally {
+      rl.close();
+    }
+    return;
+  }
+
+  // Propose (the only write is to --out, never the store).
+  if (!args.out) {
+    process.stderr.write(
+      "--dream now works in two steps:\n" +
+        "  1) propose: auriga --dream --log-file PATH|--log-dir DIR --out DIR\n" +
+        "  2) adopt:   auriga --dream --apply DIR\n" +
+        "Docs: docs/design/14-agent-memory.md §7\n",
+    );
+    process.exitCode = 2;
+    return;
+  }
   if (!args.logFile && !args.logDir) {
     process.stderr.write(
-      "--dream requires --log-file PATH or --log-dir DIR (completed session logs).\n" +
-        "Example: auriga --dream --log-dir .auriga/runs --memory-file .auriga/memory.jsonl\n" +
-        "Docs: docs/iteration/2026-12-01.md\n",
+      "--dream --out requires --log-file PATH or --log-dir DIR (completed session logs).\n" +
+        "Example: auriga --dream --log-dir .auriga/runs --out .auriga/dream-2026-12-08\n",
     );
     process.exitCode = 2;
     return;
   }
 
-  const memoryFile = args.memoryFile ?? ".auriga/memory.jsonl";
+  const memoryFile = args.memoryFile ?? DEFAULT_MEMORY_FILE;
   const store = SemanticMemoryStore.load(memoryFile);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const reviewer: DreamReviewer = async (memory) => {
-    const answer = await new Promise<string>((resolve) => rl.question(`\n[memory] ${memory}\nKeep? [y/N] `, (a) => resolve(a)));
-    const t = answer.trim().toLowerCase();
-    return t === "y" || t === "yes";
-  };
-
-  try {
-    if (args.logDir) {
-      const result = await runDreamBatch({ logDir: args.logDir, model, store, reviewer });
-      process.stdout.write(`\n[dream] files=${result.files} proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
-    } else {
-      const result = await runDream({ logFile: args.logFile!, model, store, reviewer });
-      process.stdout.write(`\n[dream] proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
-    }
-  } finally {
-    rl.close();
-  }
+  const result = await proposeDream({
+    model,
+    outDir: args.out,
+    store,
+    ...(args.logDir ? { logDir: args.logDir } : { logFile: args.logFile! }),
+  });
+  process.stdout.write(
+    `\n[dream] proposed=${result.proposals.length} droppedNoSources=${result.droppedNoSources}\n` +
+      `  proposal: ${result.proposalFile}\n  diff: ${result.diffFile}\n` +
+      `  review the diff, then: auriga --dream --apply ${args.out}\n`,
+  );
 }
 
 /**

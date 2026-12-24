@@ -1,17 +1,52 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { SemanticMemoryStore, migrateMemory } from "../src/memory/semantic-store.js";
-import { parseMemories, runDream, listLogFiles, runDreamBatch, type DreamReviewer } from "../src/memory/dream.js";
+import {
+  applyDream,
+  listLogFiles,
+  parseProposals,
+  proposeDream,
+  renderProposalDiff,
+  writeProposalDir,
+  type DreamReviewer,
+} from "../src/memory/dream.js";
+import type { DreamProposal } from "../src/memory/types.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 
-const memoryModel: ModelAdapter = {
+/** A model that returns two event-indexed proposals (eventIndex 0 and 1). */
+const proposalModel: ModelAdapter = {
   generate: async () => ({
     role: "assistant",
-    content: JSON.stringify(["lesson one", "lesson two"]),
+    content: JSON.stringify([
+      { content: "lesson one", type: "technique", confidence: "high", sources: [{ eventIndex: 0, quote: "build x" }], supersedes: [] },
+      { content: "lesson two", type: "project", sources: [{ eventIndex: 1 }], supersedes: [] },
+    ]),
   }),
 };
+
+function writeLog(dir: string, name = "run.jsonl"): string {
+  const logFile = join(dir, name);
+  writeFileSync(
+    logFile,
+    [
+      JSON.stringify({ type: "goal", message: { role: "user", content: "build x" } }),
+      JSON.stringify({ type: "assistant", message: { role: "assistant", content: "done" } }),
+      JSON.stringify({ type: "termination", term: { reason: "completed", turns: 1, lastOutput: "done" } }),
+      "",
+    ].join("\n"),
+  );
+  return logFile;
+}
+
+const proposal = (over: Partial<DreamProposal> = {}): DreamProposal => ({
+  content: "a lesson",
+  type: "technique",
+  sources: [{ logPath: "/x/log.jsonl", eventIndex: 0 }],
+  supersedes: [],
+  ...over,
+});
 
 describe("SemanticMemoryStore", () => {
   it("round-trips appended memories through disk", () => {
@@ -21,9 +56,25 @@ describe("SemanticMemoryStore", () => {
     store.append(migrateMemory({ id: "1", content: "lesson a", source: "s", createdAt: "t" }));
 
     expect(store.memories).toHaveLength(1);
+    expect(store.path).toBe(path);
     const reloaded = SemanticMemoryStore.load(path);
     expect(reloaded.memories).toHaveLength(1);
     expect(reloaded.memories[0]!.content).toBe("lesson a");
+  });
+
+  it("rewrite replaces the whole store and persists", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-memory-rewrite-"));
+    const path = join(dir, "memory.jsonl");
+    const store = SemanticMemoryStore.create(path);
+    const a = migrateMemory({ id: "1", content: "old", source: "s", createdAt: "t" });
+    const b = migrateMemory({ id: "2", content: "new", source: "s", createdAt: "t" });
+    store.append(a);
+    store.rewrite([{ ...a, status: "superseded" }, b]);
+
+    expect(store.memories).toHaveLength(2);
+    const reloaded = SemanticMemoryStore.load(path);
+    expect(reloaded.memories).toHaveLength(2);
+    expect(reloaded.memories[0]!.status).toBe("superseded");
   });
 
   it("loads a missing file as an empty store", () => {
@@ -39,69 +90,190 @@ describe("SemanticMemoryStore", () => {
   });
 });
 
-describe("parseMemories", () => {
-  it("parses a JSON array of strings", () => {
-    expect(parseMemories('["a", "b"]')).toEqual(["a", "b"]);
+describe("parseProposals", () => {
+  const logPath = "/x/sessions/abc.jsonl";
+
+  it("parses a JSON array of proposal objects and attaches logPath", () => {
+    const { proposals, droppedNoSources } = parseProposals(
+      JSON.stringify([{ content: "a", type: "technique", sources: [{ eventIndex: 2, quote: "q" }], supersedes: [] }]),
+      logPath,
+      10,
+    );
+    expect(droppedNoSources).toBe(0);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]!.content).toBe("a");
+    expect(proposals[0]!.sources).toEqual([{ logPath, eventIndex: 2, quote: "q" }]);
   });
 
   it("tolerates markdown fences", () => {
-    expect(parseMemories('```json\n["a"]\n```')).toEqual(["a"]);
+    const { proposals } = parseProposals(
+      '```json\n[{"content":"a","type":"technique","sources":[{"eventIndex":0}]}]\n```',
+      logPath,
+      10,
+    );
+    expect(proposals).toHaveLength(1);
   });
 
-  it("returns [] for unparseable or non-array text", () => {
-    expect(parseMemories("no array here")).toEqual([]);
-    expect(parseMemories('{"not":"array"}')).toEqual([]);
+  it("returns empty for unparseable or non-array text", () => {
+    expect(parseProposals("no array here", logPath).proposals).toEqual([]);
+    expect(parseProposals('{"not":"array"}', logPath).proposals).toEqual([]);
   });
 
-  it("drops non-strings and empty strings", () => {
-    expect(parseMemories('["a", 1, "", null]')).toEqual(["a"]);
+  it("drops candidates with no surviving sources and counts them", () => {
+    const { proposals, droppedNoSources } = parseProposals(
+      JSON.stringify([
+        { content: "no sources", type: "technique", sources: [] },
+        { content: "bad index", type: "technique", sources: [{ eventIndex: "x" }] },
+        { content: "out of range", type: "technique", sources: [{ eventIndex: 99 }] },
+        { content: "valid", type: "technique", sources: [{ eventIndex: 1 }] },
+      ]),
+      logPath,
+      3,
+    );
+    expect(droppedNoSources).toBe(3);
+    expect(proposals.map((p) => p.content)).toEqual(["valid"]);
+  });
+
+  it("drops candidates with empty content or invalid type", () => {
+    const { proposals } = parseProposals(
+      JSON.stringify([
+        { content: "", type: "technique", sources: [{ eventIndex: 0 }] },
+        { content: "bad type", type: "bogus", sources: [{ eventIndex: 0 }] },
+        { content: "ok", type: "project", sources: [{ eventIndex: 0 }] },
+      ]),
+      logPath,
+      5,
+    );
+    expect(proposals.map((p) => p.content)).toEqual(["ok"]);
   });
 });
 
-describe("runDream", () => {
-  it("persists only reviewer-approved memories", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-"));
-    const logFile = join(dir, "run.jsonl");
-    writeFileSync(
-      logFile,
-      [
-        JSON.stringify({ type: "goal", message: { role: "user", content: "build x" } }),
-        JSON.stringify({ type: "assistant", message: { role: "assistant", content: "done" } }),
-        JSON.stringify({ type: "termination", term: { reason: "completed", turns: 1, lastOutput: "done" } }),
-        "",
-      ].join("\n"),
-    );
-
+describe("proposeDream", () => {
+  it("writes proposal.jsonl + diff.md and never touches the store", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-propose-"));
+    const logFile = writeLog(dir);
     const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
-    const decisions: boolean[] = [true, false];
+    const outDir = join(dir, "dream-out");
+
+    const result = await proposeDream({ model: proposalModel, outDir, store, logFile });
+
+    expect(result.proposals).toHaveLength(2);
+    expect(result.droppedNoSources).toBe(0);
+    expect(store.memories).toHaveLength(0);
+    expect(readFileSync(join(outDir, "proposal.jsonl"), "utf8").split("\n").filter(Boolean)).toHaveLength(2);
+    expect(readFileSync(join(outDir, "diff.md"), "utf8")).toContain("lesson one");
+  });
+
+  it("consolidates a log directory in filename order", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-propose-batch-"));
+    writeLog(dir, "b.jsonl");
+    writeLog(dir, "a.jsonl");
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    const outDir = join(dir, "dream-out");
+
+    const result = await proposeDream({ model: proposalModel, outDir, store, logDir: dir });
+    // two files × two proposals each
+    expect(result.proposals).toHaveLength(4);
+  });
+});
+
+describe("renderProposalDiff", () => {
+  it("shows old-vs-new for a supersede proposal", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-diff-"));
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    store.append(migrateMemory({ id: "old1", content: "the old lesson", source: "s", createdAt: "t" }));
+
+    const diff = renderProposalDiff(
+      [proposal({ content: "the new lesson", supersedes: ["old1"] })],
+      store,
+    );
+    expect(diff).toContain("the new lesson");
+    expect(diff).toContain("the old lesson");
+    expect(diff).toContain("old1");
+  });
+});
+
+describe("applyDream", () => {
+  it("snapshots, gates through the reviewer, and persists approved entries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-apply-"));
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    const proposalDir = join(dir, "dream-out");
+    writeProposalDir([proposal({ content: "lesson a" }), proposal({ content: "lesson b" })], proposalDir, store);
+
+    const decisions = [true, false];
     const reviewer: DreamReviewer = async () => decisions.shift() ?? false;
 
-    const result = await runDream({ logFile, model: memoryModel, store, reviewer });
+    const result = await applyDream({ proposalDir, store, reviewer });
 
     expect(result.proposed).toBe(2);
     expect(result.approved).toBe(1);
     expect(result.rejected).toBe(1);
+    expect(result.skippedAlreadyKnown).toBe(0);
     expect(store.memories).toHaveLength(1);
-    expect(store.memories[0]!.content).toBe("lesson one");
-    expect(store.memories[0]!.source).toBe(logFile);
+    expect(store.memories[0]!.content).toBe("lesson a");
+    expect(store.memories[0]!.status).toBe("active");
 
+    // Snapshot landed before the rewrite, next to the store.
+    const versions = readdirSync(join(dirname(store.path), "versions"));
+    expect(versions.length).toBe(1);
+    expect(result.snapshotPath).toContain(versions[0]!);
+
+    // Persisted.
     const reloaded = SemanticMemoryStore.load(join(dir, "memory.jsonl"));
     expect(reloaded.memories).toHaveLength(1);
   });
 
-  it("writes nothing when the model returns no memories", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-empty-"));
-    const logFile = join(dir, "run.jsonl");
-    writeFileSync(logFile, JSON.stringify({ type: "goal", message: { role: "user", content: "hi" } }) + "\n");
-
+  it("skips exact duplicates before asking the reviewer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-apply-dup-"));
     const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
-    const emptyModel: ModelAdapter = { generate: async () => ({ role: "assistant", content: "[]" }) };
-    const reviewer: DreamReviewer = async () => true;
+    store.append(migrateMemory({ id: "old", content: "lesson a", source: "s", createdAt: "t" }));
+    const proposalDir = join(dir, "dream-out");
+    writeProposalDir([proposal({ content: "lesson a" })], proposalDir, store);
 
-    const result = await runDream({ logFile, model: emptyModel, store, reviewer });
-    expect(result.proposed).toBe(0);
+    let reviewed = 0;
+    const reviewer: DreamReviewer = async () => {
+      reviewed++;
+      return true;
+    };
+
+    const result = await applyDream({ proposalDir, store, reviewer });
+
+    expect(result.skippedAlreadyKnown).toBe(1);
     expect(result.approved).toBe(0);
+    expect(reviewed).toBe(0);
+    expect(store.memories).toHaveLength(1);
+  });
+
+  it("marks a superseded entry superseded and links supersededBy", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-apply-supersede-"));
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    store.append(migrateMemory({ id: "old1", content: "the old lesson", source: "s", createdAt: "t" }));
+    const proposalDir = join(dir, "dream-out");
+    writeProposalDir([proposal({ content: "the new lesson", supersedes: ["old1"] })], proposalDir, store);
+
+    const reviewer: DreamReviewer = async () => true;
+    const result = await applyDream({ proposalDir, store, reviewer });
+
+    expect(result.approved).toBe(1);
+    const old = store.memories.find((m) => m.id === "old1")!;
+    expect(old.status).toBe("superseded");
+    expect(old.supersededBy).toBe(result.applied[0]!.id);
+    const fresh = store.memories.find((m) => m.id === result.applied[0]!.id)!;
+    expect(fresh.supersedes).toEqual(["old1"]);
+  });
+
+  it("leaves the store unchanged when the proposal dir has no proposals", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-apply-empty-"));
+    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
+    const proposalDir = join(dir, "dream-out");
+    writeProposalDir([], proposalDir, store);
+
+    const reviewer: DreamReviewer = async () => true;
+    const result = await applyDream({ proposalDir, store, reviewer });
+
+    expect(result.proposed).toBe(0);
     expect(store.memories).toHaveLength(0);
+    expect(existsSync(result.snapshotPath)).toBe(true);
   });
 });
 
@@ -113,37 +285,5 @@ describe("listLogFiles", () => {
     writeFileSync(join(dir, "notes.txt"), "");
 
     expect(listLogFiles(dir).map((p) => basename(p))).toEqual(["a.jsonl", "b.jsonl"]);
-  });
-});
-
-describe("runDreamBatch", () => {
-  it("consolidates every *.jsonl and aggregates counts", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-batch-"));
-    writeFileSync(join(dir, "a.jsonl"), JSON.stringify({ type: "goal", message: { role: "user", content: "x" } }) + "\n");
-    writeFileSync(join(dir, "b.jsonl"), JSON.stringify({ type: "goal", message: { role: "user", content: "y" } }) + "\n");
-    writeFileSync(join(dir, "skip.txt"), "not a log");
-
-    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
-    const reviewer: DreamReviewer = async () => true;
-
-    const result = await runDreamBatch({ logDir: dir, model: memoryModel, store, reviewer });
-
-    expect(result.files).toBe(2);
-    expect(result.proposed).toBe(4);
-    expect(result.approved).toBe(4);
-    expect(result.rejected).toBe(0);
-    expect(store.memories).toHaveLength(4);
-  });
-
-  it("returns zero counts for an empty directory", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auriga-dream-batch-empty-"));
-    const store = SemanticMemoryStore.create(join(dir, "memory.jsonl"));
-    const reviewer: DreamReviewer = async () => true;
-
-    const result = await runDreamBatch({ logDir: dir, model: memoryModel, store, reviewer });
-    expect(result.files).toBe(0);
-    expect(result.proposed).toBe(0);
-    expect(result.approved).toBe(0);
-    expect(store.memories).toHaveLength(0);
   });
 });

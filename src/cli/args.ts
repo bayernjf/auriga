@@ -71,6 +71,10 @@ export interface CliArgs {
   /** `--no-memory`: skip the default `.auriga/memory.jsonl` index and tool. */
   noMemory?: boolean;
   logDir?: string;
+  /** `--dream --out DIR`: write Dream proposals to DIR without touching the store. */
+  out?: string;
+  /** `--dream --apply DIR`: adopt the proposal directory (snapshot, gate, merge). */
+  apply?: string;
   cwd?: string;
   modelConfig?: string;
   /** `--model`: the model this run uses, overriding the configured one. */
@@ -120,6 +124,8 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--danger-level",
   "--memory-file",
   "--log-dir",
+  "--out",
+  "--apply",
   "--model-config",
   "--model",
   "--input-format",
@@ -202,6 +208,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let memoryFile: string | undefined;
   let noMemory = false;
   let logDir: string | undefined;
+  let out: string | undefined;
+  let apply: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
   let model: string | undefined;
@@ -295,6 +303,8 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--memory-file") memoryFile = optionArgv[++i];
     else if (a === "--no-memory") noMemory = true;
     else if (a === "--log-dir") logDir = optionArgv[++i];
+    else if (a === "--out") out = optionArgv[++i];
+    else if (a === "--apply") apply = optionArgv[++i];
     else if (a === "--model-config") modelConfig = optionArgv[++i];
     else if (a === "--model") {
       const value = optionArgv[++i];
@@ -349,6 +359,8 @@ export function parseArgs(argv: string[]): CliArgs {
   if (memoryFile !== undefined) args.memoryFile = memoryFile;
   if (noMemory) args.noMemory = true;
   if (logDir !== undefined) args.logDir = logDir;
+  if (out !== undefined) args.out = out;
+  if (apply !== undefined) args.apply = apply;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
   if (model !== undefined) args.model = model;

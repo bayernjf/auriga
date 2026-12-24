@@ -64,3 +64,23 @@ export const MEMORY_STATUSES: readonly MemoryStatus[] = [
   "disputed",
   "expired",
 ];
+
+/** One event-level source for a Dream proposal (design 14 §7): the transcript
+ *  line a lesson was distilled from, so a summary cannot drift from evidence. */
+export interface DreamSource {
+  logPath: string;
+  eventIndex: number;
+  /** Original snippet, ≤200 chars; the one-handed quote the gate checks. */
+  quote?: string;
+}
+
+/** A Dream 2.0 proposal: a candidate memory that has not touched the store yet.
+ *  `supersedes` lists ids of live entries it replaces; a proposal without any
+ *  `sources` is dropped on parse (design 14 §7) — no guessing, no backfill. */
+export interface DreamProposal {
+  content: string;
+  type: MemoryType;
+  confidence?: "low" | "medium" | "high";
+  sources: DreamSource[];
+  supersedes: string[];
+}

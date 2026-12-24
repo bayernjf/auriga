@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { MEMORY_STATUSES, MEMORY_TYPES, type SemanticMemory, type StoredMemoryLine } from "./types.js";
@@ -49,11 +49,11 @@ export function migrateMemory(raw: StoredMemoryLine, fallbackId?: string): Seman
  * index and `read_memory` read here.
  */
 export class SemanticMemoryStore {
-  private path: string;
+  private filePath: string;
   private entries: SemanticMemory[];
 
   private constructor(path: string, entries: SemanticMemory[]) {
-    this.path = path;
+    this.filePath = path;
     this.entries = entries;
   }
 
@@ -84,6 +84,11 @@ export class SemanticMemoryStore {
     return this.entries;
   }
 
+  /** Absolute path of the backing JSONL file (snapshots live next to it). */
+  get path(): string {
+    return this.filePath;
+  }
+
   /** Only `active` entries are eligible for the prompt index (design 14 §5.3). */
   get activeMemories(): readonly SemanticMemory[] {
     return this.entries.filter((entry) => entry.status === "active");
@@ -91,7 +96,20 @@ export class SemanticMemoryStore {
 
   append(entry: SemanticMemory): void {
     this.entries.push(entry);
-    mkdirSync(dirname(this.path), { recursive: true });
-    appendFileSync(this.path, `${JSON.stringify(entry)}\n`);
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`);
+  }
+
+  /**
+   * Rewrite the whole store from an in-memory list (design 14 §8: only used by
+   * `--apply` after a snapshot, so the prior state is always recoverable). This
+   * is how a `supersede` marks the old entry `superseded` — JSONL is append-only
+   * for normal writes, but a gated, snapshotted rewrite is the one sanctioned
+   * in-place mutation.
+   */
+  rewrite(entries: SemanticMemory[]): void {
+    this.entries = [...entries];
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    writeFileSync(this.filePath, entries.length === 0 ? "" : `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
   }
 }
