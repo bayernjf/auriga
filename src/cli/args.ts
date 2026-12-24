@@ -75,6 +75,8 @@ export interface CliArgs {
   out?: string;
   /** `--dream --apply DIR`: adopt the proposal directory (snapshot, gate, merge). */
   apply?: string;
+  /** `--memory-rollback <snapshot>`: replace the store with a snapshot (path or filename). */
+  memoryRollback?: string;
   cwd?: string;
   modelConfig?: string;
   /** `--model`: the model this run uses, overriding the configured one. */
@@ -126,6 +128,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--log-dir",
   "--out",
   "--apply",
+  "--memory-rollback",
   "--model-config",
   "--model",
   "--input-format",
@@ -210,6 +213,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let logDir: string | undefined;
   let out: string | undefined;
   let apply: string | undefined;
+  let memoryRollback: string | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
   let model: string | undefined;
@@ -305,6 +309,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--log-dir") logDir = optionArgv[++i];
     else if (a === "--out") out = optionArgv[++i];
     else if (a === "--apply") apply = optionArgv[++i];
+    else if (a === "--memory-rollback") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--memory-rollback requires a value: a snapshot path or filename";
+      else memoryRollback = value;
+    }
     else if (a === "--model-config") modelConfig = optionArgv[++i];
     else if (a === "--model") {
       const value = optionArgv[++i];
@@ -361,6 +370,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (logDir !== undefined) args.logDir = logDir;
   if (out !== undefined) args.out = out;
   if (apply !== undefined) args.apply = apply;
+  if (memoryRollback !== undefined) args.memoryRollback = memoryRollback;
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
   if (model !== undefined) args.model = model;

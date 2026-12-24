@@ -55,6 +55,11 @@ describe("parseArgs", () => {
     expect(args.apply).toBe("dir");
   });
 
+  it("parses --memory-rollback and requires a value", () => {
+    expect(parseArgs(["--memory-rollback", "snap.jsonl"]).memoryRollback).toBe("snap.jsonl");
+    expect(parseArgs(["--memory-rollback"]).usageError).toContain("requires a value");
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");

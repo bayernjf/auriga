@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
 import { Readable, Writable } from "node:stream";
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
@@ -51,6 +51,7 @@ import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { renderMemoryIndex } from "./memory/index-render.js";
 import { applyDream, proposeDream, type DreamReviewer } from "./memory/dream.js";
+import { listSnapshots, rollbackToSnapshot } from "./memory/versions.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -146,6 +147,7 @@ Context and improvement:
   --log-dir <dir>          Batch logs for --dream --out
   --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
   --apply <dir>            Adopt a proposal directory (snapshot, gate, merge)
+  --memory-rollback <snap> Replace the memory store with a snapshot (path or filename)
 
 Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
@@ -972,6 +974,34 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
   );
 }
 
+/** `--memory-rollback <snapshot>`: replace the store with a snapshot (design 14 §8). */
+async function runMemoryRollbackCommand(args: CliArgs): Promise<void> {
+  const memoryFile = args.memoryFile ?? DEFAULT_MEMORY_FILE;
+  const store = SemanticMemoryStore.load(memoryFile);
+  const snapshots = listSnapshots(store);
+  if (snapshots.length === 0) {
+    process.stderr.write(`[memory-rollback] no snapshots under ${join(dirname(store.path), "versions")}\n`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const input = args.memoryRollback!;
+  const target =
+    existsSync(input) ? input : snapshots.find((s) => basename(s) === input);
+  if (!target) {
+    process.stderr.write(`[memory-rollback] snapshot not found: ${input}\n`);
+    process.stderr.write("Available snapshots:\n" + snapshots.map((s) => `  ${basename(s)}`).join("\n") + "\n");
+    process.exitCode = 1;
+    return;
+  }
+
+  const result = rollbackToSnapshot(store, target);
+  process.stdout.write(
+    `[memory-rollback] restored ${result.restored} entries from ${basename(target)} → ${memoryFile}\n` +
+      `[memory-rollback] pre-rollback snapshot kept at ${result.preRollbackPath}\n`,
+  );
+}
+
 /**
  * Run an eval set end to end. Each case runs as a child `auriga -p` process in
  * its own workspace, so a per-case timeout can actually kill the run.
@@ -1292,6 +1322,10 @@ async function main(): Promise<void> {
   }
   if (args.command === "stats") {
     await runStatsCommand(args);
+    return;
+  }
+  if (args.memoryRollback !== undefined) {
+    await runMemoryRollbackCommand(args);
     return;
   }
   // With nothing to do, a terminal is a session waiting for its first goal;
