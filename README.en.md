@@ -56,7 +56,7 @@ From a tarball:
 
 ```bash
 npm pack          # prepack builds first
-npm i -g ./bayjf-auriga-0.2.2.tgz
+npm i -g ./bayjf-auriga-0.3.0.tgz
 auriga --version
 ```
 
