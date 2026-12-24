@@ -59,4 +59,35 @@ describe("CompressingAssembler", () => {
     expect(called).toBe(false);
     expect(out).toHaveLength(6);
   });
+
+  it("exposes the summary call usage once and clears it", async () => {
+    const usage = { promptTokens: 120, completionTokens: 20, totalTokens: 140 };
+    const u: Summarizer = {
+      async summarize() {
+        return "s";
+      },
+      get lastUsage() {
+        return usage;
+      },
+    };
+    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 4, keepMessages: 2, summarizer: u });
+    await a.build(sessionWith(6), [tool]);
+    expect(a.takeUsage()).toEqual(usage);
+    expect(a.takeUsage()).toBeUndefined();
+  });
+
+  it("has no usage to take when the threshold was not crossed", async () => {
+    const usage = { promptTokens: 120, completionTokens: 20, totalTokens: 140 };
+    const u: Summarizer = {
+      async summarize() {
+        return "s";
+      },
+      get lastUsage() {
+        return usage;
+      },
+    };
+    const a = new CompressingAssembler(new FullReplayAssembler(), { maxMessages: 10, keepMessages: 4, summarizer: u });
+    await a.build(sessionWith(3), [tool]);
+    expect(a.takeUsage()).toBeUndefined();
+  });
 });

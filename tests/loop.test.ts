@@ -205,3 +205,25 @@ describe("runAgentLoop", () => {
     expect(log.pendingEffects()).toEqual([]);
   });
 });
+
+describe("assembler usage accounting", () => {
+  it("logs usage spent while assembling context", async () => {
+    const usage = { promptTokens: 50, completionTokens: 10, totalTokens: 60 };
+    const base = new FullReplayAssembler();
+    let taken = false;
+    const assembler = {
+      build: (session: Parameters<typeof base.build>[0], tools: Parameters<typeof base.build>[1]) => base.build(session, tools),
+      takeUsage: () => {
+        if (taken) return undefined;
+        taken = true;
+        return usage;
+      },
+    };
+    const log = new InMemoryEventLog();
+    const model = new MockAdapter([{ role: "assistant", content: "Done." }]);
+    const t = await runAgentLoop("do x", { ...makeDeps(model), assembler, log });
+    expect(t.reason).toBe("completed");
+    expect(t.usage).toEqual(usage);
+    expect(log.events.filter((e) => e.type === "usage")).toHaveLength(1);
+  });
+});

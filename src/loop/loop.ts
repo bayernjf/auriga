@@ -177,6 +177,13 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     }
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
     const messages = await deps.assembler.build(session, tools);
+    // An active compressor summarises history with the same model: its tokens
+    // are real spend and belong in the log and the run total.
+    const assembledUsage = deps.assembler.takeUsage?.();
+    if (assembledUsage) {
+      log.append({ type: "usage", usage: assembledUsage });
+      usageTotal = usageTotal ? addUsage(usageTotal, assembledUsage) : assembledUsage;
+    }
     const turnCtx: TurnContext = { turns: turns + 1, messages };
     await runBeforeTurn(hooks, turnCtx);
 
