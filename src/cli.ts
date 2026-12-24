@@ -227,6 +227,10 @@ function demoScript(): Message[] {
 }
 
 function modelSource(args: CliArgs): ModelResolution {
+  // `--mock` explicitly asks for the scripted demo ("Explicitly run the scripted
+  // demo without a model"): it must not silently fall through to a real
+  // ~/.auriga/model.json or env credential and spend real tokens.
+  if (args.mock) return { kind: "mock" };
   const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
   if (args.model === undefined) return resolved;
   // Rewriting the model of a scripted demo would only lie about which model
