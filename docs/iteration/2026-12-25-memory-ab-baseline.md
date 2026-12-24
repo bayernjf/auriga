@@ -120,6 +120,28 @@ auriga --eval-memory-ab evals/memory-ab --model <alias> --eval-runs 3 --eval-out
 model-hub 内另一个 provider `Agnes Relay`（`http://127.0.0.1:8796/v1`）在数据库中为
 `enabled = 0` 且本机 8796 无监听，未启用它或改动 model-hub 配置（不越界改别的产品状态）。
 
+**2026-12-25 晚补充（中国站直连端点：可用，但免费档限流）：**
+
+owner 提供了中国站直连端点 `https://api.agnes-ai.cn/v1`（`agnes-3.0-flash`），无需代理，
+单请求实测 `HTTP 200` 返回 `OK`。据此建了直连配置 `~/.auriga/model.agnes-cn.json`（0600，
+不覆盖原 `model.json`，不在 Git 内），`-p --model-config ~/.auriga/model.agnes-cn.json
+--no-memory` 冒烟通过（`turns=1`）。
+
+用该端点跑 §2 冒烟命令（`--eval-runs 1`，24 个子进程）实测：前 2 例 `build-command`、
+`test-command` 正常（with 侧 PASS、without 侧 FAIL；`build-command` with 侧 `readMemory=2`，
+初步印证「记忆有助」）；从第 3 例 `default-branch` 起全部命中免费档速率限制：
+
+```text
+429 "您已达到免费用户的 API 速率限制。升级 Agent Plan 即可解锁更高限额，继续不间断使用 API。"
+```
+
+限流按分钟恢复（429 后约 1 分钟单请求即回 200），但 A/B 评估连续请求量远超免费档额度，
+72 子进程的正式基线无法在免费档跑完。**基线数字仍不可得，不伪造。**
+
+**后续两条路（待 owner 定）**：① 免费档加节流/退避（需给 `--eval-memory-ab` 加请求间隔，
+72 子进程 × 每轮若干请求可能耗时数十分钟到数小时）；② 换付费/可用的 OpenAI 兼容端点
+（恢复 Ark 订阅或付费 Agnes），再跑 §2 命令回填。
+
 **恢复后回填步骤**：
 
 1. 让上面任一上游可用（或给 `~/.auriga/model.json` 配一个可用的 OpenAI 兼容端点）。
