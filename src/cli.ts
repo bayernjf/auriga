@@ -131,6 +131,8 @@ Context and improvement:
   --compress <n>           Compress context after n messages
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
+  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off)
+  --sandbox-network        Allow network inside the sandbox (default: denied)
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
                            A/B cases run as child processes: --eval-repo,
@@ -1366,6 +1368,9 @@ async function main(): Promise<void> {
     ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
     ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
+    ...(args.sandbox === "workspace"
+      ? { sandbox: { mode: "workspace" as const, allowNetwork: args.sandboxNetwork === true } }
+      : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
   const { config } = runtime;

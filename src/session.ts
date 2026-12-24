@@ -1,5 +1,6 @@
 import type { Message, TokenUsage, Tool } from "./types.js";
 import type { Skill } from "./skill/types.js";
+import type { SandboxOptions } from "./tools/sandbox.js";
 
 export interface SessionConfig {
   maxTurns: number;
@@ -7,6 +8,8 @@ export interface SessionConfig {
   cwd: string;
   /** Context window of the model; enables the pre-request token budget when set. */
   contextWindowTokens?: number;
+  /** Opt-in workspace sandbox for run_shell. */
+  sandbox?: SandboxOptions;
 }
 
 export interface Session {

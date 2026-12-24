@@ -16,6 +16,7 @@ import type { Skill } from "../skill/types.js";
 import type { DangerLevel, Permission } from "../types.js";
 import type { Hook, Plugin } from "../plugin/types.js";
 import type { HostHooks } from "./hooks/types.js";
+import type { SandboxOptions } from "../tools/sandbox.js";
 
 export interface RegistryOptions {
   skills?: Skill[];
@@ -71,6 +72,8 @@ export interface RuntimeOptions extends RegistryOptions {
   compress?: number;
   /** Context window of the model; enables the pre-request token budget when set. */
   contextWindowTokens?: number;
+  /** Opt-in workspace sandbox for run_shell (`--sandbox workspace`). */
+  sandbox?: SandboxOptions;
   /** Host lifecycle hooks (settings.json); passed to the tool executor. */
   hostHooks?: HostHooks;
 }
@@ -99,6 +102,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     maxTurns: options.maxTurns,
     maxOutputTokens: options.maxOutputTokens,
     ...(options.contextWindowTokens !== undefined ? { contextWindowTokens: options.contextWindowTokens } : {}),
+    ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
   };
   const { registry, hooks } = assembleRegistry({
     ...(options.skills ? { skills: options.skills } : {}),

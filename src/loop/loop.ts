@@ -146,6 +146,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
   const ctx: ToolContext = {
     cwd: deps.config.cwd,
     sessionId,
+    ...(deps.config.sandbox ? { sandbox: deps.config.sandbox } : {}),
     ...(deps.signal ? { signal: deps.signal } : {}),
   };
   const tools = deps.registry.list();

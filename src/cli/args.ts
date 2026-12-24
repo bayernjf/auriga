@@ -56,6 +56,10 @@ export interface CliArgs {
   contextWindow?: number;
   /** `--no-budget`: disable the pre-request token budget. */
   noBudget?: boolean;
+  /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS). */
+  sandbox?: "off" | "workspace";
+  /** `--sandbox-network`: allow network inside the workspace sandbox. */
+  sandboxNetwork?: boolean;
   resume?: boolean;
   /** `--resume <uuid>`: continue that stored session with a new goal. */
   resumeId?: string;
@@ -125,6 +129,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--output-format",
   "--permission-mode",
   "--context-window",
+  "--sandbox",
   "--since",
   "-C",
   "--cwd",
@@ -185,6 +190,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let since: string | undefined;
   let contextWindow: number | undefined;
   let noBudget = false;
+  let sandboxMode: "off" | "workspace" | undefined;
+  let sandboxNetwork = false;
   let resume = false;
   let resumeId: string | undefined;
   let continueLast = false;
@@ -258,6 +265,13 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
     else if (a === "--no-budget") noBudget = true;
+    else if (a === "--sandbox") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
+      else if (value === "off" || value === "workspace") sandboxMode = value;
+      else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace)`;
+    }
+    else if (a === "--sandbox-network") sandboxNetwork = true;
     else if (a === "--since") since = optionArgv[++i];
     else if (a === "--resume") {
       // A UUID right after --resume is a session id; any other token keeps the
@@ -325,6 +339,8 @@ export function parseArgs(argv: string[]): CliArgs {
   if (since !== undefined) args.since = since;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;
   if (noBudget) args.noBudget = true;
+  if (sandboxMode !== undefined) args.sandbox = sandboxMode;
+  if (sandboxNetwork) args.sandboxNetwork = true;
   if (resume) args.resume = true;
   if (resumeId !== undefined) args.resumeId = resumeId;
   if (continueLast) args.continueLast = true;
