@@ -832,6 +832,8 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+      ...(args.noBudget ? { noBudget: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
       // would resolve inside the case's workspace instead of here.
       extraArgv: ["--prompt-file", resolve(promptPath)],
@@ -1033,6 +1035,8 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+    ...(args.noBudget ? { noBudget: true } : {}),
   };
   const suite = {
     setPath,
@@ -1081,6 +1085,8 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+    ...(args.noBudget ? { noBudget: true } : {}),
   };
   try {
     const set = loadMemoryAbSet(setDir);

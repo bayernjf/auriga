@@ -39,6 +39,10 @@ export interface EvalRunOptions {
   maxOutputTokens?: number;
   compress?: number;
   modelConfig?: string;
+  /** Forward `--context-window` so each child runs the same pre-request budget. */
+  contextWindow?: number;
+  /** Forward `--no-budget` to keep a configured budget off in child runs. */
+  noBudget?: boolean;
   nodeBin?: string;
   /**
    * Extra flags for every child, appended before the `--` separator. The A/B of
@@ -64,6 +68,8 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  if (opts.contextWindow !== undefined) argv.push("--context-window", String(opts.contextWindow));
+  if (opts.noBudget) argv.push("--no-budget");
   if (opts.extraArgv) argv.push(...opts.extraArgv);
   // A goal may start with a dash; the separator keeps it out of option parsing.
   argv.push("--", goal);
