@@ -127,6 +127,8 @@ Context and improvement:
   --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
+  --context-window <n>     Model context window in tokens (enables request budget)
+  --no-budget              Disable the pre-request token budget
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
                            A/B cases run as child processes: --eval-repo,
@@ -1069,6 +1071,8 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
     return;
   }
 
+  const contextWindow = args.contextWindow ?? (resolved.kind !== "mock" ? resolved.contextWindowTokens : undefined);
+
   // Loaded here rather than at startup: the SDK is only needed to serve ACP,
   // and every other command should start without paying for it.
   const { serveAcp } = await import("./host/acp/server.js");
@@ -1091,9 +1095,8 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
       ...(hookSettings ? { hookSettings } : {}),
       // Only a configured context window lets the host report usage_update.
-      ...(resolved.kind !== "mock" && resolved.contextWindowTokens !== undefined
-        ? { contextWindowTokens: resolved.contextWindowTokens }
-        : {}),
+      ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
+      ...(args.noBudget ? { noBudget: true } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
@@ -1309,6 +1312,15 @@ async function main(): Promise<void> {
     return;
   }
 
+  // Pre-request token budget: an explicit window wins, then the model config's
+  // contextWindowTokens. Without one the budget stays off (unchanged behavior).
+  const contextWindow = args.noBudget
+    ? undefined
+    : args.contextWindow ?? (resolvedSource.kind !== "mock" ? resolvedSource.contextWindowTokens : undefined);
+  if (!args.noBudget && contextWindow === undefined && resolvedSource.kind !== "mock") {
+    process.stderr.write("[budget] off: no context window configured (use --context-window <n> or --no-budget)\n");
+  }
+
   // A scripted demo in --print mode is indistinguishable from a real run to a
   // supervising process: it exits 0 and writes files. Refuse it unless the
   // caller asked for the demo explicitly, so an integration that forgot to
@@ -1342,6 +1354,7 @@ async function main(): Promise<void> {
     ...(memory ? { memory } : {}),
     ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+    ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
   const { config } = runtime;

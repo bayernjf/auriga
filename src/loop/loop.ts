@@ -12,6 +12,14 @@ import { InMemoryEventLog, type EventLog } from "../log/event-log.js";
 import type { Hook, RunContext, TurnContext } from "../plugin/types.js";
 import type { HostHooks } from "../host/hooks/types.js";
 import { runAfterRun, runAfterTurn, runBeforeRun, runBeforeTurn } from "../plugin/hooks.js";
+import {
+  BudgetCalibrator,
+  DEFAULT_BUDGET_SAFETY_MARGIN,
+  applyBudget,
+  availableTokens,
+  type BudgetAction,
+} from "../context/budget.js";
+import { ModelSummarizer } from "../model/summarizer.js";
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -144,6 +152,9 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
   let turns = log.events.filter((e) => e.type === "assistant").length;
   const hooks = deps.hooks ?? [];
   const runCtx: RunContext = { config: deps.config };
+  const calibrator = new BudgetCalibrator();
+  const budgetSummarizer =
+    deps.config.contextWindowTokens !== undefined ? new ModelSummarizer(deps.model) : undefined;
 
   await deps.hostHooks?.sessionStart?.({ ...hookInfo, resumed: deps.resumed ?? false });
   await runBeforeRun(hooks, runCtx);
@@ -176,13 +187,56 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
       return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
     }
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
-    const messages = await deps.assembler.build(session, tools);
+    let messages = await deps.assembler.build(session, tools);
     // An active compressor summarises history with the same model: its tokens
     // are real spend and belong in the log and the run total.
     const assembledUsage = deps.assembler.takeUsage?.();
     if (assembledUsage) {
       log.append({ type: "usage", usage: assembledUsage });
       usageTotal = usageTotal ? addUsage(usageTotal, assembledUsage) : assembledUsage;
+    }
+
+    // Pre-request token budget (design 16 §2): trim, drop, compress or fail
+    // closed before sending a request the window cannot hold. Off when no
+    // context window is configured, so an unconfigured run is unchanged.
+    let budgetAction: BudgetAction = "none";
+    let budgetEstimated: number | undefined;
+    let budgetAvailable: number | undefined;
+    if (deps.config.contextWindowTokens !== undefined) {
+      budgetAvailable = availableTokens(deps.config.contextWindowTokens, deps.config.maxOutputTokens);
+      const decision = await applyBudget({
+        messages,
+        tools,
+        available: budgetAvailable,
+        calibrator,
+        ...(budgetSummarizer ? { summarizer: budgetSummarizer } : {}),
+      });
+      messages = decision.messages;
+      budgetAction = decision.action;
+      budgetEstimated = decision.estimated;
+      log.append({
+        type: "budget",
+        estimated: decision.estimated,
+        available: decision.available,
+        action: decision.action,
+        droppedMessages: decision.droppedMessages,
+        droppedChars: decision.droppedChars,
+        factor: calibrator.factor,
+      });
+      if (decision.summarizerUsage) {
+        log.append({ type: "usage", usage: decision.summarizerUsage });
+        usageTotal = usageTotal ? addUsage(usageTotal, decision.summarizerUsage) : decision.summarizerUsage;
+      }
+      if (decision.action === "abort") {
+        return await terminate({
+          reason: "error",
+          turns,
+          lastOutput:
+            `context budget exceeded: estimated ${decision.estimated} > available ${decision.available} ` +
+            `(window ${deps.config.contextWindowTokens}, reserve ${deps.config.maxOutputTokens}, ` +
+            `margin ${DEFAULT_BUDGET_SAFETY_MARGIN}, messages ${decision.messages.length})`,
+        });
+      }
     }
     const turnCtx: TurnContext = { turns: turns + 1, messages };
     await runBeforeTurn(hooks, turnCtx);
@@ -224,6 +278,19 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     if (used) {
       log.append({ type: "usage", usage: used });
       usageTotal = usageTotal ? addUsage(usageTotal, used) : used;
+      if (budgetEstimated !== undefined && budgetAvailable !== undefined && used.promptTokens > 0) {
+        calibrator.observe(budgetEstimated, used.promptTokens);
+        log.append({
+          type: "budget",
+          estimated: budgetEstimated,
+          actual: used.promptTokens,
+          available: budgetAvailable,
+          action: budgetAction,
+          droppedMessages: 0,
+          droppedChars: 0,
+          factor: calibrator.factor,
+        });
+      }
     }
 
     log.append({ type: "assistant", message: msg });

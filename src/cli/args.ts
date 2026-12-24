@@ -50,6 +50,10 @@ export interface CliArgs {
   evalCompare?: string;
   strategy?: string;
   compress?: number;
+  /** `--context-window`: model context window in tokens; enables the request budget. */
+  contextWindow?: number;
+  /** `--no-budget`: disable the pre-request token budget. */
+  noBudget?: boolean;
   resume?: boolean;
   /** `--resume <uuid>`: continue that stored session with a new goal. */
   resumeId?: string;
@@ -105,6 +109,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-compare",
   "--strategy",
   "--compress",
+  "--context-window",
   "--skills",
   "--danger-level",
   "--memory-file",
@@ -173,6 +178,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalCompare: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
+  let contextWindow: number | undefined;
+  let noBudget = false;
   let resume = false;
   let resumeId: string | undefined;
   let continueLast = false;
@@ -244,6 +251,8 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-compare") evalCompare = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
+    else if (a === "--no-budget") noBudget = true;
     else if (a === "--resume") {
       // A UUID right after --resume is a session id; any other token keeps the
       // old valueless form and stays part of the goal.
@@ -307,6 +316,8 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalCompare !== undefined) args.evalCompare = evalCompare;
   if (strategy !== undefined) args.strategy = strategy;
   if (compress !== undefined) args.compress = compress;
+  if (contextWindow !== undefined) args.contextWindow = contextWindow;
+  if (noBudget) args.noBudget = true;
   if (resume) args.resume = true;
   if (resumeId !== undefined) args.resumeId = resumeId;
   if (continueLast) args.continueLast = true;

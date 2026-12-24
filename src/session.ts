@@ -5,6 +5,8 @@ export interface SessionConfig {
   maxTurns: number;
   maxOutputTokens: number;
   cwd: string;
+  /** Context window of the model; enables the pre-request token budget when set. */
+  contextWindowTokens?: number;
 }
 
 export interface Session {

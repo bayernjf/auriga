@@ -69,6 +69,8 @@ export interface RuntimeOptions extends RegistryOptions {
   permission?: Permission;
   /** Summarise once the conversation passes this many messages; off by default. */
   compress?: number;
+  /** Context window of the model; enables the pre-request token budget when set. */
+  contextWindowTokens?: number;
   /** Host lifecycle hooks (settings.json); passed to the tool executor. */
   hostHooks?: HostHooks;
 }
@@ -96,6 +98,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     cwd: options.cwd,
     maxTurns: options.maxTurns,
     maxOutputTokens: options.maxOutputTokens,
+    ...(options.contextWindowTokens !== undefined ? { contextWindowTokens: options.contextWindowTokens } : {}),
   };
   const { registry, hooks } = assembleRegistry({
     ...(options.skills ? { skills: options.skills } : {}),

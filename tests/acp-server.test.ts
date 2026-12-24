@@ -1228,13 +1228,25 @@ describe("ACP usage update (H3-9)", () => {
 
   it("sends usage_update when the context window is configured", async () => {
     const harness = await connect([assistant("hi")], {
-      contextWindowTokens: 1000,
+      contextWindowTokens: 50_000,
       modelCatalog: usageModel([assistant("hi")]),
     });
     const sessionId = await newSession(harness, makeDir());
     await harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] });
 
-    expect(usageUpdates(harness)).toEqual([{ sessionUpdate: "usage_update", used: 15, size: 1000 }]);
+    expect(usageUpdates(harness)).toEqual([{ sessionUpdate: "usage_update", used: 15, size: 50_000 }]);
+    harness.connection.close();
+  });
+
+  it("fails the prompt when the configured context window cannot hold the request", async () => {
+    const harness = await connect([assistant("hi")], {
+      contextWindowTokens: 1000,
+      modelCatalog: usageModel([assistant("hi")]),
+    });
+    const sessionId = await newSession(harness, makeDir());
+    await expect(
+      harness.agent.request("session/prompt", { sessionId, prompt: [text("go")] }),
+    ).rejects.toMatchObject({ code: -32603 });
     harness.connection.close();
   });
 
