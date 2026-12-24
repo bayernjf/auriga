@@ -143,9 +143,11 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     permissionMode: "default",
   };
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
-  const ctx: ToolContext = deps.signal
-    ? { cwd: deps.config.cwd, signal: deps.signal }
-    : { cwd: deps.config.cwd };
+  const ctx: ToolContext = {
+    cwd: deps.config.cwd,
+    sessionId,
+    ...(deps.signal ? { signal: deps.signal } : {}),
+  };
   const tools = deps.registry.list();
   // Tool schemas are the same on every turn, so size them once.
   const toolsBytes = Buffer.byteLength(JSON.stringify(tools));
@@ -347,6 +349,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     const effectId = randomUUID();
     log.append({ type: "tool_intent", call, effectId });
     deps.onToolStart?.(call);
+    ctx.turn = turns;
     const result = await deps.executor.run(call, ctx);
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });

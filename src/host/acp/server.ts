@@ -281,6 +281,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           registry: session.runtime.registry,
           executor: session.runtime.executor,
           config: { ...session.runtime.config, maxTurns: turnsBefore + options.maxTurns },
+          sessionId: session.id,
           log: stream.log,
           hooks: session.runtime.hooks,
           ...(session.runtime.hostHooks ? { hostHooks: session.runtime.hostHooks } : {}),

@@ -1434,14 +1434,14 @@ async function main(): Promise<void> {
       if (turnsBefore > 0) config.maxTurns = turnsBefore + config.maxTurns;
     }
 
+    if (sessionId) deps.sessionId = sessionId;
+    if (transcriptPath) deps.transcriptPath = transcriptPath;
     if (hostHooks) {
       hostHooks.setSession({
         ...(sessionId ? { sessionId } : {}),
         ...(transcriptPath ? { transcriptPath } : {}),
       });
       deps.hostHooks = hostHooks;
-      if (sessionId) deps.sessionId = sessionId;
-      if (transcriptPath) deps.transcriptPath = transcriptPath;
     }
 
     // `--output-format stream-json` writes the very payloads an editor receives,
@@ -1553,6 +1553,7 @@ async function main(): Promise<void> {
         const created = store.create();
         deps.log = created.log;
         sessionId = created.id;
+        deps.sessionId = created.id;
         return created.id;
       },
     });

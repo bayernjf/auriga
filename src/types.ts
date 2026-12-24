@@ -57,6 +57,10 @@ export interface ToolContext {
   cwd: string;
   /** Set by the loop so long-running tools can stop on Ctrl+C twice. */
   signal?: AbortSignal;
+  /** Session id of the run; memory_note records it as provenance. */
+  sessionId?: string;
+  /** Current turn of the run (1-based), set by the loop before each tool call. */
+  turn?: number;
 }
 
 /**
