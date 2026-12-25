@@ -71,12 +71,38 @@ export class InMemoryEventLog implements EventLog {
           });
           break;
         }
+        case "diagnostics": {
+          if (e.error) {
+            out.push({ role: "system", content: `[diagnostics] ${e.path}: unavailable (${e.error})` });
+            break;
+          }
+          if (e.diagnostics.length === 0) {
+            out.push({
+              role: "system",
+              content: `[diagnostics] ${e.path}: ${e.timedOut ? "timed out waiting for diagnostics" : "no diagnostics"}.`,
+            });
+            break;
+          }
+          const errors = e.diagnostics.filter((d) => d.severity === "error").length;
+          const warnings = e.diagnostics.filter((d) => d.severity === "warning").length;
+          const lines = e.diagnostics.map(
+            (d) => `  ${d.line}:${d.column} ${d.severity} ${d.message}${d.source ? ` (${d.source})` : ""}`,
+          );
+          const omitted = Math.max(0, e.total - e.diagnostics.length);
+          const tail = omitted > 0 ? `\n… ${omitted} more diagnostic(s) omitted` : "";
+          out.push({
+            role: "system",
+            content: `[diagnostics] ${e.path} (${e.server}): ${errors} error(s), ${warnings} warning(s)${e.timedOut ? ", timed out" : ""}\n${lines.join("\n")}${tail}`,
+          });
+          break;
+        }
         case "compaction":
           out.push({ role: "system", content: `[compressed summary of ${e.compactedCount} earlier event(s)]\n${e.summary}` });
           break;
         case "usage":
         case "budget":
         case "model_call":
+        case "model_switch":
         case "termination":
           break;
       }

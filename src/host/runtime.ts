@@ -9,6 +9,8 @@ import { makeSkillPlugin } from "../skill/plugin.js";
 import { makeMemoryPlugin } from "../memory/plugin.js";
 import { DangerLevelPermission } from "../permission/danger-level.js";
 import { CompressingAssembler } from "../context/compression.js";
+import { RepoMapAssembler } from "../context/repo-map-assembler.js";
+import type { RepoMapOptions } from "../context/repo-map.js";
 import { ModelSummarizer } from "../model/summarizer.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import type { SemanticMemoryStore } from "../memory/semantic-store.js";
@@ -17,6 +19,7 @@ import type { DangerLevel, Permission } from "../types.js";
 import type { Hook, Plugin } from "../plugin/types.js";
 import type { HostHooks } from "./hooks/types.js";
 import type { SandboxOptions } from "../tools/sandbox.js";
+import { createExecutionBackend, type ConfiguredBackendKind, type ExecutionBackend } from "../execution/index.js";
 
 export interface RegistryOptions {
   skills?: Skill[];
@@ -70,10 +73,14 @@ export interface RuntimeOptions extends RegistryOptions {
   permission?: Permission;
   /** Summarise once the conversation passes this many messages; off by default. */
   compress?: number;
+  /** Opt-in repository symbol index, ranked for each turn's latest user goal. */
+  repoMap?: RepoMapOptions;
   /** Context window of the model; enables the pre-request token budget when set. */
   contextWindowTokens?: number;
   /** Opt-in workspace sandbox for run_shell (`--sandbox workspace`). */
   sandbox?: SandboxOptions;
+  /** Execution backend selector (AU-91): local (default) or sandbox. */
+  backend?: ConfiguredBackendKind;
   /** Host lifecycle hooks (settings.json); passed to the tool executor. */
   hostHooks?: HostHooks;
 }
@@ -89,6 +96,8 @@ export interface Runtime {
   hooks: Hook[];
   /** Host lifecycle hooks, shared with the executor. */
   hostHooks?: HostHooks;
+  /** Execution backend built for this session. */
+  backend: ExecutionBackend;
 }
 
 /**
@@ -97,12 +106,22 @@ export interface Runtime {
  * only assembles the deps it already takes.
  */
 export function buildRuntime(options: RuntimeOptions): Runtime {
+  const backend = createExecutionBackend({
+    workspaceRoot: options.cwd,
+    ...(options.backend !== undefined ? { backend: options.backend } : {}),
+    ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
+  });
+  const effectiveSandbox =
+    options.sandbox ??
+    (backend.capabilities.kind === "sandbox"
+      ? { mode: "workspace" as const, allowNetwork: backend.capabilities.network === "allowed" }
+      : undefined);
   const config: SessionConfig = {
     cwd: options.cwd,
     maxTurns: options.maxTurns,
     maxOutputTokens: options.maxOutputTokens,
     ...(options.contextWindowTokens !== undefined ? { contextWindowTokens: options.contextWindowTokens } : {}),
-    ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
+    ...(effectiveSandbox !== undefined ? { sandbox: effectiveSandbox } : {}),
   };
   const { registry, hooks } = assembleRegistry({
     ...(options.skills ? { skills: options.skills } : {}),
@@ -119,7 +138,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     }),
     options.skills ?? [],
   );
-  const assembler =
+  const historyAssembler =
     options.compress !== undefined && options.compress > 0
       ? new CompressingAssembler(base, {
           maxMessages: options.compress,
@@ -127,6 +146,9 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
           summarizer: new ModelSummarizer(options.model),
         })
       : base;
+  const assembler = options.repoMap
+    ? new RepoMapAssembler(historyAssembler, options.cwd, options.repoMap)
+    : historyAssembler;
 
   return {
     config,
@@ -141,6 +163,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     assembler,
     model: options.model,
     hooks,
+    backend,
     ...(options.hostHooks ? { hostHooks: options.hostHooks } : {}),
   };
 }

@@ -6,6 +6,85 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
+This release rolls up the 0.6.0 (complex coding agent), 0.7.0 (capability
+reuse and sessions), and 0.8.0 (execution backends) capability batches
+(AU-84 through AU-91) that landed on `dev` after 0.5.0.
+
+### Added
+
+- Pluggable execution backends (AU-91): `ExecutionBackend` now defines
+  `exec`, `cancel`, `stat`, `read`, `write`, `readDir`, `cleanup` and
+  capability declarations, with `LocalBackend` and the macOS `SandboxBackend`
+  implementations. Built-in tools and the loop verify command no longer call
+  `spawn`/`fs` directly; `run_shell`, `run_skill_script`, file tools, document
+  readers and `search_files` execute through the session backend. Timeout,
+  cancellation (`signal` and `cancel(execId)`), bounded output and workspace
+  boundaries are enforced in the backend. `--backend local|sandbox` selects the
+  backend (conflicting `--sandbox` combinations exit 2; legacy `--sandbox`
+  remains supported), and eval/improve child processes forward it. Sandbox
+  commands run with credential-like environment variables filtered; tools that
+  require host files (`query_sqlite`, `run_skill_script`) refuse non-local
+  backends instead of silently reading host state.
+- Session branching and history tools (AU-89): `auriga sessions fork <session>
+  --at <line>` creates a new, independently hash-chained session through any
+  source event line without modifying the original log; `auriga sessions search`
+  supports AND keywords, `--project`, `--since`, and failure filters
+  (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`);
+  `auriga sessions tree` renders the parent-child forest with the same
+  integrity verdict as `sessions verify` and marks the current branch. Fork
+  points are 1-based physical lines; the new session logs `fork@line` metadata
+  and resumes with existing pending-effect semantics so settled tool effects
+  are never repeated.
+- Unified model request resilience (AU-90): 429 keeps its existing five-attempt
+  budget and `Retry-After` handling; 408, 5xx, connection failures and
+  per-attempt timeouts retry with a bounded three-attempt budget, while
+  400/401/403/404 fail fast. Each attempt gets a fresh `requestTimeoutMs`
+  deadline. Streaming responses retry only before any text/tool-call delta is
+  emitted and otherwise fail explicitly with `StreamInterruptedError` when the
+  stream ends without `finish_reason` or `[DONE]` (never returning partial
+  output as success).
+- Optional fallback model chains via `fallbackModels` in the model config or
+  `--fallback-models <a,b,...>` (forwarded to eval/improve/memory-ab child
+  processes). Fallback is sticky for the session and only switches on
+  transient failures; all original errors survive in `ModelFallbackError`.
+  Session logs record `model_switch` events with reason and failed-attempt
+  usage, and `model_call` / `usage` events carry the final `model`.
+- Skill 2.0 packages (AU-88): `SKILL.md` frontmatter accepts optional
+  `version`, `source` and `permissions`; `scripts/`, `references/` and
+  `assets/` are resolved with canonical path checks (no traversal, absolute
+  paths or symlink escapes); `read_skill` can read a resource via `path`; the
+  new D3 `run_skill_script` tool runs skill scripts only when the skill declares
+  `permissions: shell`, and always goes through the unified executor, D0-D3
+  permission gate, approval hooks and workspace sandbox. Interactive sessions
+  support `/skill:name [input]` explicit invocation and `/skill` listing with
+  hot reload; old `SKILL.md` files keep working unchanged.
+- Opt-in post-edit LSP diagnostics (`--lsp`, `--lsp-config <path>`): after a
+  successful `write_file` or `edit_file`, a minimal LSP client asks the configured
+  server (TypeScript/JavaScript built in; other languages via config) for
+  diagnostics and feeds them back as a `[diagnostics]` system message before the
+  next model request. Timeouts and crashes never block edits or the loop; paths
+  outside the workspace are refused; CLI, ACP, eval and `--improve` children are
+  wired (AU-86).
+- Opt-in `--repo-map` injects a per-turn, relevance-ranked repository symbol
+  summary with hard token/symbol ceilings (`--repo-map-tokens`,
+  `--repo-map-symbols`), explicit omission counts, and best-effort fallback for
+  unreadable or unsupported files (AU-85).
+- Read-only plan mode (`--plan`, `/plan`) with structured `update_plan` drafts,
+  human approval, per-step status, and resumable `auriga plan execute` runs.
+  Completed steps are skipped and settled tool effects are not repeated after
+  an interruption (AU-84).
+- Workspace checkpoints (`auriga checkpoint create|list|show|restore`) store
+  file hashes, modes and optional plan state. Restore prints a diff and only
+  writes to a new or empty directory outside the live workspace (AU-84).
+
+### Fixed
+
+- `--danger-level 0` is now parsed as read-only D0 instead of falling back to
+  D3; the previous positive-integer parser silently enabled writes and shell
+  execution for an explicitly read-only invocation.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added

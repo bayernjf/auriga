@@ -1,5 +1,6 @@
 import { isSessionId } from "../host/session/store.js";
 import type { DangerLevel } from "../types.js";
+import type { RepoMapOptions } from "../context/repo-map.js";
 
 /** Public default: workspace writes only. Shell and writes outside cwd need an explicit flag. */
 export const DEFAULT_DANGER_LEVEL: DangerLevel = 1;
@@ -54,12 +55,28 @@ export interface CliArgs {
   evalHistory?: string;
   strategy?: string;
   compress?: number;
-  /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
+  /** Opt-in repository symbol map; budget is enforced by the assembler. */
+  repoMap?: RepoMapOptions;
+  /** Draft a human-reviewed plan without allowing workspace side effects. */
+  planMode?: boolean;
+  /** `--lsp`: run post-edit LSP diagnostics (TypeScript first, missing server skipped). */
+  lsp?: boolean;
+  /** `--lsp-config <path>`: extra language servers JSON; implies `--lsp`. */
+  lspConfig?: string;
+  /** `--since`: stats/search window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
   since?: string;
+  /** `--project`: only sessions whose recorded cwd equals this path. */
+  project?: string;
+  /** `--failure`: failure category filter for `sessions search`. */
+  failure?: string;
+  /** `--at`: 1-based source event line for `sessions fork`. */
+  at?: number;
   /** `--context-window`: model context window in tokens; enables the request budget. */
   contextWindow?: number;
   /** `--no-budget`: disable the pre-request token budget. */
   noBudget?: boolean;
+  /** `--backend`: execution backend (local default; sandbox wraps run_shell/scripts). */
+  backend?: "local" | "sandbox";
   /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS). */
   sandbox?: "off" | "workspace";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
@@ -95,6 +112,8 @@ export interface CliArgs {
   modelConfig?: string;
   /** `--model`: the model this run uses, overriding the configured one. */
   model?: string;
+  /** `--fallback-models`: comma-separated fallback chain for transient failures. */
+  fallbackModels?: string[];
   /** `--mcp-config`: comma-separated stdio MCP config files, later files winning. */
   mcpConfig?: string[];
   /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
@@ -114,8 +133,8 @@ const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
 export type InputFormat = "text" | "stream-json";
 const INPUT_FORMATS: readonly InputFormat[] = ["text", "stream-json"];
 
-export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats" | "trace" | "sessions" | "history" | "regression";
-const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats", "trace", "sessions", "history", "regression"];
+export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats" | "trace" | "sessions" | "history" | "regression" | "plan" | "checkpoint";
+const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats", "trace", "sessions", "history", "regression", "plan", "checkpoint"];
 
 /** Flags that consume the next token, so a value is never mistaken for a subcommand. */
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -142,6 +161,10 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--improve-budget-time",
   "--improve-budget-tokens",
   "--compress",
+  "--repo-map",
+  "--repo-map-tokens",
+  "--repo-map-symbols",
+  "--lsp-config",
   "--context-window",
   "--skills",
   "--danger-level",
@@ -152,6 +175,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--memory-rollback",
   "--model-config",
   "--model",
+  "--fallback-models",
   "--input-format",
   "--append-system-prompt",
   "--mcp-config",
@@ -159,8 +183,12 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--output-format",
   "--permission-mode",
   "--context-window",
+  "--backend",
   "--sandbox",
   "--since",
+  "--project",
+  "--failure",
+  "--at",
   "-C",
   "--cwd",
 ]);
@@ -219,9 +247,17 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalHistory: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
+  let repoMap: RepoMapOptions | undefined;
+  let lsp = false;
+  let lspConfig: string | undefined;
+  let planMode = false;
   let since: string | undefined;
+  let project: string | undefined;
+  let failure: string | undefined;
+  let at: number | undefined;
   let contextWindow: number | undefined;
   let noBudget = false;
+  let backendChoice: "local" | "sandbox" | undefined;
   let sandboxMode: "off" | "workspace" | undefined;
   let sandboxNetwork = false;
   let resume = false;
@@ -244,6 +280,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let improveBudgetTokens: number | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
+  let fallbackModels: string[] | undefined;
   let model: string | undefined;
   let mcpConfig: string[] | undefined;
   let acpCheck = false;
@@ -322,8 +359,55 @@ export function parseArgs(argv: string[]): CliArgs {
       else strategyRollback = value;
     }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--repo-map") repoMap ??= {};
+    else if (a === "--lsp") lsp = true;
+    else if (a === "--lsp-config") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--lsp-config requires a value: a JSON file";
+      else {
+        lspConfig = value;
+        lsp = true;
+      }
+    }
+    else if (a === "--plan") planMode = true;
+    else if (a === "--repo-map-tokens" || a === "--repo-map-symbols") {
+      const raw = optionArgv[++i];
+      const value = Number(raw);
+      if (raw === undefined) usageError ??= `${a} requires a value: a positive integer`;
+      else if (!Number.isInteger(value) || value < 1) usageError ??= `${a}: expected a positive integer, got "${raw}"`;
+      else {
+        repoMap ??= {};
+        if (a === "--repo-map-tokens") repoMap.maxTokens = value;
+        else repoMap.maxSymbols = value;
+      }
+    }
     else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
     else if (a === "--no-budget") noBudget = true;
+    else if (a === "--project") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--project requires a directory";
+      else project = value;
+    }
+    else if (a === "--failure") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--failure requires a category: permission, tool, model, verify, budget, termination, or any";
+      else failure = value;
+    }
+    else if (a === "--at") {
+      const value = optionArgv[++i];
+      const parsed = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
+      if (value === undefined || !Number.isInteger(parsed) || parsed < 1) {
+        usageError ??= "--at: expected a positive integer line number";
+      } else {
+        at = parsed;
+      }
+    }
+    else if (a === "--backend") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--backend requires a value: local | sandbox";
+      else if (value === "local" || value === "sandbox") backendChoice = value;
+      else usageError ??= `--backend: unknown value "${value}" (expected local | sandbox)`;
+    }
     else if (a === "--sandbox") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
@@ -343,7 +427,10 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--continue") continueLast = true;
     else if (a === "--skills") skillDirs = (optionArgv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    else if (a === "--danger-level") { const v = parseIntArg(optionArgv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
+    else if (a === "--danger-level") {
+      const value = Number(optionArgv[++i]);
+      dangerLevel = Number.isInteger(value) && value >= 0 && value <= 3 ? value : 3;
+    }
     else if (a === "--dangerously-skip-permissions") skipPermissions = true;
     else if (a === "--permission-mode") {
       const value = optionArgv[++i];
@@ -367,6 +454,15 @@ export function parseArgs(argv: string[]): CliArgs {
       if (value === undefined) usageError ??= "--model requires a value: a model alias or code";
       else model = value;
     }
+    else if (a === "--fallback-models") {
+      const value = optionArgv[++i];
+      const parsed = value?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
+      if (value === undefined || parsed.length === 0) {
+        usageError ??= "--fallback-models requires a comma-separated list of models";
+      } else {
+        fallbackModels = parsed;
+      }
+    }
     else if (a === "--mcp-config") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--mcp-config requires a value: a comma-separated list of files";
@@ -381,6 +477,12 @@ export function parseArgs(argv: string[]): CliArgs {
   }
   // Bypassing confirmations always means D3, whatever --danger-level said.
   if (skipPermissions || permissionMode === "bypassPermissions") dangerLevel = 3;
+  if (backendChoice === "sandbox" && sandboxMode === "off") {
+    usageError ??= "--backend sandbox conflicts with --sandbox off";
+  }
+  if (backendChoice === "local" && sandboxMode === "workspace") {
+    usageError ??= "--backend local conflicts with --sandbox workspace";
+  }
 
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
@@ -409,9 +511,17 @@ export function parseArgs(argv: string[]): CliArgs {
   if (improveBudgetTime !== undefined) args.improveBudgetTime = improveBudgetTime;
   if (improveBudgetTokens !== undefined) args.improveBudgetTokens = improveBudgetTokens;
   if (compress !== undefined) args.compress = compress;
+  if (repoMap !== undefined) args.repoMap = repoMap;
+  if (lsp) args.lsp = true;
+  if (lspConfig !== undefined) args.lspConfig = lspConfig;
+  if (planMode) args.planMode = true;
   if (since !== undefined) args.since = since;
+  if (project !== undefined) args.project = project;
+  if (failure !== undefined) args.failure = failure;
+  if (at !== undefined) args.at = at;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;
   if (noBudget) args.noBudget = true;
+  if (backendChoice !== undefined) args.backend = backendChoice;
   if (sandboxMode !== undefined) args.sandbox = sandboxMode;
   if (sandboxNetwork) args.sandboxNetwork = true;
   if (resume) args.resume = true;
@@ -428,6 +538,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
   if (model !== undefined) args.model = model;
+  if (fallbackModels !== undefined) args.fallbackModels = fallbackModels;
   if (mcpConfig !== undefined) args.mcpConfig = mcpConfig;
   if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;

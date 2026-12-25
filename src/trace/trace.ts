@@ -147,6 +147,18 @@ function describe(event: LogEvent, toolStartedAt: Map<string, number | undefined
         ...(event.exitCode !== 0 ? { problem: `verify failed: ${clip(oneLine(event.command), 80)} (exit ${event.exitCode ?? "null"})` } : {}),
       };
     }
+    case "diagnostics": {
+      const errors = event.diagnostics.filter((d) => d.severity === "error").length;
+      const summary = event.error
+        ? `diagnostics ${event.path} (${event.server}) unavailable: ${clip(oneLine(event.error), 100)}`
+        : `diagnostics ${event.path} (${event.server}) ${errors} error(s), ${event.diagnostics.length} shown of ${event.total}${event.timedOut ? " (timed out)" : ""}`;
+      const problem = event.error
+        ? `diagnostics unavailable: ${clip(oneLine(event.error), 100)}`
+        : errors > 0
+          ? `diagnostics reported ${errors} error(s) in ${event.path}`
+          : undefined;
+      return { summary, ...(problem !== undefined ? { problem } : {}) };
+    }
     case "compaction":
       return {
         summary: `compaction ${event.compactedCount} earlier event(s) summarised${event.parent ? ` (parent: ${event.parent})` : ""}`,
@@ -164,11 +176,17 @@ function describe(event: LogEvent, toolStartedAt: Map<string, number | undefined
     }
     case "model_call": {
       const summary = `model_call ${event.ok ? "ok" : "FAILED"} ${event.elapsedMs}ms ${event.requestBytes}B${
-        !event.ok && event.error ? ` error=${clip(oneLine(event.error), 100)}` : ""
-      }`;
+        event.model ? ` model=${event.model}` : ""
+      }${!event.ok && event.error ? ` error=${clip(oneLine(event.error), 100)}` : ""}`;
       return {
         summary,
         ...(!event.ok ? { problem: `model call failed: ${clip(oneLine(event.error ?? "unknown error"), 120)}` } : {}),
+      };
+    }
+    case "model_switch": {
+      const usage = event.usage ? ` failed_attempt_usage=${event.usage.totalTokens}` : "";
+      return {
+        summary: `model_switch ${event.from} -> ${event.to} reason=${clip(oneLine(event.reason), 120)}${usage}`,
       };
     }
     case "termination": {
@@ -242,6 +260,8 @@ export function buildTrace(source: string, records: readonly TraceRecord[], corr
       case "model_call":
         modelCalls += 1;
         if (!event.ok) modelErrors += 1;
+        break;
+      case "model_switch":
         break;
       case "verify":
         if (event.exitCode !== 0) verifyFailures += 1;

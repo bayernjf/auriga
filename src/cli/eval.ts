@@ -47,11 +47,21 @@ export interface EvalRunOptions {
   dangerLevel: number;
   maxOutputTokens?: number;
   compress?: number;
+  repoMap?: import("../context/repo-map.js").RepoMapOptions;
+  planMode?: boolean;
+  /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
+  lsp?: { config?: string };
   modelConfig?: string;
+  /** Forward `--fallback-models` so child runs share the same fallback chain. */
+  fallbackModels?: string[];
   /** Forward `--context-window` so each child runs the same pre-request budget. */
   contextWindow?: number;
   /** Forward `--no-budget` to keep a configured budget off in child runs. */
   noBudget?: boolean;
+  /** Forward `--backend` so child runs use the same execution backend. */
+  backend?: "local" | "sandbox";
+  /** Forward `--sandbox-network` for sandbox child runs. */
+  sandboxNetwork?: boolean;
   nodeBin?: string;
   /**
    * Extra flags for every child, appended before the `--` separator. The A/B of
@@ -76,9 +86,24 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   ];
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
+  if (opts.repoMap) {
+    argv.push("--repo-map");
+    if (opts.repoMap.maxTokens !== undefined) argv.push("--repo-map-tokens", String(opts.repoMap.maxTokens));
+    if (opts.repoMap.maxSymbols !== undefined) argv.push("--repo-map-symbols", String(opts.repoMap.maxSymbols));
+  }
+  if (opts.planMode) argv.push("--plan");
+  if (opts.lsp) {
+    argv.push("--lsp");
+    if (opts.lsp.config !== undefined) argv.push("--lsp-config", opts.lsp.config);
+  }
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  if (opts.fallbackModels !== undefined && opts.fallbackModels.length > 0) {
+    argv.push("--fallback-models", opts.fallbackModels.join(","));
+  }
   if (opts.contextWindow !== undefined) argv.push("--context-window", String(opts.contextWindow));
   if (opts.noBudget) argv.push("--no-budget");
+  if (opts.backend !== undefined) argv.push("--backend", opts.backend);
+  if (opts.sandboxNetwork) argv.push("--sandbox-network");
   if (opts.extraArgv) argv.push(...opts.extraArgv);
   // A goal may start with a dash; the separator keeps it out of option parsing.
   argv.push("--", goal);
@@ -186,6 +211,11 @@ export interface EvalRunSettings {
   runs: number;
   timeoutMs?: number;
   compress?: number;
+  repoMap?: import("../context/repo-map.js").RepoMapOptions;
+  planMode?: boolean;
+  /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
+  lsp?: { config?: string };
+  backend?: "local" | "sandbox";
   model?: EvalModelDescriptor;
 }
 
@@ -291,6 +321,10 @@ export function evalRunSettings(
     runs: suite.runs ?? 1,
     ...(suite.caseTimeoutMs !== undefined ? { timeoutMs: suite.caseTimeoutMs } : {}),
     ...(run.compress !== undefined ? { compress: run.compress } : {}),
+    ...(run.repoMap !== undefined ? { repoMap: run.repoMap } : {}),
+    ...(run.planMode ? { planMode: true } : {}),
+    ...(run.lsp !== undefined ? { lsp: run.lsp } : {}),
+    ...(run.backend !== undefined ? { backend: run.backend } : {}),
     ...(model !== undefined ? { model } : {}),
   };
 }

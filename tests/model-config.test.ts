@@ -103,6 +103,27 @@ describe("parseModelConfig", () => {
       expect(() => parseModelConfig(text)).toThrow(/contextWindowTokens: expected a positive integer/);
     }
   });
+
+  it("accepts and deduplicates fallbackModels in both shapes", () => {
+    const hub = parseModelConfig(
+      JSON.stringify({ hubUrl: "http://hub", hubToken: "t", fallbackModels: ["backup", " back2 ", "backup"] }),
+    );
+    expect(hub.kind === "hub" ? hub.fallbackModels : undefined).toEqual(["backup", "back2"]);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", fallbackModels: ["m2"] }),
+    );
+    expect(direct.kind === "openai" ? direct.fallbackModels : undefined).toEqual(["m2"]);
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "fallbackModels",
+    );
+  });
+
+  it("rejects malformed fallbackModels", () => {
+    for (const bad of ["backup", [""], ["ok", 1], [null]]) {
+      const text = JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", fallbackModels: bad });
+      expect(() => parseModelConfig(text)).toThrow(/fallbackModels: expected an array of non-empty strings/);
+    }
+  });
 });
 
 describe("resolveModel", () => {

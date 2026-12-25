@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
+import { FallbackModelAdapter } from "./model/fallback.js";
 import {
   ModelKitAdapter,
   flushHubUsage,
@@ -48,7 +49,8 @@ import {
   runEvalSuite,
   writeEvalReport,
 } from "./cli/eval.js";
-import { loadSkills } from "./skill/load.js";
+import { SkillCatalog } from "./skill/catalog.js";
+import { renderSkillInvocation } from "./skill/invoke.js";
 import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
@@ -61,6 +63,13 @@ import { runSessionsCommand } from "./cli/sessions.js";
 import { runHistoryCommand } from "./cli/history.js";
 import { runRegressionCommand } from "./cli/regression.js";
 import { appendHistoryEntry, compareHistoryEntries, gitHead, historyEntryFromSummary, previousEntryFor, readHistory } from "./eval/history.js";
+import { PlanController, PlanPermission, PlanStore, planSummary } from "./plan/plan.js";
+import { PlanModeAssembler } from "./plan/assembler.js";
+import { updatePlanTool } from "./plan/tool.js";
+import { CheckpointStore } from "./checkpoint/checkpoint.js";
+import { runCheckpointCommand, runPlanExecuteCommand, runPlanManagementCommand } from "./cli/plan-checkpoint.js";
+import { LspDiagnosticsService } from "./lsp/diagnostics.js";
+import { loadLspServers, type LspServerSpec } from "./lsp/config.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -69,6 +78,7 @@ import { loadHookSettings } from "./host/hooks/settings.js";
 import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
+import { resolveBackendKind } from "./execution/index.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
@@ -106,8 +116,13 @@ Usage:
   auriga stats [--since 7d] [--json] [--cwd <dir>]
   auriga trace <session-id | last | path> [--json]
   auriga sessions verify [<session-id | last | path>] [--json]
+  auriga sessions search <query...> [--project <dir>] [--since <window>] [--failure <type>] [--json]
+  auriga sessions tree [<session-id | last | path>] [--project <dir>] [--json]
+  auriga sessions fork <session-id | last | path> [--at <line>] [--session-id <uuid>] [--json]
   auriga history [<history-file>] [--json]
   auriga regression [<manifest>] [options]
+  auriga plan list | show <id> | approve <id> | execute <id>
+  auriga checkpoint create | list | show <id> | restore <id> --out <dir>
   auriga update
 
 Run:
@@ -128,6 +143,8 @@ Model:
   --model-config <path>    Explicit model config file
                            Also: MODEL_HUB_URL + MODEL_HUB_TOKEN, or
                            MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME
+  --model <alias|model>    Override the configured model
+  --fallback-models <list> Comma-separated fallback chain for transient failures
 
 Output:
   --output-format <fmt>    text (default) | json; --json is an alias for json
@@ -144,9 +161,17 @@ Context and improvement:
   --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
+  --repo-map               Inject a relevance-ranked repository symbol map
+  --repo-map-tokens <n>    Repo map token ceiling (default: 2048)
+  --repo-map-symbols <n>   Repo map symbol ceiling (default: 250)
+  --lsp                    Feed post-edit LSP diagnostics back (TypeScript; needs typescript-language-server)
+  --lsp-config <path>      Extra LSP servers JSON (implies --lsp)
+  --plan                   Draft a structured plan in read-only mode
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
-  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off)
+  --backend <kind>         Execution backend: local | sandbox (default: local)
+  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
+                           --backend sandbox is equivalent to --sandbox workspace)
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
@@ -163,7 +188,7 @@ Context and improvement:
   --improve-budget-tokens <n>  Max accumulated tokens per side (reported usage only)
   --dream                  Review run logs into semantic memory (propose → adopt)
   --log-dir <dir>          Batch logs for --dream --out
-  --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
+  --out <dir>              Dream proposal output, or checkpoint restore destination
   --apply <dir>            Adopt a proposal directory (snapshot, gate, merge)
   --memory-rollback <snap> Replace the memory store with a snapshot (path or filename)
 
@@ -197,6 +222,14 @@ Trace and log integrity:
   trace --json             TraceReport (version 1) for tools and scripts
   sessions verify [<t>]    Recompute session log hash chains; one target, or all
                            stored sessions; exits 1 when a log was cut or edited
+  sessions search <query>  Search stored sessions; --failure permission|tool|model|
+                           verify|budget|termination|any; --project <dir>;
+                           --since <window>; exits 0, prints session:line and snippet
+  sessions tree [<t>]      Parent-child fork tree with integrity status and the
+                           current branch marked; --project <dir>
+  sessions fork <t>        New branch from a session through --at <line> (1-based
+                           source line, default all events); original untouched
+  --at <line>              1-based source line for "sessions fork"
   history [<file>]         Trend table over the eval history index
                            (default .auriga/eval-history.jsonl)
   regression [<manifest>]  Run the fixed regression set (default
@@ -265,21 +298,30 @@ function modelSource(args: CliArgs): ModelResolution {
   // demo without a model"): it must not silently fall through to a real
   // ~/.auriga/model.json or env credential and spend real tokens.
   if (args.mock) return { kind: "mock" };
-  const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
-  if (args.model === undefined) return resolved;
+  let resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
   // Rewriting the model of a scripted demo would only lie about which model
   // answered, so a run without real credentials is refused (design §9.4).
-  if (resolved.kind === "mock") {
-    throw new Error("--model needs a real model configuration");
+  if ((args.model !== undefined || args.fallbackModels !== undefined) && resolved.kind === "mock") {
+    throw new Error(
+      args.model !== undefined
+        ? "--model needs a real model configuration"
+        : "--fallback-models needs a real model configuration",
+    );
   }
-  return { ...resolved, model: args.model };
+  if (args.model !== undefined && resolved.kind !== "mock") resolved = { ...resolved, model: args.model };
+  if (args.fallbackModels !== undefined && resolved.kind !== "mock") {
+    resolved = { ...resolved, fallbackModels: args.fallbackModels };
+  }
+  return resolved;
 }
 
-/** One adapter for one session; `value` overrides the configured model. */
-function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
+/** One concrete adapter for a hub or direct source; no fallback wrapper yet. */
+function singleAdapterFor(
+  resolved: Exclude<ModelResolution, { kind: "mock" }>,
+  model?: string,
+): ModelAdapter {
   if (resolved.kind === "hub") {
     const kitConfig: ModelKitConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
-    const model = value ?? resolved.model;
     if (model !== undefined) kitConfig.model = model;
     if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
     const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
@@ -303,17 +345,33 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
     return new ModelKitAdapter(kitConfig);
   }
 
-  if (resolved.kind === "openai") {
-    const timeout = resolved.requestTimeoutMs;
-    return new OpenAIAdapter({
-      baseUrl: resolved.baseUrl,
-      apiKey: resolved.apiKey,
-      model: value ?? resolved.model,
-      ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
-    });
-  }
+  const timeout = resolved.requestTimeoutMs;
+  return new OpenAIAdapter({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    model: model ?? resolved.model,
+    ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+  });
+}
 
-  return new MockAdapter(demoScript());
+/** One adapter for one session; `value` overrides the configured model. */
+function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
+  if (resolved.kind === "mock") return new MockAdapter(demoScript());
+  const primaryModel = value ?? resolved.model;
+  const fallbacks = [...new Set(resolved.fallbackModels ?? [])].filter((model) => model !== primaryModel);
+  if (fallbacks.length === 0) return singleAdapterFor(resolved, primaryModel);
+  return new FallbackModelAdapter({
+    targets: [
+      {
+        label: primaryModel ?? "primary",
+        create: () => singleAdapterFor(resolved, primaryModel),
+      },
+      ...fallbacks.map((model) => ({
+        label: model,
+        create: () => singleAdapterFor(resolved, model),
+      })),
+    ],
+  });
 }
 
 /**
@@ -378,6 +436,10 @@ interface InteractiveOptions {
   sessionId: () => string | undefined;
   /** Start a fresh session log and return its id. */
   newSession: () => string;
+  planController: PlanController;
+  checkpointStore: CheckpointStore;
+  /** Shared catalog so `/skill:name` can hot-reload definitions from disk. */
+  skills: SkillCatalog;
 }
 
 async function runInteractive(initialGoal: string, deps: LoopDeps, options: InteractiveOptions): Promise<void> {
@@ -406,6 +468,16 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     completer: (line: string): [string[], string] => {
       const typed = line.trimStart();
       // Only the command word itself is completed; arguments are free text.
+      if (typed.startsWith("/skill:") && !typed.includes(" ")) {
+        const prefix = typed.slice("/skill:".length);
+        const names = options.skills
+          .list()
+          .map((skill) => skill.name)
+          .filter((name) => name.startsWith(prefix))
+          .sort()
+          .map((name) => `/skill:${name}`);
+        return [names, typed];
+      }
       if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
       // `@` completes a workspace path wherever it appears in the goal.
       if (atToken(line) !== null) {
@@ -452,6 +524,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     const home = homedir();
     const place = cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
     const bits = [currentModel, place, `D${levelControl?.ceiling ?? maxDanger}`];
+    if (options.planController.mode === "plan") bits.push("PLAN");
     if (totals.goals > 0) bits.push(`${tokens(totals.total)} tokens`);
     return style.dim(bits.join(" · "));
   };
@@ -503,6 +576,8 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
       ["model", currentModel],
       ["cwd", cwd],
       ["danger", `D${levelControl?.ceiling ?? maxDanger}`],
+      ["mode", options.planController.mode],
+      ["plan", options.planController.current?.id ?? "(none)"],
       ["session", options.sessionId() ?? "(none)"],
       ["tokens", totals.goals === 0 ? "none yet" : `${tokens(totals.total)} total · ${totals.goals} goal(s)`],
     ];
@@ -592,6 +667,75 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
         out.note("this session's permissions are not level-based; /danger has no effect");
       }
       showPrompt();
+      return;
+    }
+    if (name === "/plan") {
+      options.planController.mode = "plan";
+      out.note("plan mode on — read/search only; use update_plan, then /approve");
+      showPrompt();
+      return;
+    }
+    if (name === "/approve") {
+      const current = options.planController.current;
+      if (!current) {
+        out.note("no draft plan to approve");
+        showPrompt();
+        return;
+      }
+      try {
+        const approved = await options.planController.store.approve(current.id);
+        options.planController.current = approved;
+        options.planController.mode = "execute";
+        out.note(`approved ${approved.id}; execute with: auriga plan execute ${approved.id}`);
+      } catch (err) {
+        out.note(err instanceof Error ? err.message : String(err));
+      }
+      showPrompt();
+      return;
+    }
+    if (name === "/plan-status") {
+      out.note(options.planController.current ? planSummary(options.planController.current) : "no plan in this session");
+      showPrompt();
+      return;
+    }
+    if (name === "/checkpoint") {
+      try {
+        const checkpoint = await options.checkpointStore.create(options.planController.current);
+        out.note(`checkpoint ${checkpoint.id}: ${checkpoint.files.length} file(s)`);
+      } catch (err) {
+        out.note(err instanceof Error ? err.message : String(err));
+      }
+      showPrompt();
+      return;
+    }
+    if (name === "/skill") {
+      const reloaded = await options.skills.reload();
+      for (const failure of reloaded.failures) out.note(`skill load failed: ${failure.dir} — ${failure.error}`);
+      const skillName = args[0];
+      if (skillName === undefined) {
+        const list = options.skills.list();
+        if (list.length === 0) out.note("no skills loaded");
+        for (const skill of list) {
+          const meta = [
+            skill.version !== undefined ? `v${skill.version}` : "",
+            skill.source !== undefined ? `source ${skill.source}` : "",
+            skill.permissions !== undefined && skill.permissions.length > 0 ? `permissions ${skill.permissions.join(", ")}` : "",
+          ].filter(Boolean);
+          out.note(`${skill.name}${meta.length > 0 ? ` (${meta.join(", ")})` : ""}: ${skill.description}`);
+        }
+        showPrompt();
+        return;
+      }
+      const skill = options.skills.get(skillName);
+      if (!skill) {
+        const available = options.skills.list().map((candidate) => candidate.name).join(", ") || "(none)";
+        out.note(`unknown skill: ${skillName}; available: ${available}`);
+        showPrompt();
+        return;
+      }
+      const input = args.slice(1).join(" ");
+      out.note(`invoking skill ${skill.name}${skill.version !== undefined ? ` v${skill.version}` : ""}`);
+      steering.push({ role: "user", content: renderSkillInvocation(skill, input) });
       return;
     }
     out.note(`unknown command ${name} — /help lists them`);
@@ -817,7 +961,15 @@ function resolveImproveBudget(args: CliArgs): ImprovementBudget {
  * per-case timeout can kill a runaway run and a repo case works in a real git
  * worktree. Each side gets its own system prompt through `--prompt-file`.
  */
+function argsBackendKind(args: CliArgs): "local" | "sandbox" {
+  return resolveBackendKind({
+    ...(args.backend !== undefined ? { backend: args.backend } : {}),
+    ...(args.sandbox !== undefined ? { sandbox: args.sandbox } : {}),
+  });
+}
+
 async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
+  const backendKind = argsBackendKind(args);
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -906,9 +1058,14 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
+      ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+      ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
       ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
+      backend: backendKind,
+      ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
       // would resolve inside the case's workspace instead of here.
       extraArgv: ["--prompt-file", resolve(promptPath)],
@@ -1128,6 +1285,7 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
  * its own workspace, so a per-case timeout can actually kill the run.
  */
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
+  const backendKind = argsBackendKind(args);
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1147,9 +1305,15 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+    ...(args.planMode ? { planMode: true } : {}),
+    ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
+    backend: backendKind,
+    ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
   };
   const suite = {
     setPath,
@@ -1212,6 +1376,7 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 
 /** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+  const backendKind = argsBackendKind(args);
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1227,9 +1392,14 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     dangerLevel: resolveDangerLevel(args.dangerLevel ?? 1),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+    ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
+    backend: backendKind,
+    ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
   };
   try {
     const set = loadMemoryAbSet(setDir);
@@ -1259,16 +1429,19 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
  * and skipped; the others still load.
  */
 async function loadConfiguredSkills(args: CliArgs, cwd: string): Promise<Skill[]> {
+  const catalog = await loadConfiguredSkillCatalog(args, cwd);
+  return catalog.skills;
+}
+
+async function loadConfiguredSkillCatalog(args: CliArgs, cwd: string): Promise<SkillCatalog> {
   const discovered = await discoverSkillDirs(cwd);
   const dirs = [...(args.skillDirs ?? []), ...discovered.project, ...discovered.user];
-  if (dirs.length === 0) return [];
-  const result = await loadSkills(dirs);
-  for (const f of result.failures) {
+  const catalog = new SkillCatalog(dirs);
+  const { failures } = await catalog.reload();
+  for (const f of failures) {
     process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
   }
-  const byName = new Map<string, Skill>();
-  for (const skill of result.skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
-  return [...byName.values()];
+  return catalog;
 }
 
 /** One goal per stdin line: `{"type":"user","message":{"role":"user","content":"…"}}`. */
@@ -1314,6 +1487,17 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   const memory = args.noMemory ? undefined : SemanticMemoryStore.load(args.memoryFile ?? DEFAULT_MEMORY_FILE);
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
+
+  let lspServers: LspServerSpec[] | undefined;
+  if (args.lsp) {
+    try {
+      lspServers = loadLspServers(args.lspConfig);
+    } catch (err) {
+      process.stderr.write(`[lsp] ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
 
   let hookSettings;
   try {
@@ -1370,6 +1554,9 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
+      ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+      ...(args.planMode ? { planMode: true } : {}),
+      ...(lspServers ? { lsp: lspServers } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
@@ -1546,6 +1733,11 @@ async function main(): Promise<void> {
     });
     return;
   }
+  if (args.command === "checkpoint") {
+    await runCheckpointCommand(args, args.cwd ?? process.cwd());
+    return;
+  }
+  if (args.command === "plan" && await runPlanManagementCommand(args, args.cwd ?? process.cwd())) return;
   if (args.memoryRollback !== undefined) {
     await runMemoryRollbackCommand(args);
     return;
@@ -1558,7 +1750,7 @@ async function main(): Promise<void> {
   // anything else (a pipe, --print, an editor) still gets the usage text,
   // because there is no one there to type.
   const waitsForGoal =
-    args.command === undefined &&
+    !(args.command === "plan" && /^execute\s+\S+$/.test(args.goal)) &&
     process.stdin.isTTY === true &&
     !args.nonInteractive &&
     !args.json &&
@@ -1575,7 +1767,8 @@ async function main(): Promise<void> {
   if (!mcpEntries) return;
 
   const workspaceCwd = args.cwd ?? process.cwd();
-  const skills = await loadConfiguredSkills(args, workspaceCwd);
+  const skillCatalog = await loadConfiguredSkillCatalog(args, workspaceCwd);
+  const skills = skillCatalog.skills;
   const agentsMd = (await collectAgentsMd(workspaceCwd)).text;
 
   // User-level hooks only. A broken settings file is a warning, not a crash:
@@ -1653,10 +1846,25 @@ async function main(): Promise<void> {
   }
 
   const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
+  let lspService: LspDiagnosticsService | undefined;
+  if (args.lsp) {
+    try {
+      lspService = new LspDiagnosticsService({ cwd: workspaceCwd, servers: loadLspServers(args.lspConfig) });
+    } catch (err) {
+      process.stderr.write(`[lsp] ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+  const planController = new PlanController(new PlanStore(workspaceCwd));
+  planController.mode = args.planMode ? "plan" : "execute";
   // Only an interactive session may ask for a higher level; a pipe, --print or
   // an editor keeps the plain policy, so nothing starts prompting a supervisor.
   const basePermission = new DangerLevelPermission(dangerLevel);
-  const sessionPermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
+  const interactivePermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
+  // Plan mode is the outermost gate: an interactive "allow" cannot bypass it.
+  const sessionPermission: Permission = new PlanPermission(interactivePermission, () => planController.mode === "plan");
+  const backendKind = argsBackendKind(args);
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
@@ -1671,12 +1879,16 @@ async function main(): Promise<void> {
     ...(memory ? { memory } : {}),
     ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
-    ...(args.sandbox === "workspace"
+    backend: backendKind,
+    ...(backendKind === "sandbox"
       ? { sandbox: { mode: "workspace" as const, allowNetwork: args.sandboxNetwork === true } }
       : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
+  runtime.registry.register(updatePlanTool(planController));
+  runtime.assembler = new PlanModeAssembler(runtime.assembler, planController);
   const { config } = runtime;
   // MCP tools join the session's own registry, so a tool call reaches them the
   // same way it reaches a built-in.
@@ -1687,9 +1899,12 @@ async function main(): Promise<void> {
       model: runtime.model,
       registry: runtime.registry,
       executor: runtime.executor,
+      backend: runtime.backend,
       config,
       hooks: runtime.hooks,
+      getPlanMode: () => planController.mode === "plan",
       ...(hostHooks ? { hostHooks } : {}),
+      ...(lspService ? { diagnostics: lspService } : {}),
     };
     if (args.verify) deps.verifyCommand = args.verify;
     // One source for the event log: --log-file, a stored session, or a new one.
@@ -1743,7 +1958,10 @@ async function main(): Promise<void> {
       if (turnsBefore > 0) config.maxTurns = turnsBefore + config.maxTurns;
     }
 
-    if (sessionId) deps.sessionId = sessionId;
+    if (sessionId) {
+      deps.sessionId = sessionId;
+      deps.planSessionId = sessionId;
+    }
     if (transcriptPath) deps.transcriptPath = transcriptPath;
     if (hostHooks) {
       hostHooks.setSession({
@@ -1795,6 +2013,11 @@ async function main(): Promise<void> {
       };
     }
 
+    if (args.command === "plan" && /^execute\s+\S+$/.test(args.goal)) {
+      await runPlanExecuteCommand(args, deps, planController);
+      return;
+    }
+
     if (isPrint) {
       const report = (term: Termination): void => {
         if (streamJson) {
@@ -1802,6 +2025,7 @@ async function main(): Promise<void> {
           process.stdout.write(`${JSON.stringify({
             sessionId: sessionId ?? null,
             stopReason: stopReasonForTerm ? stopReasonForTerm(term) : term.reason,
+            ...(planController.current ? { plan: planController.current } : {}),
             usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
           })}\n`);
         } else if (jsonOutput) {
@@ -1811,6 +2035,7 @@ async function main(): Promise<void> {
             lastOutput: term.lastOutput,
             logFile: args.logFile ?? null,
             sessionId: sessionId ?? null,
+            ...(planController.current ? { plan: planController.current } : {}),
             usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
           })}\n`);
         } else {
@@ -1842,11 +2067,14 @@ async function main(): Promise<void> {
           ? await resumeAgentLoop(deps, args.goal)
           : await runAgentLoop(args.goal, deps);
       report(term);
+      if (args.planMode && planController.current && !args.quiet && !jsonOutput && !streamJson) {
+        process.stderr.write(`${planSummary(planController.current)}\n`);
+      }
       if (!args.quiet && !jsonOutput && !streamJson) {
         process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
       }
       // A supervising process decides success from the exit code, not from stdout.
-      process.exitCode = exitCodeForReason(term.reason);
+      process.exitCode = args.planMode && !planController.current ? 1 : exitCodeForReason(term.reason);
       return;
     }
 
@@ -1856,6 +2084,9 @@ async function main(): Promise<void> {
       dangerLevel,
       resolved: resolvedSource,
       permission: sessionPermission,
+      planController,
+      checkpointStore: new CheckpointStore(config.cwd),
+      skills: skillCatalog,
       sessionId: () => sessionId,
       newSession: () => {
         const store = new SessionStore({ cwd: config.cwd });
@@ -1863,11 +2094,13 @@ async function main(): Promise<void> {
         deps.log = created.log;
         sessionId = created.id;
         deps.sessionId = created.id;
+        deps.planSessionId = created.id;
         return created.id;
       },
     });
   } finally {
-    // The run is over: its MCP children must not outlive the session.
+    // Language servers and MCP children must not outlive the session.
+    if (lspService) await lspService.close();
     await closeMcpServers(mcpClients);
     // Usage reports are fire-and-forget and this process is about to exit;
     // drain them before the last model call's row is lost.

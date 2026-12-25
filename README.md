@@ -10,16 +10,16 @@
 
 ## 状态
 
-- 版本：`0.5.0`（本批发布：GitHub tag `v0.5.0` 与 GitHub Release；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 的 npm 发布待有效发布 token）；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）、H4（上下文与技能）与 H5 hooks 已完成；下一步 H6 登记与上游。`0.5.0` 带来执行可靠性加固（进程树清理、有界输出、eval 超时、sandbox fail-closed）、`--improve` 可配置预算与真实 eval 基线、`auriga trace` / `sessions verify` 会话哈希链，以及 `auriga history` / `auriga regression` 回归历史。
-- 验证：`npm run typecheck`、`npm test`（114 文件 / 1076 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 版本：`0.8.0`（2026-12-25 发布准备完成：版本号与 CHANGELOG 已更新，等待开 PR / 合并 / 打 tag / 发布；最近已发布为 GitHub `v0.5.0` 与 npm `0.4.0`，`0.5.0` 与 `0.8.0` 的 npm 发布均待有效发布 token）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
+- 验证：`npm run typecheck`、`npm test`（125 文件 / 1213 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
-- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 为当前源码与 GitHub 发版版本，npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
+- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token；`0.8.0` 发布准备完成，待 owner 授权 PR / 合并 / tag / 发布。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-分两种渠道，均需 Node ≥ 22：npm `latest` 仍是 `0.4.0`（`0.5.0` 待发布）；GitHub Release 提供 `bayjf-auriga-0.5.0.tgz`，也可从源码构建。
+分两种渠道，均需 Node ≥ 22：npm `latest` 仍是 `0.4.0`（`0.5.0`/`0.8.0` 待发布）；GitHub Release 当前提供 `bayjf-auriga-0.5.0.tgz`（`0.8.0` 已完成发布准备、尚未打 tag 或发布）；也可从源码构建。
 
 从 npm 安装（当前 `latest` 为 `0.4.0`）：
 
@@ -50,8 +50,8 @@ auriga --version
 从构建产物（tarball）：
 
 ```bash
-npm pack          # prepack 会先构建；产出 bayjf-auriga-0.5.0.tgz
-npm i -g ./bayjf-auriga-0.5.0.tgz
+npm pack          # prepack 会先构建；当前源码产出 bayjf-auriga-0.8.0.tgz
+npm i -g ./bayjf-auriga-0.8.0.tgz
 ```
 
 首次运行先跑 `auriga doctor`；模型配置见下文「模型配置」，没有配置时 `-p` 会拒绝隐式 mock（退出 2）。平台只在 macOS / Linux 验证过，Windows 未验证。
@@ -117,6 +117,10 @@ npm run build
 | `/cost` | 本终端累计的 token |
 | `/status` | 模型 / 工作区 / 危险等级 / 会话 id / token / 本会话 always 放行的工具 |
 | `/danger <0-3>` | 改当前的危险等级上限，下一次调用即生效 |
+| `/plan` | 进入只读计划模式；模型只能读取、搜索并更新计划草案 |
+| `/approve` | 批准当前草案并退出计划模式；执行用 `auriga plan execute <id>` |
+| `/plan-status` | 查看当前计划与步骤状态 |
+| `/checkpoint` | 给当前工作区与计划状态创建 checkpoint |
 | `/exit` | 退出（`/quit` 同义） |
 
 **审批**：默认 D1 下，`run_shell`（D3）不再直接拒绝，而是问一次：
@@ -144,12 +148,29 @@ npm run build
 - `auriga doctor`：逐项检查 Node 版本对 `engines`、模型配置来源与 endpoint（不打印 token）、会话目录 `~/.auriga/sessions` 是否可写；有失败退出 1。
 - `auriga auth login`：通过浏览器登录 model-hub（loopback 回调 + PKCE S256）；成功后把 access/refresh token 写入 `~/.auriga/identity.json`（0600），不打印 token。需要 `MODEL_HUB_URL` + `MODEL_HUB_TOKEN`（或 hub 形态的 `~/.auriga/model.json`）；未登录时其余命令行为不变。
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
+- 会话运维：`auriga sessions verify [<会话>]` 校验 sha-256 哈希链；`auriga sessions search <关键词...>` 支持 `--project`、`--since` 与 `--failure permission|tool|model|verify|budget|termination|any`，命中结果带 `session:line`；`auriga sessions tree [<会话>]` 展示 fork 父子关系、完整性标签与当前分支；`auriga sessions fork <会话> --at <行号>` 从源日志的 1-based 物理行创建一条独立重链的新会话，原日志字节不变。从 fork 恢复沿用 pending-effects 语义：已 settle 的副作用不重跑，未 settle 的只执行一次。
+- 执行后端：`--backend local|sandbox` 选择执行后端（默认 `local`；`--backend sandbox` 等价 `--sandbox workspace`，与 `--sandbox` 冲突退出 2，旧 `--sandbox <mode>` 保持兼容）。`LocalBackend` 统一负责 shell/技能脚本执行、超时、取消、输出上限与工作区文件操作（含凭据路径拒绝）；`SandboxBackend` 在 macOS 用 `sandbox-exec` 限制写入与网络、过滤凭据类环境变量，不支持平台 fail closed。文件工具、`search_files`、文档读取、`run_shell`、`run_skill_script` 和 loop 的 verify 命令均经同一后端；`query_sqlite` 与技能脚本要求本地文件后端。eval/improve/memory-ab 子进程透传 `--backend`。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
+- Repo map（可选）：`--repo-map` 在每轮模型请求前注入按当前目标排序的仓库符号摘要；支持 TypeScript/JavaScript、Python、Go、Rust、Java/Kotlin/C# 与 C/C++ 的常见声明。`--repo-map-tokens <n>` 控制总 token 上限（默认 2048），`--repo-map-symbols <n>` 控制符号数上限（默认 250）；超出时明确写出省略数量。索引跳过 `node_modules`、构建产物、隐藏目录与符号链接，读取失败只降级、不阻断运行。关闭时不改变原有上下文；开启后顺序固定为 base prompt → AGENTS.md → memory index → host appendix → repo map → 工具/技能清单，历史压缩仍只作用于消息历史。
+- LSP 诊断（可选）：`--lsp` 在 `write_file` / `edit_file` 成功后同步获取语言服务器诊断，并把 `[diagnostics]` 系统消息回喂模型（下一次模型请求前可见）。内置 TypeScript/JavaScript profile（需要 `typescript-language-server` 在 PATH 或工作区 `node_modules/.bin`；缺失时静默跳过，不阻断编辑）。其他语言用 `--lsp-config <path>` 配置（JSON `servers` 数组，隐含 `--lsp`；配置的 server 优先于内置 TS）。LSP 启动、诊断等待、退出均有超时；服务崩溃或超时只记录一条 `diagnostics` 事件，不阻断编辑和主循环；只诊断工作区内路径（`..` 与符号链接逃逸会被拒绝）。ACP 与 eval/improve 子进程同样支持 `--lsp` / `--lsp-config`，eval 报告记录 `settings.lsp`。
+- 计划模式（可选）：`--plan` 或交互式 `/plan` 进入只读计划模式，只放行 D0 工具与 `update_plan`，写文件和 shell 在执行前被拒绝。计划保存在 `.auriga/plans/<id>.json`，包含目标、步骤、风险、验证命令与允许修改路径；人审后执行：
+
+  ```bash
+  auriga -p --plan "先分析认证流程，再给修改方案"
+  auriga plan list
+  auriga plan approve <id>
+  auriga plan execute <id>
+  ```
+
+  每个步骤使用独立会话，已完成步骤跳过；中断的 `running` 步骤会续接同一会话，已 settle 的副作用不会重复。`auriga plan execute` 开始前和每个步骤完成后自动创建 checkpoint。
+- checkpoint：`auriga checkpoint create|list|show <id>` 管理工作区快照，`auriga checkpoint restore <id> --out <dir>` 先展示 added/modified/deleted 差异，再恢复到工作区外的新建或空目录。它不会覆盖 live workspace；非空目录、工作区子目录和指向工作区的符号链接都会被拒绝。快照跳过依赖/构建目录、隐藏目录、符号链接、大于 8 MiB 的文件与潜在凭据文件，并保存文件 mode 与可选计划状态。
 - 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。
+- Skill 2.0 能力包：`SKILL.md` frontmatter 可声明 `version`、`source` 与 `permissions`（例如 `permissions: shell`）；技能目录支持 `scripts/`、`references/`、`assets/` 资源解析，`read_skill` 传 `path` 可读取资源（拒绝 `..`、绝对路径与符号链接逃逸）。`run_skill_script` 是 D3 工具，只有声明 `permissions: shell` 的技能脚本可执行，并且必须经过统一 executor 的 D0–D3 权限门、审批与 workspace sandbox。交互式支持 `/skill:<name> [input]` 显式调用、`/skill` 列出并热重载技能定义；旧 `SKILL.md` 保持兼容。
 - `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
+- `--fallback-models <a,b,...>`：可选 fallback 模型链；主模型遇到临时失败（超时、连接错误、408、429、5xx、未产生输出的流中断）后按顺序切换，400/401/403/404 与调用方中止不切换。切换记录为 `model_switch` 事件（含原因与失败尝试 usage），`model_call` / `usage` 事件带最终 `model` 字段。
 - `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
-- `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。
+- `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。启动时加 `--plan` 可让每个 ACP 会话从只读计划模式开始；ACP 暂无原生审批方法，批准计划仍使用 CLI `auriga plan approve <id>`。
 
 客户端系统提示：`session/new` / `load` / `resume` 可带 `systemPrompt: { mode: "append", content: [{ type: "text", text }] }`，与 `--append-system-prompt` 走同一入口（客户端的排在 flag 之后）；握手只声明 append 模式，`override`、非文本块与空内容回 `-32602` 且不创建会话。
 
@@ -169,7 +190,11 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 
 可选字段 `contextWindowTokens`（正整数）：模型的上下文窗口；配了才会发 `usage_update`（`used` / `size`），不配不发。
 
-可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+可选字段 `requestTimeoutMs`（正整数，毫秒）：单次尝试的模型请求上限（含流式响应体）；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+
+可选字段 `fallbackModels`（字符串数组）：可选 fallback 模型链，顺序即优先级；直连形态复用同一 `baseUrl`/`apiKey` 仅替换模型名，hub 形态按 alias 解析到各自 assignment。未配置时等价于 `--fallback-models` 未给出。
+
+请求重试策略：429 保持最多 5 次尝试（优先 `Retry-After`，否则 2s→4s→8s→16s）；408、5xx、连接失败、超时与尚未输出任何内容的断流最多 3 次尝试（250ms→500ms 退避）；400/401/403/404 与协议错误立即失败。流式响应一旦已经输出文本或 tool call 增量，后续中断会显式失败且不再重试或 fallback，避免重复输出与重复工具副作用。
 
 ## Hooks
 
@@ -202,6 +227,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 - **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。例外：`--eval` / `--improve` 的子进程在一次性 worktree 里默认 D3。
 - **没有 OS 沙箱**：D0–D3 是进程内权限门，`run_shell` 仍以你的用户权限执行。不要在不信任的仓库或提示词上放开 D3。
 - **会话落盘**：`~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 保存完整对话与工具输出（可能包含代码片段）；不需要时直接删除对应文件。
+- **计划与 checkpoint**：`.auriga/plans/` 与 `.auriga/checkpoints/` 位于工作区内但已被 Git 忽略；checkpoint 会复制工作区文件，可能包含源码。潜在凭据文件会被跳过，但仍应像对待会话日志一样保护该目录。
 - **模型密钥**：`~/.auriga/model.json` 是明文，建议 `chmod 600`；不要把密钥写进仓库或 `AGENTS.md`。
 - **无遥测**：当前不采集任何遥测。
 - **平台**：只在 macOS / Linux 验证过，Windows 未验证。

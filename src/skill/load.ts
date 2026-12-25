@@ -13,13 +13,14 @@ export class SkillLoadError extends Error {
 export async function loadSkill(dir: string): Promise<Skill> {
   const text = await readFile(join(dir, "SKILL.md"), "utf8");
   const { meta, body } = parseSkillMarkdown(text);
-  return { name: meta.name, description: meta.description, dir, body };
+  return { ...meta, dir, body };
 }
 
 /**
- * Parse SKILL.md: a YAML-ish frontmatter block (name/description only) followed
- * by the body. No YAML dependency is introduced (zero-runtime-dep constraint),
- * so only single-line `key: value` entries are supported.
+ * Parse SKILL.md: a YAML-ish frontmatter block (name/description plus optional
+ * version/source/permissions) followed by the body. No YAML dependency is
+ * introduced (zero-runtime-dep constraint), so only single-line `key: value`
+ * entries are supported.
  */
 export function parseSkillMarkdown(text: string): { meta: SkillMeta; body: string } {
   const normalized = text.replace(/^\uFEFF/, "");
@@ -38,20 +39,41 @@ export function parseSkillMarkdown(text: string): { meta: SkillMeta; body: strin
 
   let name = "";
   let description = "";
+  let version: string | undefined;
+  let source: string | undefined;
+  let permissions: string[] | undefined;
   for (let i = 1; i < end; i++) {
     const line = lines[i] ?? "";
     const idx = line.indexOf(":");
     if (idx <= 0) continue;
     const key = line.slice(0, idx).trim();
-    const value = stripQuotes(line.slice(idx + 1).trim());
+    const raw = line.slice(idx + 1).trim();
+    const value = stripQuotes(raw);
     if (key === "name") name = value;
     else if (key === "description") description = value;
+    else if (key === "version") version = value || undefined;
+    else if (key === "source") source = value || undefined;
+    else if (key === "permissions") permissions = parsePermissionList(raw);
   }
   if (!name) throw new SkillLoadError("SKILL.md frontmatter missing name");
   if (!description) throw new SkillLoadError("SKILL.md frontmatter missing description");
 
+  const meta: SkillMeta = { name, description };
+  if (version !== undefined) meta.version = version;
+  if (source !== undefined) meta.source = source;
+  if (permissions !== undefined && permissions.length > 0) meta.permissions = permissions;
   const body = lines.slice(end + 1).join("\n").trim();
-  return { meta: { name, description }, body };
+  return { meta, body };
+}
+
+/** `permissions: shell, read` or `permissions: [shell, read]` → lower-case tokens. */
+function parsePermissionList(raw: string): string[] {
+  const trimmed = raw.trim();
+  const inner = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
+  return inner
+    .split(",")
+    .map((part) => stripQuotes(part.trim()).toLowerCase())
+    .filter((part) => part !== "");
 }
 
 export interface LoadSkillsResult {

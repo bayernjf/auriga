@@ -22,6 +22,11 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "/cost", args: "", summary: "tokens used in this terminal" },
   { name: "/status", args: "", summary: "model, workspace, danger level, session, tokens" },
   { name: "/danger", args: "<0-3>", summary: "set the maximum tool danger level" },
+  { name: "/plan", args: "", summary: "enter read-only plan mode" },
+  { name: "/approve", args: "", summary: "approve the draft plan and leave plan mode" },
+  { name: "/plan-status", args: "", summary: "show the current plan and step states" },
+  { name: "/checkpoint", args: "", summary: "snapshot workspace and plan state" },
+  { name: "/skill", args: "<name> [input]", summary: "invoke a skill explicitly (also /skill:<name>)" },
   { name: "/exit", args: "", summary: "quit (also /quit or Ctrl+C twice)" },
 ];
 
@@ -33,6 +38,9 @@ export function parseSlash(line: string): { name: string; args: string[] } | nul
   if (!trimmed.startsWith("/")) return null;
   const [head, ...rest] = trimmed.split(/\s+/);
   if (!head) return null;
+  // `/skill:demo do the thing` is the explicit invocation form (AU-88).
+  const skillForm = /^\/skill:([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(head);
+  if (skillForm) return { name: "/skill", args: [skillForm[1]!, ...rest] };
   if (!COMMANDS.has(head)) {
     // `/usr/local/bin` is a path someone pasted, not a mistyped command: a
     // command name is one lowercase word, a path has more slashes.

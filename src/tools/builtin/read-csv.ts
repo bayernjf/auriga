@@ -1,6 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 /**
  * CSV reader — the auriga port of agent-world's `table` node, scoped to the
@@ -136,6 +136,7 @@ export const readCsvTool: Tool = {
 
     const abs = resolveWithinCwd(ctx.cwd, args.path);
     if (!abs) return fail(`path outside cwd: ${args.path}`);
+    const backend = backendForContext(ctx);
 
     const delimiter = typeof args.delimiter === "string" && args.delimiter !== "" ? args.delimiter : ",";
     if (delimiter.length !== 1) return fail("delimiter must be a single character");
@@ -151,7 +152,7 @@ export const readCsvTool: Tool = {
     const limit = Math.min(Math.floor(rawLimit), MAX_LIMIT);
 
     try {
-      const info = await stat(abs);
+      const info = await backend.stat(abs);
       if (!info.isFile()) return fail(`not a file: ${args.path}`);
       if (info.size > MAX_FILE_BYTES) {
         return fail(`file too large: ${String(info.size)} bytes (max ${String(MAX_FILE_BYTES)})`);
@@ -162,7 +163,7 @@ export const readCsvTool: Tool = {
 
     let text: string;
     try {
-      text = await readFile(abs, "utf8");
+      text = await backend.read(abs, { encoding: "utf8" });
     } catch (e) {
       return fail((e as Error).message);
     }

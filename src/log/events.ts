@@ -1,4 +1,5 @@
 import type { Message, Termination, TokenUsage, ToolCall, ToolResult } from "../types.js";
+import type { LspDiagnosticItem } from "../lsp/types.js";
 
 /** Fields every event may carry. `at` is absent in logs written before time stamps existed. */
 interface EventMeta {
@@ -23,8 +24,28 @@ export type LogEvent = EventMeta &
     | { type: "tool_settled"; call: ToolCall; effectId: string; result: ToolResult }
     | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
     | { type: "verify"; command: string; stdout: string; stderr: string; exitCode: number | null }
+    | {
+        /** Post-edit LSP diagnostics (design 18 §6 AU-86); never changes tool results. */
+        type: "diagnostics";
+        path: string;
+        server: string;
+        diagnostics: LspDiagnosticItem[];
+        /** Total diagnostics before the per-event display cap. */
+        total: number;
+        timedOut?: boolean;
+        error?: string;
+      }
     | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
-    | { type: "usage"; usage: TokenUsage }
+    | { type: "usage"; usage: TokenUsage; model?: string }
+    | {
+        /** Fallback chain switched models (AU-90); audit row, never replayed. */
+        type: "model_switch";
+        from: string;
+        to: string;
+        reason: string;
+        /** Usage reported by the failed attempt, when the provider returned any. */
+        usage?: TokenUsage;
+      }
     | {
         /**
          * Pre-request context budget decision (design 16 §2). `actual` is
@@ -46,6 +67,8 @@ export type LogEvent = EventMeta &
         /** Approximate size of the request payload: messages plus tool schemas. */
         requestBytes: number;
         ok: boolean;
+        /** Model that answered (or was last attempted), when the adapter knows. */
+        model?: string;
         /** Flattened error, when the request failed. */
         error?: string;
       }

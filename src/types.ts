@@ -2,6 +2,7 @@
 
 import type { ContractSpec } from "./tools/contract.js";
 import type { SandboxOptions } from "./tools/sandbox.js";
+import type { ExecutionBackend } from "./execution/types.js";
 
 export type Role = "system" | "user" | "assistant" | "tool";
 
@@ -62,8 +63,14 @@ export interface ToolContext {
   sessionId?: string;
   /** Current turn of the run (1-based), set by the loop before each tool call. */
   turn?: number;
+  /** True while a human-reviewed plan is still being drafted. */
+  planMode?: boolean;
+  /** Plan session id, when plan tooling is active. */
+  planSessionId?: string;
   /** Opt-in workspace sandbox for run_shell (design 16 §4). */
   sandbox?: SandboxOptions;
+  /** Execution backend for tools (AU-91); defaults to a local backend for cwd. */
+  backend?: ExecutionBackend;
 }
 
 /**

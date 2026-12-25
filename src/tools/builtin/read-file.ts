@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { readFile } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { credentialPathReason, resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 export const readFileTool: Tool = {
   name: "read_file",
@@ -27,7 +27,7 @@ export const readFileTool: Tool = {
       return { ok: false, output: "", truncated: false, error: reason ?? `path outside cwd: ${path}` };
     }
     try {
-      const content = await readFile(abs, "utf8");
+      const content = await backendForContext(ctx).read(abs, { encoding: "utf8" });
       return { ok: true, output: content, truncated: false };
     } catch (e) {
       return { ok: false, output: "", truncated: false, error: (e as Error).message };

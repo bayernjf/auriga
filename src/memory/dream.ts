@@ -210,11 +210,14 @@ function formatEvent(e: LogEvent): string | undefined {
       return `tool error (${e.call.name}): ${truncate(e.error)}`;
     case "verify":
       return `verify \`${e.command}\`: ${e.exitCode === 0 ? "passed" : `failed (exit ${e.exitCode})`}`;
+    case "diagnostics":
+      return `diagnostics ${e.path}: ${e.error ?? `${e.diagnostics.length} of ${e.total} shown`}`;
     case "compaction":
       return `[compressed summary of ${e.compactedCount} earlier event(s)] ${truncate(e.summary)}`;
     case "usage":
     case "budget":
     case "model_call":
+    case "model_switch":
     case "termination":
       return undefined;
   }

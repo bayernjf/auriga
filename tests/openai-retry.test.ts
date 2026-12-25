@@ -69,7 +69,7 @@ describe("OpenAIAdapter rate-limit retry", () => {
     expect(String(err)).toContain("400");
   });
 
-  it("does not retry a 503: server errors still fail fast with the real status", async () => {
+  it("retries a transient 503 with a bounded budget and surfaces the real status", async () => {
     vi.useFakeTimers();
     let calls = 0;
     const fetchImpl = (async () => {
@@ -83,7 +83,79 @@ describe("OpenAIAdapter rate-limit retry", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     const err = (await caught) as Error;
 
-    expect(calls).toBe(1);
+    expect(calls).toBe(3);
     expect(String(err)).toContain("503");
+  });
+
+  it("recovers from a 503 and a 408 when the next attempt succeeds", async () => {
+    vi.useFakeTimers();
+    const statuses = [503, 408];
+    const fetchImpl = (async () => {
+      const status = statuses.shift();
+      if (status !== undefined) return new Response("transient", { status });
+      return new Response(okBody(), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const adapter = new OpenAIAdapter(config, fetchImpl);
+
+    const pending = adapter.generate(messages, tools);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const msg = await pending;
+    expect(msg.content).toBe("ok");
+  });
+
+  it("retries a connection failure and succeeds on the next attempt", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("socket closed"), { code: "ECONNRESET" }),
+        });
+      }
+      return new Response(okBody(), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const adapter = new OpenAIAdapter(config, fetchImpl);
+
+    const pending = adapter.generate(messages, tools);
+    await vi.advanceTimersByTimeAsync(500);
+    const msg = await pending;
+    expect(msg.content).toBe("ok");
+    expect(calls).toBe(2);
+  });
+
+  it("does not retry deterministic 401/403 or protocol errors", async () => {
+    vi.useFakeTimers();
+    for (const status of [401, 403, 404]) {
+      let calls = 0;
+      const fetchImpl = (async () => {
+        calls += 1;
+        return new Response("denied", { status });
+      }) as typeof fetch;
+      const adapter = new OpenAIAdapter(config, fetchImpl);
+      const pending = adapter.generate(messages, tools);
+      const caught = pending.catch((e) => e as Error);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const err = (await caught) as Error;
+      expect(calls, String(status)).toBe(1);
+      expect(String(err)).toContain(String(status));
+    }
+  });
+
+  it("retries a per-attempt timeout when no output was produced", async () => {
+    let calls = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+        });
+      }
+      return new Response(okBody(), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const adapter = new OpenAIAdapter({ ...config, requestTimeoutMs: 20 }, fetchImpl);
+    const msg = await adapter.generate(messages, tools);
+    expect(msg.content).toBe("ok");
+    expect(calls).toBe(2);
   });
 });

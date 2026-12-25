@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import type { Message, Termination, TokenUsage, ToolCall, ToolContext, ToolResult } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import type { ContextAssembler, Session, SessionConfig } from "../session.js";
@@ -20,7 +19,14 @@ import {
   type BudgetAction,
 } from "../context/budget.js";
 import { ModelSummarizer } from "../model/summarizer.js";
-import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
+import { backendForContext, type ExecutionBackend } from "../execution/index.js";
+import type { DiagnosticsProvider } from "../lsp/types.js";
+
+function appendModelAudit(log: EventLog, model: ModelAdapter): void {
+  for (const event of model.drainAuditEvents?.() ?? []) {
+    log.append({ ...event });
+  }
+}
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -54,6 +60,14 @@ export interface LoopDeps {
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
   /** Verify command run after each successful write_file or edit_file (Aider reflected_message). */
   verifyCommand?: string;
+  /** Post-edit LSP diagnostics provider (AU-86); failures never block the loop. */
+  diagnostics?: DiagnosticsProvider;
+  /** Dynamic plan-mode state; checked before each turn/tool context is built. */
+  getPlanMode?: () => boolean;
+  /** Session id used by plan tooling. */
+  planSessionId?: string;
+  /** Execution backend (AU-91); defaults to a local backend for config.cwd. */
+  backend?: ExecutionBackend;
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -66,9 +80,17 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 /** Resume an interrupted session: reconcile unsettled effects, then drive on. */
 export async function resumeAgentLoop(deps: LoopDeps, goal?: string): Promise<Termination> {
   const log = deps.log ?? new InMemoryEventLog();
-  const ctx: ToolContext = deps.signal
-    ? { cwd: deps.config.cwd, signal: deps.signal }
-    : { cwd: deps.config.cwd };
+  const backend =
+    deps.backend ??
+    backendForContext({
+      cwd: deps.config.cwd,
+      ...(deps.config.sandbox !== undefined ? { sandbox: deps.config.sandbox } : {}),
+    });
+  const ctx: ToolContext = {
+    cwd: deps.config.cwd,
+    backend,
+    ...(deps.signal ? { signal: deps.signal } : {}),
+  };
   await reconcilePending(log, deps, ctx);
   // A resumed session may also carry a new goal (H3-2): the unfinished tool
   // calls settle first, then the new request joins the same conversation.
@@ -92,44 +114,25 @@ async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext)
   }
 }
 
-/** Run the verify command in the workspace and capture its outcome (never throws). */
-async function runVerifyCommand(command: string, cwd: string, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, { shell: true, cwd, detached: process.platform !== "win32" });
-    const stdout = new BoundedTextBuffer();
-    const stderr = new BoundedTextBuffer();
-    let settled = false;
-    const stopTree = () => {
-      terminateProcessTree(child, "SIGTERM");
-      setTimeout(() => terminateProcessTree(child, "SIGKILL"), 250);
-    };
-    const finish = (exitCode: number | null) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
-        resolve({ stdout: stdout.toString(), stderr: stderr.toString(), exitCode });
-      }
-    };
-    const abort = () => {
-      stopTree();
-      finish(null);
-    };
-    signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(() => {
-      stopTree();
-      finish(null);
-    }, 30_000);
-    if (signal?.aborted) abort();
-    child.stdout.on("data", (d: Buffer) => {
-      stdout.append(d.toString());
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      stderr.append(d.toString());
-    });
-    child.on("error", () => finish(null));
-    child.on("close", (code) => finish(code));
+/** Run the verify command through the session backend (never throws). */
+async function runVerifyCommand(
+  command: string,
+  cwd: string,
+  backend: ExecutionBackend,
+  signal?: AbortSignal,
+): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+  const result = await backend.exec({
+    command,
+    cwd,
+    timeoutMs: 30_000,
+    label: "command",
+    ...(signal !== undefined ? { signal } : {}),
   });
+  return {
+    stdout: result.stdout,
+    stderr: result.stderr,
+    exitCode: result.timedOut || result.aborted || result.cancelled ? null : result.exitCode,
+  };
 }
 
 /** Size in the unit that keeps the number readable: 812 B, 176.4 KB, 1.2 MB. */
@@ -146,12 +149,19 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     sessionId,
     transcriptPath: deps.transcriptPath ?? "",
     cwd: deps.config.cwd,
-    permissionMode: "default",
+    permissionMode: deps.getPlanMode?.() ? "plan" : "default",
   };
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
+  const backend =
+    deps.backend ??
+    backendForContext({
+      cwd: deps.config.cwd,
+      ...(deps.config.sandbox !== undefined ? { sandbox: deps.config.sandbox } : {}),
+    });
   const ctx: ToolContext = {
     cwd: deps.config.cwd,
     sessionId,
+    backend,
     ...(deps.config.sandbox ? { sandbox: deps.config.sandbox } : {}),
     ...(deps.signal ? { signal: deps.signal } : {}),
   };
@@ -267,9 +277,18 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
       if (deps.signal?.aborted || (e as Error).name === "AbortError") {
         return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
       }
+      appendModelAudit(log, deps.model);
       const elapsedMs = Date.now() - callStarted;
       const detail = describeError(e);
-      log.append({ type: "model_call", elapsedMs, requestBytes, ok: false, error: detail });
+      const failedModel = deps.model.lastModel;
+      log.append({
+        type: "model_call",
+        elapsedMs,
+        requestBytes,
+        ok: false,
+        ...(failedModel !== undefined ? { model: failedModel } : {}),
+        error: detail,
+      });
       // The cause chain is the diagnosis: "fetch failed" alone cannot tell a
       // timeout on an oversized request from a reset connection.
       return await terminate({
@@ -280,12 +299,24 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     }
     await runAfterTurn(hooks, turnCtx);
 
-    log.append({ type: "model_call", elapsedMs: Date.now() - callStarted, requestBytes, ok: true });
+    appendModelAudit(log, deps.model);
+    const usedModel = deps.model.lastModel;
+    log.append({
+      type: "model_call",
+      elapsedMs: Date.now() - callStarted,
+      requestBytes,
+      ok: true,
+      ...(usedModel !== undefined ? { model: usedModel } : {}),
+    });
 
     // Token accounting: the adapter reports usage for the call it just made.
     const used = deps.model.lastUsage;
     if (used) {
-      log.append({ type: "usage", usage: used });
+      log.append({
+        type: "usage",
+        usage: used,
+        ...(usedModel !== undefined ? { model: usedModel } : {}),
+      });
       usageTotal = usageTotal ? addUsage(usageTotal, used) : used;
       if (budgetEstimated !== undefined && budgetAvailable !== undefined && used.promptTokens > 0) {
         calibrator.observe(budgetEstimated, used.promptTokens);
@@ -357,6 +388,8 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     log.append({ type: "tool_intent", call, effectId });
     deps.onToolStart?.(call);
     ctx.turn = turns;
+    ctx.planMode = deps.getPlanMode?.() ?? false;
+    if (deps.planSessionId !== undefined) ctx.planSessionId = deps.planSessionId;
     const result = await deps.executor.run(call, ctx);
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });
@@ -380,9 +413,39 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     // in-place edit, run the configured verify command and feed its outcome back
     // so the agent sees the lint/test result instead of having to remember it.
     const rewroteAFile = call.name === "write_file" || call.name === "edit_file";
-    if (deps.verifyCommand && rewroteAFile && result.ok) {
-      const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
-      log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
+    if (rewroteAFile && result.ok) {
+      // Diagnostics first (immediate), then verify: both land before the next
+      // model request; neither failure can roll back or fail the edit.
+      const editedPath = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+      if (deps.diagnostics && editedPath !== undefined) {
+        try {
+          const d = await deps.diagnostics.diagnose(editedPath, deps.signal);
+          if (d) {
+            log.append({
+              type: "diagnostics",
+              path: editedPath,
+              server: d.server,
+              diagnostics: d.diagnostics,
+              total: d.total,
+              ...(d.timedOut ? { timedOut: true } : {}),
+              ...(d.error !== undefined ? { error: d.error } : {}),
+            });
+          }
+        } catch (err) {
+          log.append({
+            type: "diagnostics",
+            path: editedPath,
+            server: "lsp",
+            diagnostics: [],
+            total: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      if (deps.verifyCommand) {
+        const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, ctx.backend ?? backend, deps.signal);
+        log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
+      }
     }
 
     if (deps.signal?.aborted) {

@@ -202,7 +202,8 @@ function failureStatus(error: unknown): number | undefined {
       if (/timed out after/i.test(current.message)) return 499;
       if (
         current.name === "AbortError" ||
-        /fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket|network|aborted/i.test(current.message)
+        current.name === "StreamInterruptedError" ||
+        /fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket|network|aborted|stream interrupted/i.test(current.message)
       ) {
         return 0;
       }
@@ -252,6 +253,11 @@ export class ModelKitAdapter implements ModelAdapter {
   /** Assignment id the current model resolved to; absent before first call. */
   get assignmentId(): string | null {
     return this.target?.model.assignmentId || null;
+  }
+
+  /** Configured alias, or the resolved model code once the catalog answered. */
+  get lastModel(): string | undefined {
+    return this.config.model ?? this.target?.model.model;
   }
 
   private async resolve(): Promise<ResolvedTarget> {

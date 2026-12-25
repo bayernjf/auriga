@@ -31,6 +31,11 @@ describe("parseArgs", () => {
     expect(args.cwd).toBeUndefined();
   });
 
+  it("parses an explicit read-only danger level of zero", () => {
+    expect(parseArgs(["--danger-level", "0", "goal"]).dangerLevel).toBe(0);
+    expect(parseArgs(["--danger-level", "3", "goal"]).dangerLevel).toBe(3);
+  });
+
   it("parses --version", () => {
     expect(parseArgs(["--version"]).version).toBe(true);
     expect(parseArgs(["goal"]).version).toBe(false);
@@ -103,10 +108,60 @@ describe("parseArgs", () => {
     expect(parseArgs(["--improve-budget-tokens"]).usageError).toContain("requires a value");
   });
 
+  it("parses --backend and rejects conflicting sandbox modes", () => {
+    const sandbox = parseArgs(["-p", "--backend", "sandbox", "go"]);
+    expect(sandbox.backend).toBe("sandbox");
+    expect(sandbox.usageError).toBeUndefined();
+    expect(parseArgs(["--backend", "local", "go"]).backend).toBe("local");
+    expect(parseArgs(["--backend", "ssh", "go"]).usageError).toContain("--backend");
+    expect(parseArgs(["--backend"]).usageError).toContain("--backend requires");
+    expect(parseArgs(["--backend", "local", "--sandbox", "workspace", "go"]).usageError).toContain("conflicts");
+    expect(parseArgs(["--backend", "sandbox", "--sandbox", "off", "go"]).usageError).toContain("conflicts");
+    const legacy = parseArgs(["--sandbox", "workspace", "go"]);
+    expect(legacy.backend).toBeUndefined();
+    expect(legacy.sandbox).toBe("workspace");
+  });
+
+  it("parses repo map flags and rejects invalid budgets", () => {
+    const args = parseArgs(["--repo-map", "--repo-map-tokens", "1500", "--repo-map-symbols", "80", "goal"]);
+    expect(args.repoMap).toEqual({ maxTokens: 1500, maxSymbols: 80 });
+    expect(args.goal).toBe("goal");
+    expect(parseArgs(["--repo-map-tokens", "100", "goal"]).repoMap).toEqual({ maxTokens: 100 });
+    expect(parseArgs(["--repo-map-tokens", "0"]).usageError).toContain("positive integer");
+    expect(parseArgs(["--repo-map-symbols"]).usageError).toContain("requires a value");
+    expect(parseArgs(["goal"]).repoMap).toBeUndefined();
+  });
+
+  it("parses plan mode and plan/checkpoint subcommands", () => {
+    expect(parseArgs(["--plan", "goal"]).planMode).toBe(true);
+    expect(parseArgs(["goal"]).planMode).toBeUndefined();
+    expect(parseArgs(["plan", "approve", "plan-1"]).command).toBe("plan");
+    expect(parseArgs(["plan", "approve", "plan-1"]).goal).toBe("approve plan-1");
+    expect(parseArgs(["checkpoint", "restore", "cp-1", "--out", "/tmp/restore"]).command).toBe("checkpoint");
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");
     expect(args.goal).toBe("do it");
+  });
+
+  it("parses sessions helper flags --project, --failure and --at", () => {
+    const args = parseArgs(["sessions", "search", "x", "--project", "/tmp/ws", "--failure", "permission", "--at", "4"]);
+    expect(args.command).toBe("sessions");
+    expect(args.project).toBe("/tmp/ws");
+    expect(args.failure).toBe("permission");
+    expect(args.at).toBe(4);
+    expect(args.goal).toBe("search x");
+    expect(parseArgs(["sessions", "fork", "last", "--at", "0"]).usageError).toMatch(/--at: expected a positive integer/);
+  });
+
+  it("parses --fallback-models as a comma-separated chain", () => {
+    const args = parseArgs(["-p", "--fallback-models", "backup, backup2", "do it"]);
+    expect(args.fallbackModels).toEqual(["backup", "backup2"]);
+    expect(args.goal).toBe("do it");
+    expect(parseArgs(["-p", "--fallback-models", " "]).usageError).toMatch(/--fallback-models requires/);
+    expect(parseArgs(["-p", "--fallback-models"]).usageError).toMatch(/--fallback-models requires/);
   });
 
   it("parses --mock as an explicit opt-in", () => {

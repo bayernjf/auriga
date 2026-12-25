@@ -9,14 +9,16 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.5.0: GitHub tag `v0.5.0` and GitHub Release (npm `latest` is still
-  `0.4.0`; publishing `0.5.0` to npm awaits a valid publish token). 0.5.0 brings
-  execution hardening (process-tree cleanup, bounded output, eval timeouts,
-  fail-closed sandbox), a configurable `--improve` budget with a real eval
-  baseline, `auriga trace` / `sessions verify` log hash chains, and
-  `auriga history` / `auriga regression` history tracking. 0.4.0 was released
-  on 2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public release;
-  0.2.1 is deprecated because its tarball omitted a runtime dependency.
+- Version 0.8.0: release preparation complete on `dev` (version and CHANGELOG
+  bumped, awaiting release PR / merge / tag / publish; the latest published
+  release is GitHub `v0.5.0` and npm `latest` is still `0.4.0` — both 0.5.0 and
+  0.8.0 await a valid npm publish token). 0.8.0 rolls up the 0.6.0–0.8.0
+  capability batches (AU-84 through AU-91): plan mode and checkpoints, repo
+  map, post-edit LSP diagnostics, Skill 2.0 packages, session fork/search/
+  verify, resilient model requests with fallback, and pluggable local/sandbox
+  execution backends. 0.4.0 was released on 2026-12-25; 0.3.0 on 2026-12-24;
+  0.2.0 was the first public release; 0.2.1 is deprecated because its tarball
+  omitted a runtime dependency.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -31,7 +33,8 @@ long-term goal of an auditable self-improvement loop.
 ## Install
 
 npm serves `0.4.0` as `latest` for now; the `0.5.0` GitHub Release tarball
-(`bayjf-auriga-0.5.0.tgz`) and source are available.
+(`bayjf-auriga-0.5.0.tgz`) and source are available. `0.8.0` is prepared on
+`dev` but has not been tagged or published yet.
 
 From npm (`latest` is `0.4.0`):
 
@@ -62,8 +65,8 @@ auriga --version
 From a tarball:
 
 ```bash
-npm pack          # prepack builds first
-npm i -g ./bayjf-auriga-0.5.0.tgz
+npm pack          # prepack builds first; current source produces bayjf-auriga-0.8.0.tgz
+npm i -g ./bayjf-auriga-0.8.0.tgz
 auriga --version
 ```
 
@@ -91,6 +94,15 @@ Any OpenAI-compatible endpoint works; `baseUrl` must include `/v1`. Run
 `auriga doctor` first. Without a model configuration, `-p` refuses to fall back
 to the scripted demo and exits 2; `--mock` is only for the demo.
 
+Optional `fallbackModels` (or `--fallback-models a,b,...`) configures an ordered
+fallback chain. Transient failures (408, 429, 5xx, connection errors, timeouts,
+streams interrupted before any output) switch models; 400/401/403/404 and
+caller aborts fail fast. Retries are bounded (429 keeps its five-attempt budget;
+other transient errors get three attempts), and session logs record `model_switch`
+events with reason and failed-attempt usage plus the final `model` on `model_call`
+and `usage` events. A stream that drops after partial output or ends without
+`finish_reason`/`[DONE]` fails explicitly instead of returning half a reply.
+
 ## Usage
 
 ```bash
@@ -112,9 +124,62 @@ Security defaults:
 - There is no OS sandbox. D0–D3 are in-process gates. Do not run D3 on
   untrusted repositories or prompts.
 
+Session history tools: `auriga sessions verify` checks log hash chains; `auriga sessions search <query...>` matches AND keywords and supports `--project`, `--since`, and `--failure` (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`), reporting `session:line`; `auriga sessions tree` shows the fork forest with integrity labels and the current branch; `auriga sessions fork <session> --at <line>` creates an independently hash-chained branch through that 1-based source line without modifying the original log. Resuming a fork keeps existing pending-effect semantics, so settled tool effects are never repeated.
+
+Execution backends: `--backend local|sandbox` selects the backend (default local; `--backend sandbox` is equivalent to `--sandbox workspace`, conflicting `--sandbox` combinations exit 2, and legacy `--sandbox <mode>` still works). `LocalBackend` owns shell/script execution, timeout, cancellation, bounded output and workspace file operations; `SandboxBackend` uses `sandbox-exec` on macOS for write/network isolation and filters credential-like environment variables, failing closed on unsupported platforms. Built-in tools, `search_files`, document readers, `run_shell`, `run_skill_script` and loop verify all execute through the same backend; `query_sqlite` and skill scripts require a local-files backend, and eval/improve child runs forward `--backend`.
+
 Session logs are stored under `~/.auriga/sessions/` and may contain source code.
 Model credentials are stored in plain text in `~/.auriga/model.json`. Auriga
 does not collect telemetry.
+
+Skill 2.0 packages: `SKILL.md` frontmatter may declare `version`, `source`
+and `permissions` (for example `permissions: shell`); skill directories support
+`scripts/`, `references/` and `assets/` resource resolution, and `read_skill`
+accepts an optional `path` for reading resources (traversal, absolute paths and
+symlink escapes are refused). `run_skill_script` is a D3 tool that runs skill
+scripts only when the skill declares `permissions: shell`, and always goes
+through the unified executor's D0-D3 permission gate, approval hooks and
+workspace sandbox. Interactive sessions support `/skill:<name> [input]` explicit
+invocation plus `/skill` listing with hot reload; old `SKILL.md` files remain
+compatible.
+
+Optional repository context: `--repo-map` injects a symbol summary ranked for
+the current goal before each model request. Use `--repo-map-tokens <n>` (default
+2048) and `--repo-map-symbols <n>` (default 250) to cap its size; omitted symbols
+are counted explicitly. The index skips generated/hidden directories and
+symlinks, and read/parse failures degrade to no map rather than failing a run.
+It is off by default and composes after AGENTS.md, memory, and host instructions.
+
+Optional post-edit LSP diagnostics: `--lsp` queries a language server after
+`write_file` / `edit_file` and feeds `[diagnostics]` system messages back to the
+model before the next request. TypeScript/JavaScript works out of the box (needs
+`typescript-language-server` on PATH or in `node_modules/.bin`; a missing server
+is skipped silently). Other languages are enabled with `--lsp-config <path>`
+(JSON `servers` array, implies `--lsp`; configured servers take precedence over
+the built-in TypeScript profile). Startup, diagnostics waits, and shutdown are
+all bounded; a crash or timeout only records an unavailable diagnostics event
+and never blocks the edit or the loop. Only paths inside the workspace are
+diagnosed (`..` and symlink escapes are refused). ACP and eval/improve children
+accept the same flags; eval reports record `settings.lsp`.
+
+Read-only planning and checkpoints are also available:
+
+```bash
+auriga -p --plan "inspect the auth flow and propose changes"
+auriga plan list
+auriga plan approve <id>
+auriga plan execute <id>
+auriga checkpoint create
+auriga checkpoint restore <id> --out /tmp/auriga-restore
+```
+
+`--plan` (or `/plan` in the interactive UI) allows only D0 tools and the
+structured `update_plan` tool. Writes and shell commands are rejected until a
+human approves the plan. Each executed step owns a session log; completed steps
+are skipped and interrupted steps resume without repeating settled effects.
+Checkpoint restore prints added/modified/deleted paths and only writes to a new
+or empty directory outside the live workspace. ACP accepts `--plan` at startup,
+but approval currently uses the CLI.
 
 ## Documentation
 

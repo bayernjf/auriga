@@ -6,6 +6,11 @@
 export interface SkillMeta {
   name: string;
   description: string;
+  /** Optional package metadata (AU-88); older SKILL.md files omit these. */
+  version?: string;
+  source?: string;
+  /** Declared permissions such as `shell`; scripts require `shell`. */
+  permissions?: string[];
 }
 
 /** A loaded Skill: metadata + full body (layer 2) + its directory. */

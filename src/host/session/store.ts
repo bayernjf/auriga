@@ -237,9 +237,11 @@ export class SessionStore {
     return out.sort((a, b) => b.mtime - a.mtime).map(({ sessionId, path }) => ({ sessionId, path }));
   }
 
-  /** Delete the session file. Returns whether there was one; deleting twice is fine. */
+  /** Delete the session file and its fork metadata sidecar, if any. */
   delete(sessionId: string): boolean {
     const path = this.pathFor(sessionId);
+    const meta = path.replace(/\.jsonl$/, ".fork.json");
+    rmSync(meta, { force: true });
     if (!existsSync(path)) return false;
     rmSync(path, { force: true });
     return true;
@@ -256,8 +258,13 @@ export class SessionStore {
     for (const entry of readdirSync(this.root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const path = join(this.root, entry.name, `${sessionId}.jsonl`);
-      if (!existsSync(path)) continue;
+      const meta = join(this.root, entry.name, `${sessionId}.fork.json`);
+      if (!existsSync(path)) {
+        rmSync(meta, { force: true });
+        continue;
+      }
       rmSync(path, { force: true });
+      rmSync(meta, { force: true });
       return true;
     }
     return false;

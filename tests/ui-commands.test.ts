@@ -17,6 +17,12 @@ describe("parseSlash", () => {
   it("reports an unknown one-word command so it can be answered", () => {
     expect(parseSlash("/modle foo")).toEqual({ name: "/modle", args: ["foo"] });
   });
+
+  it("parses explicit skill invocation forms", () => {
+    expect(parseSlash("/skill:demo fix the bug")).toEqual({ name: "/skill", args: ["demo", "fix", "the", "bug"] });
+    expect(parseSlash("/skill:demo")).toEqual({ name: "/skill", args: ["demo"] });
+    expect(parseSlash("/skill demo")).toEqual({ name: "/skill", args: ["demo"] });
+  });
 });
 
 describe("command table", () => {

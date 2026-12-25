@@ -49,9 +49,18 @@
 | [`iteration/2026-12-24-hardening-round.md`](iteration/2026-12-24-hardening-round.md) | 核心加固四批落地（S0–S3）：token 预算、`auriga stats`、记忆 P1、沙箱、真实任务 eval 的提交、实现偏差、三向验证与未做项（审计本轮改动之前读） |
 | [`iteration/2026-12-25-memory-ab-baseline.md`](iteration/2026-12-25-memory-ab-baseline.md) | 记忆 A/B 评估基线（AU-76）：`evals/memory-ab/` 12 任务 with/without 双跑、种子记忆与陷阱设计、误用率样本级口径与真实模型基线数字 |
 | [`iteration/2026-12-25-release-v0.4.0.md`](iteration/2026-12-25-release-v0.4.0.md) | v0.4.0 发布记录：PR #41 / merge commit / tag、GitHub Release 与 npm `latest` 资产 sha256 一致性、npm 冒烟证据及凭证排障记录 |
+| [`iteration/2026-12-25-release-v0.5.0.md`](iteration/2026-12-25-release-v0.5.0.md) | v0.5.0 发布记录：PR #42 / merge commit / tag 与 GitHub Release 资产 sha256、下载冒烟证据，以及 npm 0.5.0 待有效 token 的续发步骤 |
 | [`iteration/2026-12-25-au-83.md`](iteration/2026-12-25-au-83.md) | AU-83 执行可靠性加固：进程树清理、有界输出、eval 默认超时与 workspace sandbox fail-closed 的实现、测试与限制 |
 | [`iteration/2026-12-25-au-92.md`](iteration/2026-12-25-au-92.md) | AU-92 可配置预算与真实 eval 基线：`--improve-budget-*`、token 上限与开始前预检、失败分类、`evals/real` 六例真实模型基线（0/6）与限制 |
 | [`iteration/2026-12-25-au-87.md`](iteration/2026-12-25-au-87.md) | AU-87 `auriga trace` 与持续回归：日志 sha-256 哈希链与 `sessions verify`、trace 首问题定位、`--eval-history` / `history` 噪声感知趋势、`regression` 与固定回归集、验收对照与限制 |
+| [`iteration/2026-12-25-au-85.md`](iteration/2026-12-25-au-85.md) | AU-85 Repo map：零依赖符号索引、相关性排序、token/symbol 预算、CLI/ACP/eval 接线、真实模型单次 A/B 冒烟与限制 |
+| [`iteration/2026-12-25-au-84.md`](iteration/2026-12-25-au-84.md) | AU-84 Plan mode 与 checkpoint：动态只读权限门、结构化计划、人审后分步执行、中断续跑、工作区外安全恢复与限制 |
+| [`iteration/2026-12-25-au-86.md`](iteration/2026-12-25-au-86.md) | AU-86 编辑后 LSP diagnostics：最小 LSP 客户端、TypeScript 内置 profile + `--lsp-config`、编辑后诊断事件回喂、超时/崩溃不阻断、CLI/ACP/eval 接线与限制 |
+| [`iteration/2026-12-25-au-88.md`](iteration/2026-12-25-au-88.md) | AU-88 Skill 2.0 能力包：元数据版本/来源/权限、`scripts/references/assets` 路径安全解析、`run_skill_script` D3 权限门与沙箱、`/skill:name` 显式调用与热重载、兼容旧 `SKILL.md` 与限制 |
+| [`iteration/2026-12-25-au-90.md`](iteration/2026-12-25-au-90.md) | AU-90 模型请求韧性与 fallback：统一失败分类、429/临时错误有界重试、流式中断显式失败、`fallbackModels`/`--fallback-models`、`model_switch` 审计事件与最终模型记录、限制 |
+| [`iteration/2026-12-25-au-89.md`](iteration/2026-12-25-au-89.md) | AU-89 会话 fork / search / verify：任意历史行 fork 且原日志不变、关键词/项目/时间/失败类型搜索（含权限拒绝与工具错误）、父子与当前分支树、共享完整性校验、fork 恢复不重复 settled effect 与限制 |
+| [`iteration/2026-12-25-au-91.md`](iteration/2026-12-25-au-91.md) | AU-91 执行后端抽象：ExecutionBackend 接口与能力声明、LocalBackend/SandboxBackend、内置工具与 verify 迁移、超时/取消/输出/工作区边界统一、`--backend` 开关、环境过滤与非本地后端守卫、限制 |
+| [`iteration/2026-12-25-release-v0.8.0.md`](iteration/2026-12-25-release-v0.8.0.md) | v0.8.0 发布准备与真实模型验证：版本/CHANGELOG/干净 dist 验证门、tarball SHA-256 与隔离安装冒烟、直连 agnes-3.0-flash 的 sandbox/repo-map/verify 真实任务、hub 上游超时记录与待授权发布步骤 |
 
 ## 子目录
 
@@ -59,7 +68,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 27 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 36 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
