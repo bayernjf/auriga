@@ -324,6 +324,7 @@ function singleAdapterFor(
     const kitConfig: ModelKitConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     if (model !== undefined) kitConfig.model = model;
     if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
+    if (resolved.firstResponseTimeoutMs !== undefined) kitConfig.firstResponseTimeoutMs = resolved.firstResponseTimeoutMs;
     const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
     if (feature) kitConfig.feature = feature;
     // Same entry style as the feature label: one env var per field, read once
@@ -351,6 +352,7 @@ function singleAdapterFor(
     apiKey: resolved.apiKey,
     model: model ?? resolved.model,
     ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+    ...(resolved.firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs: resolved.firstResponseTimeoutMs } : {}),
   });
 }
 

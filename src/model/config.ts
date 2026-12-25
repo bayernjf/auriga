@@ -20,6 +20,8 @@ export interface ModelHubSource {
   model?: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Optional deadline in ms until the first response activity arrives. */
+  firstResponseTimeoutMs?: number;
   /** Ordered fallback aliases/models tried after transient failures (AU-90). */
   fallbackModels?: string[];
   /** Context window of the model; lets a host report `usage_update`. */
@@ -33,6 +35,8 @@ export interface ModelDirectSource {
   model: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Optional deadline in ms until the first response activity arrives. */
+  firstResponseTimeoutMs?: number;
   /** Ordered fallback model codes on the same endpoint/key (AU-90). */
   fallbackModels?: string[];
   /** Context window of the model; lets a host report `usage_update`. */
@@ -47,6 +51,7 @@ const HUB_KEYS = new Set([
   "hubToken",
   "model",
   "requestTimeoutMs",
+  "firstResponseTimeoutMs",
   "fallbackModels",
   "contextWindowTokens",
 ]);
@@ -55,6 +60,7 @@ const DIRECT_KEYS = new Set([
   "apiKey",
   "model",
   "requestTimeoutMs",
+  "firstResponseTimeoutMs",
   "fallbackModels",
   "contextWindowTokens",
 ]);
@@ -78,6 +84,16 @@ function readRequestTimeoutMs(data: Record<string, unknown>, where: string): num
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
     throw new Error(`${where}.requestTimeoutMs: expected a positive integer`);
+  }
+  return value;
+}
+
+/** Optional `firstResponseTimeoutMs`: absent, or a positive integer number of ms. */
+function readFirstResponseTimeoutMs(data: Record<string, unknown>, where: string): number | undefined {
+  const value = data.firstResponseTimeoutMs;
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${where}.firstResponseTimeoutMs: expected a positive integer`);
   }
   return value;
 }
@@ -112,8 +128,8 @@ function readContextWindowTokens(data: Record<string, unknown>, where: string): 
 
 /**
  * Parse a model config document. Two accepted shapes:
- *   { "hubUrl": ..., "hubToken": ..., "model"?: ..., "requestTimeoutMs"?: ... }
- *   { "baseUrl": ..., "apiKey": ..., "model": ..., "requestTimeoutMs"?: ... }
+ *   { "hubUrl": ..., "hubToken": ..., "model"?: ..., "requestTimeoutMs"?: ..., "firstResponseTimeoutMs"?: ... }
+ *   { "baseUrl": ..., "apiKey": ..., "model": ..., "requestTimeoutMs"?: ..., "firstResponseTimeoutMs"?: ... }
  */
 export function parseModelConfig(text: string, where = "model config"): ModelSource {
   let data: unknown;
@@ -137,6 +153,8 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     if (typeof data.model === "string" && data.model.length > 0) source.model = data.model;
     const timeout = readRequestTimeoutMs(data, where);
     if (timeout !== undefined) source.requestTimeoutMs = timeout;
+    const firstTimeout = readFirstResponseTimeoutMs(data, where);
+    if (firstTimeout !== undefined) source.firstResponseTimeoutMs = firstTimeout;
     const fallbacks = readFallbackModels(data, where);
     if (fallbacks !== undefined) source.fallbackModels = fallbacks;
     const window = readContextWindowTokens(data, where);
@@ -154,6 +172,7 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
       throw new Error(`${where}.model: expected a non-empty string`);
     }
     const timeout = readRequestTimeoutMs(data, where);
+    const firstTimeout = readFirstResponseTimeoutMs(data, where);
     const fallbacks = readFallbackModels(data, where);
     const window = readContextWindowTokens(data, where);
     return {
@@ -162,6 +181,7 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
       apiKey: data.apiKey,
       model: data.model,
       ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+      ...(firstTimeout !== undefined ? { firstResponseTimeoutMs: firstTimeout } : {}),
       ...(fallbacks !== undefined ? { fallbackModels: fallbacks } : {}),
       ...(window !== undefined ? { contextWindowTokens: window } : {}),
     };
