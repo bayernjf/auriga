@@ -196,9 +196,22 @@ describe("LspDiagnosticsService", () => {
       const service = makeService(ws, fakeSpec("ping-client"));
       const result = await service.diagnose("a.ts");
       expect(result?.diagnostics.length).toBe(1);
-      for (let i = 0; i < 50 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 10));
-      const lines = readFileSync(log, "utf8").trim().split("\n");
-      const entry = JSON.parse(lines[0]!) as { id: number; result: unknown };
+      // The fake server creates the file before writing the JSON line; wait
+      // for a complete parseable line instead of racing existsSync + readFileSync.
+      let entry: { id: number; result: unknown } | undefined;
+      for (let i = 0; i < 100 && entry === undefined; i++) {
+        if (existsSync(log)) {
+          const raw = readFileSync(log, "utf8").trim();
+          if (raw !== "") {
+            try {
+              entry = JSON.parse(raw.split("\n")[0]!) as { id: number; result: unknown };
+            } catch {
+              // Partially written line; retry until the deadline.
+            }
+          }
+        }
+        if (entry === undefined) await new Promise((r) => setTimeout(r, 10));
+      }
       expect(entry).toEqual({ id: 9001, result: [null] });
     } finally {
       delete process.env.LSP_FAKE_LOG;
