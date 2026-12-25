@@ -64,6 +64,7 @@
 | [`iteration/2026-12-25-real-eval-v080.md`](iteration/2026-12-25-real-eval-v080.md) | v0.8.0 全量真实 eval 复测与能力 A/B 尝试：`evals/real` 0/6（5/6 超时及上游延迟归类）、model-hub/直连模型入口诊断、repo-map 多任务 A/B 未完成记录与后续建议 |
 | [`iteration/2026-12-25-eval-timeout-override.md`](iteration/2026-12-25-eval-timeout-override.md) | eval 超时显式覆盖：`--eval-timeout` 仅在显式传入时覆盖真实用例自带 `timeoutSec`，runner 优先级、`--improve`/`regression` 透传与测试 |
 | [`iteration/2026-12-25-first-response-timeout.md`](iteration/2026-12-25-first-response-timeout.md) | 模型首响超时：`firstResponseTimeoutMs` 在首个流式输出/完整响应前限时，可重试/fallback，区分 `ModelTimeoutError.phase`，配置与 kit/CLI 透传 |
+| [`iteration/2026-12-25-stream-idle-timeout.md`](iteration/2026-12-25-stream-idle-timeout.md) | 流式空闲超时：`streamIdleTimeoutMs` 在首响后按 chunk 间静默中止，`stream_idle` phase，已有部分输出时快速失败不重试/fallback |
 
 ## 子目录
 
@@ -71,7 +72,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 39 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 40 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
