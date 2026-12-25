@@ -4,6 +4,10 @@ import type { Message, Termination, TokenUsage, ToolCall, ToolResult } from "../
 interface EventMeta {
   /** Wall-clock time the event entered the log, in ms since the epoch. */
   at?: number;
+  /** Hash chain (AU-87): the previous line's `hash`, or GENESIS_HASH for the first chained line. */
+  prevHash?: string;
+  /** SHA-256 over `prevHash` and this event's canonical body; see `log/hash-chain.ts`. */
+  hash?: string;
 }
 
 /**

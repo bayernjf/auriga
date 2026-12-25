@@ -203,6 +203,40 @@ export class SessionStore {
     return this.list()[0];
   }
 
+  /** Resolve a session id anywhere in the tree, for `trace` / `sessions verify`. */
+  pathAnywhere(sessionId: string): string | undefined {
+    if (!isSessionId(sessionId)) throw new InvalidSessionIdError(sessionId);
+    if (!existsSync(this.root)) return undefined;
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(this.root, entry.name, `${sessionId}.jsonl`);
+      if (existsSync(path)) return path;
+    }
+    return undefined;
+  }
+
+  /** Every session file under the root, newest first. */
+  files(): { sessionId: string; path: string }[] {
+    if (!existsSync(this.root)) return [];
+    const out: { sessionId: string; path: string; mtime: number }[] = [];
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = join(this.root, entry.name);
+      for (const file of readdirSync(dir, { withFileTypes: true })) {
+        if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
+        const sessionId = file.name.slice(0, -".jsonl".length);
+        if (!isSessionId(sessionId)) continue;
+        const path = join(dir, file.name);
+        try {
+          out.push({ sessionId, path, mtime: statSync(path).mtimeMs });
+        } catch {
+          // Vanished between readdir and stat.
+        }
+      }
+    }
+    return out.sort((a, b) => b.mtime - a.mtime).map(({ sessionId, path }) => ({ sessionId, path }));
+  }
+
   /** Delete the session file. Returns whether there was one; deleting twice is fine. */
   delete(sessionId: string): boolean {
     const path = this.pathFor(sessionId);
