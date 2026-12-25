@@ -10,16 +10,16 @@
 
 ## 状态
 
-- 版本：`0.5.0`（GitHub tag `v0.5.0` 与 GitHub Release 均已发布；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 的 npm 发布待有效发布 token）；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）、H4（上下文与技能）与 H5 hooks 已完成；下一步 H6 登记与上游。`0.5.0` 带来执行可靠性加固（进程树清理、有界输出、eval 超时、sandbox fail-closed）、`--improve` 可配置预算与真实 eval 基线、`auriga trace` / `sessions verify` 会话哈希链，以及 `auriga history` / `auriga regression` 回归历史。
-- 验证：`npm run typecheck`、`npm test`（118 文件 / 1114 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 版本：`0.8.0`（2026-12-25 发布准备完成：版本号与 CHANGELOG 已更新，等待开 PR / 合并 / 打 tag / 发布；最近已发布为 GitHub `v0.5.0` 与 npm `0.4.0`，`0.5.0` 与 `0.8.0` 的 npm 发布均待有效发布 token）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
+- 验证：`npm run typecheck`、`npm test`（125 文件 / 1213 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
-- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
+- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token；`0.8.0` 发布准备完成，待 owner 授权 PR / 合并 / tag / 发布。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-分两种渠道，均需 Node ≥ 22：npm `latest` 仍是 `0.4.0`（`0.5.0` 待发布）；GitHub Release 提供 `bayjf-auriga-0.5.0.tgz`，也可从源码构建。
+分两种渠道，均需 Node ≥ 22：npm `latest` 仍是 `0.4.0`（`0.5.0`/`0.8.0` 待发布）；GitHub Release 当前提供 `bayjf-auriga-0.5.0.tgz`（`0.8.0` 已完成发布准备、尚未打 tag 或发布）；也可从源码构建。
 
 从 npm 安装（当前 `latest` 为 `0.4.0`）：
 
@@ -50,8 +50,8 @@ auriga --version
 从构建产物（tarball）：
 
 ```bash
-npm pack          # prepack 会先构建；产出 bayjf-auriga-0.5.0.tgz
-npm i -g ./bayjf-auriga-0.5.0.tgz
+npm pack          # prepack 会先构建；当前源码产出 bayjf-auriga-0.8.0.tgz
+npm i -g ./bayjf-auriga-0.8.0.tgz
 ```
 
 首次运行先跑 `auriga doctor`；模型配置见下文「模型配置」，没有配置时 `-p` 会拒绝隐式 mock（退出 2）。平台只在 macOS / Linux 验证过，Windows 未验证。
