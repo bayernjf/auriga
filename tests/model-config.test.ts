@@ -82,6 +82,28 @@ describe("parseModelConfig", () => {
     }
   });
 
+  it("accepts an optional firstResponseTimeoutMs in both shapes", () => {
+    const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", firstResponseTimeoutMs: 30_000 }));
+    expect(hub.kind === "hub" ? hub.firstResponseTimeoutMs : undefined).toBe(30_000);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", firstResponseTimeoutMs: 45_000 }),
+    );
+    expect(direct.kind === "openai" ? direct.firstResponseTimeoutMs : undefined).toBe(45_000);
+  });
+
+  it("leaves firstResponseTimeoutMs absent when it is not configured", () => {
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "firstResponseTimeoutMs",
+    );
+  });
+
+  it("rejects a firstResponseTimeoutMs that is not a positive integer", () => {
+    for (const bad of [0, -1, 1.5, "1000"]) {
+      const text = JSON.stringify({ hubUrl: "http://hub", hubToken: "t", firstResponseTimeoutMs: bad });
+      expect(() => parseModelConfig(text)).toThrow(/firstResponseTimeoutMs: expected a positive integer/);
+    }
+  });
+
   it("accepts an optional contextWindowTokens in both shapes", () => {
     const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", contextWindowTokens: 128_000 }));
     expect(hub.kind === "hub" ? hub.contextWindowTokens : undefined).toBe(128_000);
