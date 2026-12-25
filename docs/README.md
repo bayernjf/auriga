@@ -63,6 +63,7 @@
 | [`iteration/2026-12-25-release-v0.8.0.md`](iteration/2026-12-25-release-v0.8.0.md) | v0.8.0 发布记录与真实模型验证：PR #43 / merge commit `6f7edca` / main CI / annotated tag 与 GitHub Release 附件 SHA-256、下载安装冒烟、CI 竞态修复 `38ab870`、真实模型 sandbox/repo-map/verify 任务与 npm 待 token 状态 |
 | [`iteration/2026-12-25-real-eval-v080.md`](iteration/2026-12-25-real-eval-v080.md) | v0.8.0 全量真实 eval 复测与能力 A/B 尝试：`evals/real` 0/6（5/6 超时及上游延迟归类）、model-hub/直连模型入口诊断、repo-map 多任务 A/B 未完成记录与后续建议 |
 | [`iteration/2026-12-25-eval-timeout-override.md`](iteration/2026-12-25-eval-timeout-override.md) | eval 超时显式覆盖：`--eval-timeout` 仅在显式传入时覆盖真实用例自带 `timeoutSec`，runner 优先级、`--improve`/`regression` 透传与测试 |
+| [`iteration/2026-12-25-first-response-timeout.md`](iteration/2026-12-25-first-response-timeout.md) | 模型首响超时：`firstResponseTimeoutMs` 在首个流式输出/完整响应前限时，可重试/fallback，区分 `ModelTimeoutError.phase`，配置与 kit/CLI 透传 |
 
 ## 子目录
 
@@ -70,7 +71,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 38 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 39 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
