@@ -54,6 +54,10 @@ export interface LoopDeps {
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
   /** Verify command run after each successful write_file or edit_file (Aider reflected_message). */
   verifyCommand?: string;
+  /** Dynamic plan-mode state; checked before each turn/tool context is built. */
+  getPlanMode?: () => boolean;
+  /** Session id used by plan tooling. */
+  planSessionId?: string;
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -146,7 +150,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     sessionId,
     transcriptPath: deps.transcriptPath ?? "",
     cwd: deps.config.cwd,
-    permissionMode: "default",
+    permissionMode: deps.getPlanMode?.() ? "plan" : "default",
   };
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
   const ctx: ToolContext = {
@@ -357,6 +361,8 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     log.append({ type: "tool_intent", call, effectId });
     deps.onToolStart?.(call);
     ctx.turn = turns;
+    ctx.planMode = deps.getPlanMode?.() ?? false;
+    if (deps.planSessionId !== undefined) ctx.planSessionId = deps.planSessionId;
     const result = await deps.executor.run(call, ctx);
     result.effectId = effectId;
     log.append({ type: "tool_settled", call, effectId, result });

@@ -61,6 +61,11 @@ import { runSessionsCommand } from "./cli/sessions.js";
 import { runHistoryCommand } from "./cli/history.js";
 import { runRegressionCommand } from "./cli/regression.js";
 import { appendHistoryEntry, compareHistoryEntries, gitHead, historyEntryFromSummary, previousEntryFor, readHistory } from "./eval/history.js";
+import { PlanController, PlanPermission, PlanStore, planSummary } from "./plan/plan.js";
+import { PlanModeAssembler } from "./plan/assembler.js";
+import { updatePlanTool } from "./plan/tool.js";
+import { CheckpointStore } from "./checkpoint/checkpoint.js";
+import { runCheckpointCommand, runPlanExecuteCommand, runPlanManagementCommand } from "./cli/plan-checkpoint.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -108,6 +113,8 @@ Usage:
   auriga sessions verify [<session-id | last | path>] [--json]
   auriga history [<history-file>] [--json]
   auriga regression [<manifest>] [options]
+  auriga plan list | show <id> | approve <id> | execute <id>
+  auriga checkpoint create | list | show <id> | restore <id> --out <dir>
   auriga update
 
 Run:
@@ -147,6 +154,7 @@ Context and improvement:
   --repo-map               Inject a relevance-ranked repository symbol map
   --repo-map-tokens <n>    Repo map token ceiling (default: 2048)
   --repo-map-symbols <n>   Repo map symbol ceiling (default: 250)
+  --plan                   Draft a structured plan in read-only mode
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off)
@@ -166,7 +174,7 @@ Context and improvement:
   --improve-budget-tokens <n>  Max accumulated tokens per side (reported usage only)
   --dream                  Review run logs into semantic memory (propose → adopt)
   --log-dir <dir>          Batch logs for --dream --out
-  --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
+  --out <dir>              Dream proposal output, or checkpoint restore destination
   --apply <dir>            Adopt a proposal directory (snapshot, gate, merge)
   --memory-rollback <snap> Replace the memory store with a snapshot (path or filename)
 
@@ -381,6 +389,8 @@ interface InteractiveOptions {
   sessionId: () => string | undefined;
   /** Start a fresh session log and return its id. */
   newSession: () => string;
+  planController: PlanController;
+  checkpointStore: CheckpointStore;
 }
 
 async function runInteractive(initialGoal: string, deps: LoopDeps, options: InteractiveOptions): Promise<void> {
@@ -455,6 +465,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     const home = homedir();
     const place = cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
     const bits = [currentModel, place, `D${levelControl?.ceiling ?? maxDanger}`];
+    if (options.planController.mode === "plan") bits.push("PLAN");
     if (totals.goals > 0) bits.push(`${tokens(totals.total)} tokens`);
     return style.dim(bits.join(" · "));
   };
@@ -506,6 +517,8 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
       ["model", currentModel],
       ["cwd", cwd],
       ["danger", `D${levelControl?.ceiling ?? maxDanger}`],
+      ["mode", options.planController.mode],
+      ["plan", options.planController.current?.id ?? "(none)"],
       ["session", options.sessionId() ?? "(none)"],
       ["tokens", totals.goals === 0 ? "none yet" : `${tokens(totals.total)} total · ${totals.goals} goal(s)`],
     ];
@@ -593,6 +606,45 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
         out.note(`danger ceiling is now D${next}`);
       } else {
         out.note("this session's permissions are not level-based; /danger has no effect");
+      }
+      showPrompt();
+      return;
+    }
+    if (name === "/plan") {
+      options.planController.mode = "plan";
+      out.note("plan mode on — read/search only; use update_plan, then /approve");
+      showPrompt();
+      return;
+    }
+    if (name === "/approve") {
+      const current = options.planController.current;
+      if (!current) {
+        out.note("no draft plan to approve");
+        showPrompt();
+        return;
+      }
+      try {
+        const approved = await options.planController.store.approve(current.id);
+        options.planController.current = approved;
+        options.planController.mode = "execute";
+        out.note(`approved ${approved.id}; execute with: auriga plan execute ${approved.id}`);
+      } catch (err) {
+        out.note(err instanceof Error ? err.message : String(err));
+      }
+      showPrompt();
+      return;
+    }
+    if (name === "/plan-status") {
+      out.note(options.planController.current ? planSummary(options.planController.current) : "no plan in this session");
+      showPrompt();
+      return;
+    }
+    if (name === "/checkpoint") {
+      try {
+        const checkpoint = await options.checkpointStore.create(options.planController.current);
+        out.note(`checkpoint ${checkpoint.id}: ${checkpoint.files.length} file(s)`);
+      } catch (err) {
+        out.note(err instanceof Error ? err.message : String(err));
       }
       showPrompt();
       return;
@@ -1152,6 +1204,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+    ...(args.planMode ? { planMode: true } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
@@ -1377,6 +1430,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(args.noBudget ? { noBudget: true } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+      ...(args.planMode ? { planMode: true } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
@@ -1553,6 +1607,11 @@ async function main(): Promise<void> {
     });
     return;
   }
+  if (args.command === "checkpoint") {
+    await runCheckpointCommand(args, args.cwd ?? process.cwd());
+    return;
+  }
+  if (args.command === "plan" && await runPlanManagementCommand(args, args.cwd ?? process.cwd())) return;
   if (args.memoryRollback !== undefined) {
     await runMemoryRollbackCommand(args);
     return;
@@ -1565,7 +1624,7 @@ async function main(): Promise<void> {
   // anything else (a pipe, --print, an editor) still gets the usage text,
   // because there is no one there to type.
   const waitsForGoal =
-    args.command === undefined &&
+    !(args.command === "plan" && /^execute\s+\S+$/.test(args.goal)) &&
     process.stdin.isTTY === true &&
     !args.nonInteractive &&
     !args.json &&
@@ -1660,10 +1719,14 @@ async function main(): Promise<void> {
   }
 
   const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
+  const planController = new PlanController(new PlanStore(workspaceCwd));
+  planController.mode = args.planMode ? "plan" : "execute";
   // Only an interactive session may ask for a higher level; a pipe, --print or
   // an editor keeps the plain policy, so nothing starts prompting a supervisor.
   const basePermission = new DangerLevelPermission(dangerLevel);
-  const sessionPermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
+  const interactivePermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
+  // Plan mode is the outermost gate: an interactive "allow" cannot bypass it.
+  const sessionPermission: Permission = new PlanPermission(interactivePermission, () => planController.mode === "plan");
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
@@ -1685,6 +1748,8 @@ async function main(): Promise<void> {
       : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
+  runtime.registry.register(updatePlanTool(planController));
+  runtime.assembler = new PlanModeAssembler(runtime.assembler, planController);
   const { config } = runtime;
   // MCP tools join the session's own registry, so a tool call reaches them the
   // same way it reaches a built-in.
@@ -1697,6 +1762,7 @@ async function main(): Promise<void> {
       executor: runtime.executor,
       config,
       hooks: runtime.hooks,
+      getPlanMode: () => planController.mode === "plan",
       ...(hostHooks ? { hostHooks } : {}),
     };
     if (args.verify) deps.verifyCommand = args.verify;
@@ -1751,7 +1817,10 @@ async function main(): Promise<void> {
       if (turnsBefore > 0) config.maxTurns = turnsBefore + config.maxTurns;
     }
 
-    if (sessionId) deps.sessionId = sessionId;
+    if (sessionId) {
+      deps.sessionId = sessionId;
+      deps.planSessionId = sessionId;
+    }
     if (transcriptPath) deps.transcriptPath = transcriptPath;
     if (hostHooks) {
       hostHooks.setSession({
@@ -1803,6 +1872,11 @@ async function main(): Promise<void> {
       };
     }
 
+    if (args.command === "plan" && /^execute\s+\S+$/.test(args.goal)) {
+      await runPlanExecuteCommand(args, deps, planController);
+      return;
+    }
+
     if (isPrint) {
       const report = (term: Termination): void => {
         if (streamJson) {
@@ -1810,6 +1884,7 @@ async function main(): Promise<void> {
           process.stdout.write(`${JSON.stringify({
             sessionId: sessionId ?? null,
             stopReason: stopReasonForTerm ? stopReasonForTerm(term) : term.reason,
+            ...(planController.current ? { plan: planController.current } : {}),
             usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
           })}\n`);
         } else if (jsonOutput) {
@@ -1819,6 +1894,7 @@ async function main(): Promise<void> {
             lastOutput: term.lastOutput,
             logFile: args.logFile ?? null,
             sessionId: sessionId ?? null,
+            ...(planController.current ? { plan: planController.current } : {}),
             usage: term.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
           })}\n`);
         } else {
@@ -1850,11 +1926,14 @@ async function main(): Promise<void> {
           ? await resumeAgentLoop(deps, args.goal)
           : await runAgentLoop(args.goal, deps);
       report(term);
+      if (args.planMode && planController.current && !args.quiet && !jsonOutput && !streamJson) {
+        process.stderr.write(`${planSummary(planController.current)}\n`);
+      }
       if (!args.quiet && !jsonOutput && !streamJson) {
         process.stderr.write(`[${term.reason}] turns=${term.turns}\n`);
       }
       // A supervising process decides success from the exit code, not from stdout.
-      process.exitCode = exitCodeForReason(term.reason);
+      process.exitCode = args.planMode && !planController.current ? 1 : exitCodeForReason(term.reason);
       return;
     }
 
@@ -1864,6 +1943,8 @@ async function main(): Promise<void> {
       dangerLevel,
       resolved: resolvedSource,
       permission: sessionPermission,
+      planController,
+      checkpointStore: new CheckpointStore(config.cwd),
       sessionId: () => sessionId,
       newSession: () => {
         const store = new SessionStore({ cwd: config.cwd });
@@ -1871,6 +1952,7 @@ async function main(): Promise<void> {
         deps.log = created.log;
         sessionId = created.id;
         deps.sessionId = created.id;
+        deps.planSessionId = created.id;
         return created.id;
       },
     });
