@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Session branching and history tools (AU-89): `auriga sessions fork <session>
+  --at <line>` creates a new, independently hash-chained session through any
+  source event line without modifying the original log; `auriga sessions search`
+  supports AND keywords, `--project`, `--since`, and failure filters
+  (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`);
+  `auriga sessions tree` renders the parent-child forest with the same
+  integrity verdict as `sessions verify` and marks the current branch. Fork
+  points are 1-based physical lines; the new session logs `fork@line` metadata
+  and resumes with existing pending-effect semantics so settled tool effects
+  are never repeated.
 - Unified model request resilience (AU-90): 429 keeps its existing five-attempt
   budget and `Retry-After` handling; 408, 5xx, connection failures and
   per-attempt timeouts retry with a bounded three-attempt budget, while

@@ -121,6 +121,8 @@ Security defaults:
 - There is no OS sandbox. D0–D3 are in-process gates. Do not run D3 on
   untrusted repositories or prompts.
 
+Session history tools: `auriga sessions verify` checks log hash chains; `auriga sessions search <query...>` matches AND keywords and supports `--project`, `--since`, and `--failure` (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`), reporting `session:line`; `auriga sessions tree` shows the fork forest with integrity labels and the current branch; `auriga sessions fork <session> --at <line>` creates an independently hash-chained branch through that 1-based source line without modifying the original log. Resuming a fork keeps existing pending-effect semantics, so settled tool effects are never repeated.
+
 Session logs are stored under `~/.auriga/sessions/` and may contain source code.
 Model credentials are stored in plain text in `~/.auriga/model.json`. Auriga
 does not collect telemetry.
