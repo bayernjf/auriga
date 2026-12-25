@@ -10,16 +10,16 @@
 
 ## 状态
 
-- 版本：`0.8.0`（2026-12-25 发布准备完成：版本号与 CHANGELOG 已更新，等待开 PR / 合并 / 打 tag / 发布；最近已发布为 GitHub `v0.5.0` 与 npm `0.4.0`，`0.5.0` 与 `0.8.0` 的 npm 发布均待有效发布 token）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
-- 验证：`npm run typecheck`、`npm test`（125 文件 / 1213 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`。
+- 版本：`0.8.0`（本批发布：GitHub tag `v0.8.0` 与 GitHub Release 均已发布；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 与 `0.8.0` 的 npm 发布均待有效发布 token）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
+- 验证：`npm run typecheck`、`npm test`（125 文件 / 1213 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
-- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
-- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token；`0.8.0` 发布准备完成，待 owner 授权 PR / 合并 / tag / 发布。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
+- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0；下一步是在模型端点稳定后复测真实 eval，并补 repo-map / LSP 真实任务 A/B 证据。
+- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-分两种渠道，均需 Node ≥ 22：npm `latest` 仍是 `0.4.0`（`0.5.0`/`0.8.0` 待发布）；GitHub Release 当前提供 `bayjf-auriga-0.5.0.tgz`（`0.8.0` 已完成发布准备、尚未打 tag 或发布）；也可从源码构建。
+分两种渠道，均需 Node ≥ 22：npm `latest` 仍是 `0.4.0`（`0.5.0`/`0.8.0` 待发布）；GitHub Release 提供 `bayjf-auriga-0.8.0.tgz`，也可从源码构建。
 
 从 npm 安装（当前 `latest` 为 `0.4.0`）：
 
@@ -29,10 +29,10 @@ npm i -g @bayjf/auriga@0.4.0
 npx @bayjf/auriga@0.4.0 --version
 ```
 
-从 GitHub Release tarball 安装 `0.5.0`：
+从 GitHub Release tarball 安装 `0.8.0`：
 
 ```bash
-npm i -g ./bayjf-auriga-0.5.0.tgz
+npm i -g ./bayjf-auriga-0.8.0.tgz
 auriga --version
 ```
 
@@ -263,7 +263,7 @@ auriga --improve --log-file .auriga/runs/failed.jsonl \
 - 两侧的系统提示各自写成一份变体文件，连同每个用例的事件日志一起落在 `--log-dir`（缺省 `.auriga/improve-logs`）：`.auriga/improve-logs/prompts/{baseline-1,candidate-2}.json`。判定之后还能读到当时到底跑的是哪份提示。
 - 进度走 stderr，每行带 `baseline` / `candidate` 标记；提案与判据打印在 stdout。
 - 需要交互终端：批准这一步是人的决定，stdin 不是 TTY 时直接退出 2，不会先花掉整个 A/B 的预算。无人值守请用 `--eval`。
-- 预算硬上限：每侧 20 次运行、单次 50 轮、累计 5 分钟。超预算时打印已花掉的量并退出 1，提示文件保持不变，已跑完的用例日志留在 `--log-dir`。仓库级用例（单例 100–400 秒）在基线侧就会超时间预算，见 [`docs/iteration/2026-12-06-au-60.md`](./docs/iteration/2026-12-06-au-60.md)。
+- 预算硬上限：默认每侧 20 次运行、单次 50 轮、累计 5 分钟；可用 `--improve-budget-runs` / `--improve-budget-turns` / `--improve-budget-time` / `--improve-budget-tokens` 调整（非法值退出 2）。开始前会做预检，runs / turns 明显放不下直接退出 2，时间上界超限只警告。超预算时打印已花掉的量并退出 1，提示文件保持不变，已跑完的用例日志留在 `--log-dir`。仓库级用例（单例 100–400 秒）建议显式放宽时间预算，见 [`docs/iteration/2026-12-06-au-60.md`](./docs/iteration/2026-12-06-au-60.md) 与 [`docs/iteration/2026-12-25-au-92.md`](./docs/iteration/2026-12-25-au-92.md)。
 
 ## License
 

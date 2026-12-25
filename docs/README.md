@@ -31,7 +31,7 @@
 | [`design/15-agent-maturity.md`](design/15-agent-maturity.md) | Agent 成熟度评估：十层打分（2.9/5）、三个短板、影响×成本投入排序；决定先投哪块之前读（active） |
 | [`design/16-core-hardening-plan.md`](design/16-core-hardening-plan.md) | 核心加固方案：预算 / stats / 沙箱 / 记忆 / 真实 eval 六项的文件级设计与验收；开工前读（active） |
 | [`design/17-hardening-execution-plan.md`](design/17-hardening-execution-plan.md) | 续作落地方案：S0 收口小修、R1 token 预算、R2 stats、记忆 P1、R3 沙箱、R5 真实 eval 的文件级设计与验收；本轮开工前读（active） |
-| [`design/18-agent-capability-plan.md`](design/18-agent-capability-plan.md) | Agent 能力迭代计划：参考 agent 能力对照、P0–P2 优先级、AU-83～AU-92 任务拆分、依赖、验收与 0.5.x～0.8.x 发布航班；决定下一阶段投入与排期之前读（active） |
+| [`design/18-agent-capability-plan.md`](design/18-agent-capability-plan.md) | Agent 能力迭代计划：参考 agent 能力对照、P0–P2 优先级、AU-83～AU-92 任务拆分、依赖、验收与 0.5.x～0.8.x 发布航班；决定投入与排期之前读（completed，2026-12-25） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
 | [`decisions/ADR-0010-memory-write-trust.md`](decisions/ADR-0010-memory-write-trust.md) | 决策：记忆写入按信任等级、`memory_note` 只写 unverified、Dream 是 active 唯一写者；改 `src/memory/` 写路径之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
@@ -60,7 +60,8 @@
 | [`iteration/2026-12-25-au-90.md`](iteration/2026-12-25-au-90.md) | AU-90 模型请求韧性与 fallback：统一失败分类、429/临时错误有界重试、流式中断显式失败、`fallbackModels`/`--fallback-models`、`model_switch` 审计事件与最终模型记录、限制 |
 | [`iteration/2026-12-25-au-89.md`](iteration/2026-12-25-au-89.md) | AU-89 会话 fork / search / verify：任意历史行 fork 且原日志不变、关键词/项目/时间/失败类型搜索（含权限拒绝与工具错误）、父子与当前分支树、共享完整性校验、fork 恢复不重复 settled effect 与限制 |
 | [`iteration/2026-12-25-au-91.md`](iteration/2026-12-25-au-91.md) | AU-91 执行后端抽象：ExecutionBackend 接口与能力声明、LocalBackend/SandboxBackend、内置工具与 verify 迁移、超时/取消/输出/工作区边界统一、`--backend` 开关、环境过滤与非本地后端守卫、限制 |
-| [`iteration/2026-12-25-release-v0.8.0.md`](iteration/2026-12-25-release-v0.8.0.md) | v0.8.0 发布准备与真实模型验证：版本/CHANGELOG/干净 dist 验证门、tarball SHA-256 与隔离安装冒烟、直连 agnes-3.0-flash 的 sandbox/repo-map/verify 真实任务、hub 上游超时记录与待授权发布步骤 |
+| [`iteration/2026-12-25-release-v0.8.0.md`](iteration/2026-12-25-release-v0.8.0.md) | v0.8.0 发布记录与真实模型验证：PR #43 / merge commit `6f7edca` / main CI / annotated tag 与 GitHub Release 附件 SHA-256、下载安装冒烟、CI 竞态修复 `38ab870`、真实模型 sandbox/repo-map/verify 任务与 npm 待 token 状态 |
+| [`iteration/2026-12-25-real-eval-v080.md`](iteration/2026-12-25-real-eval-v080.md) | v0.8.0 全量真实 eval 复测与能力 A/B 尝试：`evals/real` 0/6（5/6 超时及上游延迟归类）、model-hub/直连模型入口诊断、repo-map 多任务 A/B 未完成记录与后续建议 |
 
 ## 子目录
 
@@ -68,7 +69,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 36 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 37 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

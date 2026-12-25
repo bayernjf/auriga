@@ -1,6 +1,6 @@
 # 18. Agent 能力迭代计划（2026-12-25 起）
 
-> 状态：active
+> 状态：completed（2026-12-25：排期任务 AU-83～AU-92 全部完成并汇总进 v0.8.0 GitHub Release，npm 待 token；AU-59 按 owner 决定后置。真实 eval 复测现状见 `docs/iteration/2026-12-25-real-eval-v080.md`）
 > 最后核对：2026-12-25
 > 事实源：本文档 / `handoff.md` 待办登记 / `docs/references/borrowed-design-points.md`
 

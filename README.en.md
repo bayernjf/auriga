@@ -9,10 +9,9 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.8.0: release preparation complete on `dev` (version and CHANGELOG
-  bumped, awaiting release PR / merge / tag / publish; the latest published
-  release is GitHub `v0.5.0` and npm `latest` is still `0.4.0` — both 0.5.0 and
-  0.8.0 await a valid npm publish token). 0.8.0 rolls up the 0.6.0–0.8.0
+- Version 0.8.0: GitHub tag `v0.8.0` and GitHub Release published (npm
+  `latest` is still `0.4.0`; publishing both 0.5.0 and 0.8.0 to npm awaits a
+  valid publish token). 0.8.0 rolls up the 0.6.0–0.8.0
   capability batches (AU-84 through AU-91): plan mode and checkpoints, repo
   map, post-edit LSP diagnostics, Skill 2.0 packages, session fork/search/
   verify, resilient model requests with fallback, and pluggable local/sandbox
@@ -22,6 +21,12 @@ long-term goal of an auditable self-improvement loop.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
+- Real evaluation status (2026-12-25): the v0.8.0 `evals/real` rerun remains
+  **0/6**; five of six cases hit the 180-second per-case cap, three of them
+  because the model endpoint stalled or returned no assistant event. The hub
+  alias `agnes-flash` upstream is unreachable from this machine; the direct
+  `agnes-3.0-flash` endpoint works but is slow/intermittent. See
+  `docs/iteration/2026-12-25-real-eval-v080.md`.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -32,9 +37,8 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.4.0` as `latest` for now; the `0.5.0` GitHub Release tarball
-(`bayjf-auriga-0.5.0.tgz`) and source are available. `0.8.0` is prepared on
-`dev` but has not been tagged or published yet.
+npm serves `0.4.0` as `latest` for now; the `0.8.0` GitHub Release tarball
+(`bayjf-auriga-0.8.0.tgz`) and source are available.
 
 From npm (`latest` is `0.4.0`):
 
@@ -44,10 +48,10 @@ npm i -g @bayjf/auriga@0.4.0
 npx @bayjf/auriga@0.4.0 --version
 ```
 
-From the `0.5.0` GitHub Release tarball:
+From the `0.8.0` GitHub Release tarball:
 
 ```bash
-npm i -g ./bayjf-auriga-0.5.0.tgz
+npm i -g ./bayjf-auriga-0.8.0.tgz
 auriga --version
 ```
 
