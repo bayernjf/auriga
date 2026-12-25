@@ -24,7 +24,7 @@ import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message, Termination } from "./types.js";
-import type { RunCase } from "./eval/runner.js";
+import type { EvalSummary, RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { loadRealEvalSet } from "./eval/real.js";
@@ -43,6 +43,7 @@ import {
   finishEvalRun,
   formatEvalComparison,
   loadEvalReport,
+  modelDescriptor,
   resolveEvalCaseTimeout,
   runEvalSuite,
   writeEvalReport,
@@ -57,6 +58,9 @@ import { listSnapshots, rollbackToSnapshot } from "./memory/versions.js";
 import { formatMemoryAbReport, formatMemoryAbSummary, loadMemoryAbSet, runMemoryAb } from "./eval/memory-ab.js";
 import { runTraceCommand } from "./cli/trace.js";
 import { runSessionsCommand } from "./cli/sessions.js";
+import { runHistoryCommand } from "./cli/history.js";
+import { runRegressionCommand } from "./cli/regression.js";
+import { appendHistoryEntry, compareHistoryEntries, gitHead, historyEntryFromSummary, previousEntryFor, readHistory } from "./eval/history.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -102,6 +106,8 @@ Usage:
   auriga stats [--since 7d] [--json] [--cwd <dir>]
   auriga trace <session-id | last | path> [--json]
   auriga sessions verify [<session-id | last | path>] [--json]
+  auriga history [<history-file>] [--json]
+  auriga regression [<manifest>] [options]
   auriga update
 
 Run:
@@ -170,6 +176,7 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
   --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
+  --eval-history <path>    Append this run to the regression history index (JSONL)
   --eval-memory-ab <dir>   Run a memory A/B set (with vs without memory, misuse rate)
 
 Help:
@@ -190,6 +197,11 @@ Trace and log integrity:
   trace --json             TraceReport (version 1) for tools and scripts
   sessions verify [<t>]    Recompute session log hash chains; one target, or all
                            stored sessions; exits 1 when a log was cut or edited
+  history [<file>]         Trend table over the eval history index
+                           (default .auriga/eval-history.jsonl)
+  regression [<manifest>]  Run the fixed regression set (default
+                           evals/regression.json), record history and judge
+                           each suite against its previous entry
 
 Auth:
   auth login               Browser login through model-hub (loopback + PKCE);
@@ -246,13 +258,6 @@ function demoScript(): Message[] {
     { role: "assistant", content: "Verifying node is available.", toolCalls: [{ id: "3", name: "run_shell", arguments: { command: "node --version" } }] },
     { role: "assistant", content: "Done." },
   ];
-}
-
-/** Which model answered, with no credential in it: a baseline is only reproducible next to this. */
-function modelDescriptor(resolved: ModelResolution): { kind: string; model?: string; endpoint?: string } {
-  if (resolved.kind === "mock") return { kind: "mock" };
-  const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
-  return { kind: resolved.kind, ...(resolved.model !== undefined ? { model: resolved.model } : {}), endpoint };
 }
 
 function modelSource(args: CliArgs): ModelResolution {
@@ -1169,9 +1174,39 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     process.exitCode = outcome.exitCode;
     // Last, so a path that cannot be written never costs the stdout report.
     if (args.evalOut) writeEvalReport(args.evalOut, outcome.report);
+    if (args.evalHistory) recordEvalHistory(args, setPath, summary, resolved);
   } catch (err) {
     process.stderr.write(`[eval] ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;
+  }
+}
+
+/** Append the finished run to the regression history index and report its verdict against the previous entry. */
+function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary, resolved: ModelResolution): void {
+  const historyPath = args.evalHistory!;
+  try {
+    const previous = previousEntryFor(readHistory(historyPath), setPath);
+    const commit = gitHead(args.cwd ?? process.cwd());
+    const entry = historyEntryFromSummary(summary, {
+      set: setPath,
+      auriga: AURIGA_VERSION,
+      ...(commit !== undefined ? { commit } : {}),
+      model: modelDescriptor(resolved),
+      ...(args.evalOut !== undefined ? { report: args.evalOut } : {}),
+    });
+    appendHistoryEntry(historyPath, entry);
+    if (previous) {
+      const judgement = compareHistoryEntries(previous, entry);
+      const noise = judgement.noise
+        ? ` (noise ±${Number(judgement.noise.turns.toFixed(2))} turns, ±${Math.round(judgement.noise.elapsedMs)}ms)`
+        : "";
+      process.stderr.write(`[eval] history vs previous (${previous.at}): ${judgement.verdict}${noise}\n`);
+      for (const reason of judgement.reasons) process.stderr.write(`[eval]   · ${reason}\n`);
+    } else {
+      process.stderr.write(`[eval] history: first entry for ${setPath} in ${historyPath}\n`);
+    }
+  } catch (err) {
+    process.stderr.write(`[eval] history not recorded: ${err instanceof Error ? err.message : String(err)}\n`);
   }
 }
 
@@ -1489,6 +1524,26 @@ async function main(): Promise<void> {
   }
   if (args.command === "sessions") {
     await runSessionsCommand(args);
+    return;
+  }
+  if (args.command === "history") {
+    await runHistoryCommand(args);
+    return;
+  }
+  if (args.command === "regression") {
+    let resolvedRegression: ModelResolution;
+    try {
+      resolvedRegression = modelSource(args);
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    await runRegressionCommand(args, {
+      usingMock: resolvedRegression.kind === "mock",
+      resolved: resolvedRegression,
+      version: AURIGA_VERSION,
+    });
     return;
   }
   if (args.memoryRollback !== undefined) {

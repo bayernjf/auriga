@@ -19,6 +19,7 @@ import { formatJudgement, judgeEvalDiff, type CostPolicy, type EvalJudgement } f
 import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
+import type { ModelResolution } from "../model/config.js";
 
 /** Safety net for eval cases that do not specify their own timeout. */
 export const DEFAULT_EVAL_CASE_TIMEOUT_MS = 600_000;
@@ -167,6 +168,13 @@ export interface EvalModelDescriptor {
   kind: string;
   model?: string;
   endpoint?: string;
+}
+
+/** Model identity for reports and the history index; never carries a credential. */
+export function modelDescriptor(resolved: ModelResolution): EvalModelDescriptor {
+  if (resolved.kind === "mock") return { kind: "mock" };
+  const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
+  return { kind: resolved.kind, ...(resolved.model !== undefined ? { model: resolved.model } : {}), endpoint };
 }
 
 /** How a run was configured; a baseline is only reproducible next to its settings. */

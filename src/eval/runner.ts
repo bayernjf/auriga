@@ -285,7 +285,7 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
 }
 
 /** What each pass over the set cost: the i-th sample of every case, summed. */
-interface PassTotals {
+export interface PassTotals {
   runs: number;
   turns: number[];
   elapsedMs: number[];
@@ -299,7 +299,7 @@ interface PassTotals {
  * least two samples: one unsampled case would leave the passes incomplete.
  * Tokens are absent when any sample did not report usage.
  */
-function passTotals(summary: EvalSummary): PassTotals | undefined {
+export function passTotals(summary: EvalSummary): PassTotals | undefined {
   if (summary.results.length === 0) return undefined;
   const runs = Math.min(...summary.results.map((r) => r.samples?.length ?? 0));
   if (runs < 2) return undefined;

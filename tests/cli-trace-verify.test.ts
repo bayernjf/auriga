@@ -218,8 +218,18 @@ describe("session logs written by a real run", () => {
 });
 
 describe("arg parsing for the new subcommands", () => {
-  it("recognises trace and sessions as subcommands and keeps the target as goal", () => {
+  it("recognises trace/sessions/history/regression as subcommands and keeps the target as goal", () => {
     expect(parseArgs(["trace", "last"])).toMatchObject({ command: "trace", goal: "last" });
     expect(parseArgs(["sessions", "verify", "abc"])).toMatchObject({ command: "sessions", goal: "verify abc" });
+    expect(parseArgs(["history", "--json", "h.jsonl"])).toMatchObject({ command: "history", goal: "h.jsonl", json: true });
+    expect(parseArgs(["regression", "evals/regression.json"])).toMatchObject({ command: "regression", goal: "evals/regression.json" });
+  });
+
+  it("parses --eval-history as a value flag", () => {
+    expect(parseArgs(["--eval", "evals/x.json", "--eval-history", ".auriga/h.jsonl"])).toMatchObject({
+      eval: "evals/x.json",
+      evalHistory: ".auriga/h.jsonl",
+    });
+    expect(parseArgs(["history", "auriga"])).toMatchObject({ command: "history", goal: "auriga" });
   });
 });
