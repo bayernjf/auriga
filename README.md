@@ -11,7 +11,7 @@
 ## 状态
 
 - 版本：`0.8.0`（本批发布：GitHub tag `v0.8.0` 与 GitHub Release 均已发布；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 与 `0.8.0` 的 npm 发布均待有效发布 token）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
-- 验证：`npm run typecheck`、`npm test`（125 文件 / 1228 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
+- 验证：`npm run typecheck`、`npm test`（125 文件 / 1231 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0；下一步是在模型端点稳定后复测真实 eval，并补 repo-map / LSP 真实任务 A/B 证据。
 - 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
@@ -196,7 +196,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 
 可选字段 `streamIdleTimeoutMs`（正整数，毫秒）：流式响应中相邻 chunk 之间允许的最长静默时间；缺省不启用。到点报 `model stream idle timed out after Nms`；若已有部分输出，按 AU-90 语义不重试/不 fallback，只快速失败，避免中段停滞拖到整体超时。
 
-可选字段 `fallbackModels`（字符串数组）：可选 fallback 模型链，顺序即优先级；直连形态复用同一 `baseUrl`/`apiKey` 仅替换模型名，hub 形态按 alias 解析到各自 assignment。未配置时等价于 `--fallback-models` 未给出。
+可选字段 `fallbackModels`（数组）：可选 fallback 模型链，顺序即优先级。元素可以是字符串（沿用主配置 provider；直连形态复用同一 `baseUrl`/`apiKey` 仅替换模型名，hub 形态按 alias 解析到各自 assignment），也可以是对象 `{ model, baseUrl?, apiKey?, requestTimeoutMs?, firstResponseTimeoutMs?, streamIdleTimeoutMs? }`。对象提供 `baseUrl` 与 `apiKey`（必须成对出现）时构成独立直连 target，可跨 provider（例如 hub 主模型 + 直连 fallback）；不提供时沿用主配置 provider，只覆盖模型名/超时。未配置时等价于 `--fallback-models` 未给出。
 
 请求重试策略：429 保持最多 5 次尝试（优先 `Retry-After`，否则 2s→4s→8s→16s）；408、5xx、连接失败、超时与尚未输出任何内容的断流最多 3 次尝试（250ms→500ms 退避）；400/401/403/404 与协议错误立即失败。流式响应一旦已经输出文本或 tool call 增量，后续中断会显式失败且不再重试或 fallback，避免重复输出与重复工具副作用。
 
