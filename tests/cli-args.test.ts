@@ -132,6 +132,16 @@ describe("parseArgs", () => {
     expect(args.goal).toBe("do it");
   });
 
+  it("parses sessions helper flags --project, --failure and --at", () => {
+    const args = parseArgs(["sessions", "search", "x", "--project", "/tmp/ws", "--failure", "permission", "--at", "4"]);
+    expect(args.command).toBe("sessions");
+    expect(args.project).toBe("/tmp/ws");
+    expect(args.failure).toBe("permission");
+    expect(args.at).toBe(4);
+    expect(args.goal).toBe("search x");
+    expect(parseArgs(["sessions", "fork", "last", "--at", "0"]).usageError).toMatch(/--at: expected a positive integer/);
+  });
+
   it("parses --fallback-models as a comma-separated chain", () => {
     const args = parseArgs(["-p", "--fallback-models", "backup, backup2", "do it"]);
     expect(args.fallbackModels).toEqual(["backup", "backup2"]);
