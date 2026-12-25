@@ -115,6 +115,9 @@ Usage:
   auriga stats [--since 7d] [--json] [--cwd <dir>]
   auriga trace <session-id | last | path> [--json]
   auriga sessions verify [<session-id | last | path>] [--json]
+  auriga sessions search <query...> [--project <dir>] [--since <window>] [--failure <type>] [--json]
+  auriga sessions tree [<session-id | last | path>] [--project <dir>] [--json]
+  auriga sessions fork <session-id | last | path> [--at <line>] [--session-id <uuid>] [--json]
   auriga history [<history-file>] [--json]
   auriga regression [<manifest>] [options]
   auriga plan list | show <id> | approve <id> | execute <id>
@@ -216,6 +219,14 @@ Trace and log integrity:
   trace --json             TraceReport (version 1) for tools and scripts
   sessions verify [<t>]    Recompute session log hash chains; one target, or all
                            stored sessions; exits 1 when a log was cut or edited
+  sessions search <query>  Search stored sessions; --failure permission|tool|model|
+                           verify|budget|termination|any; --project <dir>;
+                           --since <window>; exits 0, prints session:line and snippet
+  sessions tree [<t>]      Parent-child fork tree with integrity status and the
+                           current branch marked; --project <dir>
+  sessions fork <t>        New branch from a session through --at <line> (1-based
+                           source line, default all events); original untouched
+  --at <line>              1-based source line for "sessions fork"
   history [<file>]         Trend table over the eval history index
                            (default .auriga/eval-history.jsonl)
   regression [<manifest>]  Run the fixed regression set (default

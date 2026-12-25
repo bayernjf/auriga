@@ -63,8 +63,14 @@ export interface CliArgs {
   lsp?: boolean;
   /** `--lsp-config <path>`: extra language servers JSON; implies `--lsp`. */
   lspConfig?: string;
-  /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
+  /** `--since`: stats/search window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
   since?: string;
+  /** `--project`: only sessions whose recorded cwd equals this path. */
+  project?: string;
+  /** `--failure`: failure category filter for `sessions search`. */
+  failure?: string;
+  /** `--at`: 1-based source event line for `sessions fork`. */
+  at?: number;
   /** `--context-window`: model context window in tokens; enables the request budget. */
   contextWindow?: number;
   /** `--no-budget`: disable the pre-request token budget. */
@@ -177,6 +183,9 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--context-window",
   "--sandbox",
   "--since",
+  "--project",
+  "--failure",
+  "--at",
   "-C",
   "--cwd",
 ]);
@@ -240,6 +249,9 @@ export function parseArgs(argv: string[]): CliArgs {
   let lspConfig: string | undefined;
   let planMode = false;
   let since: string | undefined;
+  let project: string | undefined;
+  let failure: string | undefined;
+  let at: number | undefined;
   let contextWindow: number | undefined;
   let noBudget = false;
   let sandboxMode: "off" | "workspace" | undefined;
@@ -367,6 +379,25 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
     else if (a === "--no-budget") noBudget = true;
+    else if (a === "--project") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--project requires a directory";
+      else project = value;
+    }
+    else if (a === "--failure") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--failure requires a category: permission, tool, model, verify, budget, termination, or any";
+      else failure = value;
+    }
+    else if (a === "--at") {
+      const value = optionArgv[++i];
+      const parsed = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
+      if (value === undefined || !Number.isInteger(parsed) || parsed < 1) {
+        usageError ??= "--at: expected a positive integer line number";
+      } else {
+        at = parsed;
+      }
+    }
     else if (a === "--sandbox") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
@@ -469,6 +500,9 @@ export function parseArgs(argv: string[]): CliArgs {
   if (lspConfig !== undefined) args.lspConfig = lspConfig;
   if (planMode) args.planMode = true;
   if (since !== undefined) args.since = since;
+  if (project !== undefined) args.project = project;
+  if (failure !== undefined) args.failure = failure;
+  if (at !== undefined) args.at = at;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;
   if (noBudget) args.noBudget = true;
   if (sandboxMode !== undefined) args.sandbox = sandboxMode;
