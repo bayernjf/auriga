@@ -1,4 +1,5 @@
 import type { Message, Termination, TokenUsage, ToolCall, ToolResult } from "../types.js";
+import type { LspDiagnosticItem } from "../lsp/types.js";
 
 /** Fields every event may carry. `at` is absent in logs written before time stamps existed. */
 interface EventMeta {
@@ -23,6 +24,17 @@ export type LogEvent = EventMeta &
     | { type: "tool_settled"; call: ToolCall; effectId: string; result: ToolResult }
     | { type: "tool_error"; call: ToolCall; effectId: string; error: string }
     | { type: "verify"; command: string; stdout: string; stderr: string; exitCode: number | null }
+    | {
+        /** Post-edit LSP diagnostics (design 18 §6 AU-86); never changes tool results. */
+        type: "diagnostics";
+        path: string;
+        server: string;
+        diagnostics: LspDiagnosticItem[];
+        /** Total diagnostics before the per-event display cap. */
+        total: number;
+        timedOut?: boolean;
+        error?: string;
+      }
     | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
     | { type: "usage"; usage: TokenUsage }
     | {

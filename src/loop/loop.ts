@@ -21,6 +21,7 @@ import {
 } from "../context/budget.js";
 import { ModelSummarizer } from "../model/summarizer.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
+import type { DiagnosticsProvider } from "../lsp/types.js";
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -54,6 +55,8 @@ export interface LoopDeps {
   onToolSettle?: (call: ToolCall, result: ToolResult) => void;
   /** Verify command run after each successful write_file or edit_file (Aider reflected_message). */
   verifyCommand?: string;
+  /** Post-edit LSP diagnostics provider (AU-86); failures never block the loop. */
+  diagnostics?: DiagnosticsProvider;
   /** Dynamic plan-mode state; checked before each turn/tool context is built. */
   getPlanMode?: () => boolean;
   /** Session id used by plan tooling. */
@@ -386,9 +389,39 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     // in-place edit, run the configured verify command and feed its outcome back
     // so the agent sees the lint/test result instead of having to remember it.
     const rewroteAFile = call.name === "write_file" || call.name === "edit_file";
-    if (deps.verifyCommand && rewroteAFile && result.ok) {
-      const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
-      log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
+    if (rewroteAFile && result.ok) {
+      // Diagnostics first (immediate), then verify: both land before the next
+      // model request; neither failure can roll back or fail the edit.
+      const editedPath = typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+      if (deps.diagnostics && editedPath !== undefined) {
+        try {
+          const d = await deps.diagnostics.diagnose(editedPath, deps.signal);
+          if (d) {
+            log.append({
+              type: "diagnostics",
+              path: editedPath,
+              server: d.server,
+              diagnostics: d.diagnostics,
+              total: d.total,
+              ...(d.timedOut ? { timedOut: true } : {}),
+              ...(d.error !== undefined ? { error: d.error } : {}),
+            });
+          }
+        } catch (err) {
+          log.append({
+            type: "diagnostics",
+            path: editedPath,
+            server: "lsp",
+            diagnostics: [],
+            total: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      if (deps.verifyCommand) {
+        const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
+        log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
+      }
     }
 
     if (deps.signal?.aborted) {

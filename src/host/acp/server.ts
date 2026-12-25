@@ -35,6 +35,8 @@ import type { DangerLevel } from "../../types.js";
 import { PlanController, PlanPermission, PlanStore } from "../../plan/plan.js";
 import { PlanModeAssembler } from "../../plan/assembler.js";
 import { updatePlanTool } from "../../plan/tool.js";
+import { LspDiagnosticsService } from "../../lsp/diagnostics.js";
+import type { LspServerSpec } from "../../lsp/config.js";
 
 /** The one authentication method auriga has: usable model credentials. */
 export const MODEL_CONFIG_AUTH_METHOD = "model-config";
@@ -84,6 +86,8 @@ export interface AcpOptions {
   repoMap?: import("../../context/repo-map.js").RepoMapOptions;
   /** Start sessions in read-only plan mode. */
   planMode?: boolean;
+  /** Post-edit LSP servers; each session owns its language-server processes. */
+  lsp?: LspServerSpec[];
   /** User-level hooks (`~/.auriga/settings.json`); absent disables them. */
   hookSettings?: HookSettings;
 }
@@ -109,6 +113,8 @@ interface AcpSession {
   mcpClients: McpClient[];
   /** Set while a prompt is running; a second prompt is refused rather than queued. */
   abort: AbortController | undefined;
+  /** Post-edit LSP service of this workspace; closed with the session. */
+  lsp?: LspDiagnosticsService;
 }
 
 /**
@@ -136,6 +142,9 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     const model = await modelChoices();
     const context = await (options.context ?? workspaceContext)(cwd);
     const { runtime, planController } = sessionRuntime(options, cwd, id, client, model.current, context, appended);
+    const lsp = options.lsp && options.lsp.length > 0
+      ? new LspDiagnosticsService({ cwd, servers: options.lsp })
+      : undefined;
     const session: AcpSession = {
       id,
       cwd,
@@ -145,6 +154,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       log,
       mcpClients: await attachMcpServers(runtime, specs),
       abort: undefined,
+      ...(lsp ? { lsp } : {}),
     };
     sessions.set(id, session);
     return session;
@@ -184,6 +194,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     if (!session) return;
     session.abort?.abort();
     sessions.delete(sessionId);
+    if (session.lsp) await session.lsp.close();
     await closeMcpServers(session.mcpClients);
   };
 
@@ -296,6 +307,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           log: stream.log,
           hooks: session.runtime.hooks,
           ...(session.runtime.hostHooks ? { hostHooks: session.runtime.hostHooks } : {}),
+          ...(session.lsp ? { diagnostics: session.lsp } : {}),
           onDelta: stream.onDelta,
           signal: abort.signal,
         });

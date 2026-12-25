@@ -66,6 +66,8 @@ import { PlanModeAssembler } from "./plan/assembler.js";
 import { updatePlanTool } from "./plan/tool.js";
 import { CheckpointStore } from "./checkpoint/checkpoint.js";
 import { runCheckpointCommand, runPlanExecuteCommand, runPlanManagementCommand } from "./cli/plan-checkpoint.js";
+import { LspDiagnosticsService } from "./lsp/diagnostics.js";
+import { loadLspServers, type LspServerSpec } from "./lsp/config.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -154,6 +156,8 @@ Context and improvement:
   --repo-map               Inject a relevance-ranked repository symbol map
   --repo-map-tokens <n>    Repo map token ceiling (default: 2048)
   --repo-map-symbols <n>   Repo map symbol ceiling (default: 250)
+  --lsp                    Feed post-edit LSP diagnostics back (TypeScript; needs typescript-language-server)
+  --lsp-config <path>      Extra LSP servers JSON (implies --lsp)
   --plan                   Draft a structured plan in read-only mode
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
@@ -962,6 +966,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+      ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
       ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
@@ -1205,6 +1210,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(args.planMode ? { planMode: true } : {}),
+    ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
@@ -1286,6 +1292,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+    ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
@@ -1374,6 +1381,17 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   const mcpEntries = mcpEntriesFor(args);
   if (!mcpEntries) return;
 
+  let lspServers: LspServerSpec[] | undefined;
+  if (args.lsp) {
+    try {
+      lspServers = loadLspServers(args.lspConfig);
+    } catch (err) {
+      process.stderr.write(`[lsp] ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+
   let hookSettings;
   try {
     hookSettings = loadHookSettings();
@@ -1431,6 +1449,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
       ...(args.planMode ? { planMode: true } : {}),
+      ...(lspServers ? { lsp: lspServers } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
@@ -1719,6 +1738,16 @@ async function main(): Promise<void> {
   }
 
   const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
+  let lspService: LspDiagnosticsService | undefined;
+  if (args.lsp) {
+    try {
+      lspService = new LspDiagnosticsService({ cwd: workspaceCwd, servers: loadLspServers(args.lspConfig) });
+    } catch (err) {
+      process.stderr.write(`[lsp] ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
   const planController = new PlanController(new PlanStore(workspaceCwd));
   planController.mode = args.planMode ? "plan" : "execute";
   // Only an interactive session may ask for a higher level; a pipe, --print or
@@ -1764,6 +1793,7 @@ async function main(): Promise<void> {
       hooks: runtime.hooks,
       getPlanMode: () => planController.mode === "plan",
       ...(hostHooks ? { hostHooks } : {}),
+      ...(lspService ? { diagnostics: lspService } : {}),
     };
     if (args.verify) deps.verifyCommand = args.verify;
     // One source for the event log: --log-file, a stored session, or a new one.
@@ -1957,7 +1987,8 @@ async function main(): Promise<void> {
       },
     });
   } finally {
-    // The run is over: its MCP children must not outlive the session.
+    // Language servers and MCP children must not outlive the session.
+    if (lspService) await lspService.close();
     await closeMcpServers(mcpClients);
     // Usage reports are fire-and-forget and this process is about to exit;
     // drain them before the last model call's row is lost.

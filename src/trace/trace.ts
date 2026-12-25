@@ -147,6 +147,18 @@ function describe(event: LogEvent, toolStartedAt: Map<string, number | undefined
         ...(event.exitCode !== 0 ? { problem: `verify failed: ${clip(oneLine(event.command), 80)} (exit ${event.exitCode ?? "null"})` } : {}),
       };
     }
+    case "diagnostics": {
+      const errors = event.diagnostics.filter((d) => d.severity === "error").length;
+      const summary = event.error
+        ? `diagnostics ${event.path} (${event.server}) unavailable: ${clip(oneLine(event.error), 100)}`
+        : `diagnostics ${event.path} (${event.server}) ${errors} error(s), ${event.diagnostics.length} shown of ${event.total}${event.timedOut ? " (timed out)" : ""}`;
+      const problem = event.error
+        ? `diagnostics unavailable: ${clip(oneLine(event.error), 100)}`
+        : errors > 0
+          ? `diagnostics reported ${errors} error(s) in ${event.path}`
+          : undefined;
+      return { summary, ...(problem !== undefined ? { problem } : {}) };
+    }
     case "compaction":
       return {
         summary: `compaction ${event.compactedCount} earlier event(s) summarised${event.parent ? ` (parent: ${event.parent})` : ""}`,

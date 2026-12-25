@@ -59,6 +59,10 @@ export interface CliArgs {
   repoMap?: RepoMapOptions;
   /** Draft a human-reviewed plan without allowing workspace side effects. */
   planMode?: boolean;
+  /** `--lsp`: run post-edit LSP diagnostics (TypeScript first, missing server skipped). */
+  lsp?: boolean;
+  /** `--lsp-config <path>`: extra language servers JSON; implies `--lsp`. */
+  lspConfig?: string;
   /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
   since?: string;
   /** `--context-window`: model context window in tokens; enables the request budget. */
@@ -150,6 +154,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--repo-map",
   "--repo-map-tokens",
   "--repo-map-symbols",
+  "--lsp-config",
   "--context-window",
   "--skills",
   "--danger-level",
@@ -228,6 +233,8 @@ export function parseArgs(argv: string[]): CliArgs {
   let strategy: string | undefined;
   let compress: number | undefined;
   let repoMap: RepoMapOptions | undefined;
+  let lsp = false;
+  let lspConfig: string | undefined;
   let planMode = false;
   let since: string | undefined;
   let contextWindow: number | undefined;
@@ -333,6 +340,15 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--repo-map") repoMap ??= {};
+    else if (a === "--lsp") lsp = true;
+    else if (a === "--lsp-config") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--lsp-config requires a value: a JSON file";
+      else {
+        lspConfig = value;
+        lsp = true;
+      }
+    }
     else if (a === "--plan") planMode = true;
     else if (a === "--repo-map-tokens" || a === "--repo-map-symbols") {
       const raw = optionArgv[++i];
@@ -436,6 +452,8 @@ export function parseArgs(argv: string[]): CliArgs {
   if (improveBudgetTokens !== undefined) args.improveBudgetTokens = improveBudgetTokens;
   if (compress !== undefined) args.compress = compress;
   if (repoMap !== undefined) args.repoMap = repoMap;
+  if (lsp) args.lsp = true;
+  if (lspConfig !== undefined) args.lspConfig = lspConfig;
   if (planMode) args.planMode = true;
   if (since !== undefined) args.since = since;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;

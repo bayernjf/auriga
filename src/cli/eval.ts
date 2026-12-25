@@ -49,6 +49,8 @@ export interface EvalRunOptions {
   compress?: number;
   repoMap?: import("../context/repo-map.js").RepoMapOptions;
   planMode?: boolean;
+  /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
+  lsp?: { config?: string };
   modelConfig?: string;
   /** Forward `--context-window` so each child runs the same pre-request budget. */
   contextWindow?: number;
@@ -84,6 +86,10 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
     if (opts.repoMap.maxSymbols !== undefined) argv.push("--repo-map-symbols", String(opts.repoMap.maxSymbols));
   }
   if (opts.planMode) argv.push("--plan");
+  if (opts.lsp) {
+    argv.push("--lsp");
+    if (opts.lsp.config !== undefined) argv.push("--lsp-config", opts.lsp.config);
+  }
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
   if (opts.contextWindow !== undefined) argv.push("--context-window", String(opts.contextWindow));
   if (opts.noBudget) argv.push("--no-budget");
@@ -196,6 +202,8 @@ export interface EvalRunSettings {
   compress?: number;
   repoMap?: import("../context/repo-map.js").RepoMapOptions;
   planMode?: boolean;
+  /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
+  lsp?: { config?: string };
   model?: EvalModelDescriptor;
 }
 
@@ -303,6 +311,7 @@ export function evalRunSettings(
     ...(run.compress !== undefined ? { compress: run.compress } : {}),
     ...(run.repoMap !== undefined ? { repoMap: run.repoMap } : {}),
     ...(run.planMode ? { planMode: true } : {}),
+    ...(run.lsp !== undefined ? { lsp: run.lsp } : {}),
     ...(model !== undefined ? { model } : {}),
   };
 }
