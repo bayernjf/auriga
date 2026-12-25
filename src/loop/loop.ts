@@ -23,6 +23,12 @@ import { ModelSummarizer } from "../model/summarizer.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
 import type { DiagnosticsProvider } from "../lsp/types.js";
 
+function appendModelAudit(log: EventLog, model: ModelAdapter): void {
+  for (const event of model.drainAuditEvents?.() ?? []) {
+    log.append({ ...event });
+  }
+}
+
 export interface LoopDeps {
   assembler: ContextAssembler;
   model: ModelAdapter;
@@ -274,9 +280,18 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
       if (deps.signal?.aborted || (e as Error).name === "AbortError") {
         return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
       }
+      appendModelAudit(log, deps.model);
       const elapsedMs = Date.now() - callStarted;
       const detail = describeError(e);
-      log.append({ type: "model_call", elapsedMs, requestBytes, ok: false, error: detail });
+      const failedModel = deps.model.lastModel;
+      log.append({
+        type: "model_call",
+        elapsedMs,
+        requestBytes,
+        ok: false,
+        ...(failedModel !== undefined ? { model: failedModel } : {}),
+        error: detail,
+      });
       // The cause chain is the diagnosis: "fetch failed" alone cannot tell a
       // timeout on an oversized request from a reset connection.
       return await terminate({
@@ -287,12 +302,24 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     }
     await runAfterTurn(hooks, turnCtx);
 
-    log.append({ type: "model_call", elapsedMs: Date.now() - callStarted, requestBytes, ok: true });
+    appendModelAudit(log, deps.model);
+    const usedModel = deps.model.lastModel;
+    log.append({
+      type: "model_call",
+      elapsedMs: Date.now() - callStarted,
+      requestBytes,
+      ok: true,
+      ...(usedModel !== undefined ? { model: usedModel } : {}),
+    });
 
     // Token accounting: the adapter reports usage for the call it just made.
     const used = deps.model.lastUsage;
     if (used) {
-      log.append({ type: "usage", usage: used });
+      log.append({
+        type: "usage",
+        usage: used,
+        ...(usedModel !== undefined ? { model: usedModel } : {}),
+      });
       usageTotal = usageTotal ? addUsage(usageTotal, used) : used;
       if (budgetEstimated !== undefined && budgetAvailable !== undefined && used.promptTokens > 0) {
         calibrator.observe(budgetEstimated, used.promptTokens);

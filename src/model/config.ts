@@ -20,6 +20,8 @@ export interface ModelHubSource {
   model?: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Ordered fallback aliases/models tried after transient failures (AU-90). */
+  fallbackModels?: string[];
   /** Context window of the model; lets a host report `usage_update`. */
   contextWindowTokens?: number;
 }
@@ -31,6 +33,8 @@ export interface ModelDirectSource {
   model: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Ordered fallback model codes on the same endpoint/key (AU-90). */
+  fallbackModels?: string[];
   /** Context window of the model; lets a host report `usage_update`. */
   contextWindowTokens?: number;
 }
@@ -38,8 +42,22 @@ export interface ModelDirectSource {
 export type ModelSource = ModelHubSource | ModelDirectSource;
 export type ModelResolution = ModelSource | { kind: "mock" };
 
-const HUB_KEYS = new Set(["hubUrl", "hubToken", "model", "requestTimeoutMs", "contextWindowTokens"]);
-const DIRECT_KEYS = new Set(["baseUrl", "apiKey", "model", "requestTimeoutMs", "contextWindowTokens"]);
+const HUB_KEYS = new Set([
+  "hubUrl",
+  "hubToken",
+  "model",
+  "requestTimeoutMs",
+  "fallbackModels",
+  "contextWindowTokens",
+]);
+const DIRECT_KEYS = new Set([
+  "baseUrl",
+  "apiKey",
+  "model",
+  "requestTimeoutMs",
+  "fallbackModels",
+  "contextWindowTokens",
+]);
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -62,6 +80,24 @@ function readRequestTimeoutMs(data: Record<string, unknown>, where: string): num
     throw new Error(`${where}.requestTimeoutMs: expected a positive integer`);
   }
   return value;
+}
+
+/** Optional `fallbackModels`: ordered list of non-empty model names/aliases. */
+function readFallbackModels(data: Record<string, unknown>, where: string): string[] | undefined {
+  const value = data.fallbackModels;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim() === "")) {
+    throw new Error(`${where}.fallbackModels: expected an array of non-empty strings`);
+  }
+  const seen = new Set<string>();
+  const models: string[] = [];
+  for (const item of value as string[]) {
+    const model = item.trim();
+    if (seen.has(model)) continue;
+    seen.add(model);
+    models.push(model);
+  }
+  return models;
 }
 
 /** Optional `contextWindowTokens`: absent, or a positive integer number of tokens. */
@@ -101,6 +137,8 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     if (typeof data.model === "string" && data.model.length > 0) source.model = data.model;
     const timeout = readRequestTimeoutMs(data, where);
     if (timeout !== undefined) source.requestTimeoutMs = timeout;
+    const fallbacks = readFallbackModels(data, where);
+    if (fallbacks !== undefined) source.fallbackModels = fallbacks;
     const window = readContextWindowTokens(data, where);
     if (window !== undefined) source.contextWindowTokens = window;
     return source;
@@ -116,6 +154,7 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
       throw new Error(`${where}.model: expected a non-empty string`);
     }
     const timeout = readRequestTimeoutMs(data, where);
+    const fallbacks = readFallbackModels(data, where);
     const window = readContextWindowTokens(data, where);
     return {
       kind: "openai",
@@ -123,6 +162,7 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
       apiKey: data.apiKey,
       model: data.model,
       ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+      ...(fallbacks !== undefined ? { fallbackModels: fallbacks } : {}),
       ...(window !== undefined ? { contextWindowTokens: window } : {}),
     };
   }

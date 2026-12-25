@@ -136,6 +136,8 @@ export function addEvent(acc: StatsAccumulator, event: LogEvent): void {
     case "assistant":
       acc.assistantInSession += 1;
       break;
+    case "model_switch":
+      break;
     default:
       break;
   }

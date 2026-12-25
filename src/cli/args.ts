@@ -104,6 +104,8 @@ export interface CliArgs {
   modelConfig?: string;
   /** `--model`: the model this run uses, overriding the configured one. */
   model?: string;
+  /** `--fallback-models`: comma-separated fallback chain for transient failures. */
+  fallbackModels?: string[];
   /** `--mcp-config`: comma-separated stdio MCP config files, later files winning. */
   mcpConfig?: string[];
   /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
@@ -165,6 +167,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--memory-rollback",
   "--model-config",
   "--model",
+  "--fallback-models",
   "--input-format",
   "--append-system-prompt",
   "--mcp-config",
@@ -261,6 +264,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let improveBudgetTokens: number | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
+  let fallbackModels: string[] | undefined;
   let model: string | undefined;
   let mcpConfig: string[] | undefined;
   let acpCheck = false;
@@ -409,6 +413,15 @@ export function parseArgs(argv: string[]): CliArgs {
       if (value === undefined) usageError ??= "--model requires a value: a model alias or code";
       else model = value;
     }
+    else if (a === "--fallback-models") {
+      const value = optionArgv[++i];
+      const parsed = value?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
+      if (value === undefined || parsed.length === 0) {
+        usageError ??= "--fallback-models requires a comma-separated list of models";
+      } else {
+        fallbackModels = parsed;
+      }
+    }
     else if (a === "--mcp-config") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--mcp-config requires a value: a comma-separated list of files";
@@ -474,6 +487,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (cwd !== undefined) args.cwd = cwd;
   if (modelConfig !== undefined) args.modelConfig = modelConfig;
   if (model !== undefined) args.model = model;
+  if (fallbackModels !== undefined) args.fallbackModels = fallbackModels;
   if (mcpConfig !== undefined) args.mcpConfig = mcpConfig;
   if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;

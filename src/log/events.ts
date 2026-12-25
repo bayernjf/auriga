@@ -36,7 +36,16 @@ export type LogEvent = EventMeta &
         error?: string;
       }
     | { type: "compaction"; summary: string; compactedCount: number; parent?: string }
-    | { type: "usage"; usage: TokenUsage }
+    | { type: "usage"; usage: TokenUsage; model?: string }
+    | {
+        /** Fallback chain switched models (AU-90); audit row, never replayed. */
+        type: "model_switch";
+        from: string;
+        to: string;
+        reason: string;
+        /** Usage reported by the failed attempt, when the provider returned any. */
+        usage?: TokenUsage;
+      }
     | {
         /**
          * Pre-request context budget decision (design 16 §2). `actual` is
@@ -58,6 +67,8 @@ export type LogEvent = EventMeta &
         /** Approximate size of the request payload: messages plus tool schemas. */
         requestBytes: number;
         ok: boolean;
+        /** Model that answered (or was last attempted), when the adapter knows. */
+        model?: string;
         /** Flattened error, when the request failed. */
         error?: string;
       }

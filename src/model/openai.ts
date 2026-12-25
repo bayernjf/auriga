@@ -1,6 +1,18 @@
 import type { Message, TokenUsage, Tool, ToolCall } from "../types.js";
 import type { ModelAdapter } from "./adapter.js";
 import { parseUsage } from "./usage.js";
+import { describeError } from "../loop/errors.js";
+import {
+  ModelRequestError,
+  ModelTimeoutError,
+  StreamInterruptedError,
+  isRetryableFailure,
+  maxAttemptsFor,
+  retryAfterMsFromResponse,
+  retryDelayMs,
+} from "./resilience.js";
+
+export { ModelRequestError, ModelTimeoutError, StreamInterruptedError } from "./resilience.js";
 
 export interface OpenAIConfig {
   baseUrl: string;
@@ -30,21 +42,6 @@ export interface OpenAIConfig {
  * would otherwise never return.
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
-
-/**
- * An upstream reply the provider refused. The status is part of the failure,
- * not just text in the message: usage accounting reports failed calls too, and
- * parsing the number back out of a human-readable string is how it gets lost.
- */
-export class ModelRequestError extends Error {
-  readonly status: number;
-
-  constructor(status: number, detail: string) {
-    super(`model request failed: ${status} ${detail}`);
-    this.name = "ModelRequestError";
-    this.status = status;
-  }
-}
 
 interface OpenAIToolCallChunk {
   index?: number;
@@ -117,33 +114,15 @@ function parseToolCalls(list: Array<{ id?: string; function?: { name?: string; a
   });
 }
 
-/** An HTTP failure that keeps the status on the error object. */
-function httpFailure(status: number, detail: string): ModelRequestError {
-  return new ModelRequestError(status, detail);
+/** An HTTP failure that keeps the status and Retry-After on the error object. */
+function httpFailure(res: Response, detail: string): ModelRequestError {
+  const retryAfterMs = retryAfterMsFromResponse(res);
+  return new ModelRequestError(res.status, detail, retryAfterMs !== undefined ? { retryAfterMs } : {});
 }
 
 /** A 200 response whose body cannot drive a turn; still a failed call. */
 function protocolFailure(detail: string): ModelRequestError {
   return new ModelRequestError(200, detail);
-}
-
-/**
- * Rate limiting is the one upstream rejection worth waiting out here: a free or
- * shared endpoint that throttles per minute recovers on its own. 5xx is left to
- * fail fast so callers keep their "report the real status, zero tokens" contract.
- */
-function isRateLimited(status: number): boolean {
-  return status === 429;
-}
-
-/** Backoff for a transient failure: honour `Retry-After`, else exponential 2s→4s→8s→16s. */
-function backoffMs(res: Response, attempt: number): number {
-  const retryAfter = res.headers.get("retry-after");
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 60_000);
-  }
-  return Math.min(2_000 * 2 ** attempt, 30_000);
 }
 
 /** Sleep, but reject early when the caller's signal fires. */
@@ -183,30 +162,44 @@ export class OpenAIAdapter implements ModelAdapter {
     return this.usage;
   }
 
-  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
-    const deadline = this.deadline(signal);
-    this.usage = undefined;
-    try {
-      const res = await this.fetchWithRetry(
-        this.chatUrl(),
-        this.requestInit(messages, tools, false, deadline.signal),
-        deadline.signal,
-      );
-      if (!res.ok) throw httpFailure(res.status, await res.text());
-      const data = (await res.json()) as { choices?: OpenAIChoice[]; usage?: unknown };
-      const usage = parseUsage(data.usage);
-      if (usage) this.usage = usage;
-      const choice = data.choices?.[0];
-      const m = choice?.message;
-      if (!m) throw protocolFailure("model returned no message");
+  get lastModel(): string {
+    return this.config.model;
+  }
 
-      const msg: Message = { role: "assistant", content: m.content ?? "" };
-      if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
-      const toolCalls = parseToolCalls(m.tool_calls);
-      if (toolCalls.length > 0) msg.toolCalls = toolCalls;
-      return msg;
-    } catch (error) {
-      throw this.wrapFailure(error, deadline, signal);
+  async generate(messages: Message[], tools: Tool[], signal?: AbortSignal): Promise<Message> {
+    this.usage = undefined;
+    let attempts = 0;
+    for (;;) {
+      const deadline = this.deadline(signal);
+      try {
+        const res = await this.fetchImpl(
+          this.chatUrl(),
+          this.requestInit(messages, tools, false, deadline.signal),
+        );
+        if (!res.ok) throw httpFailure(res, await res.text());
+        let data: { choices?: OpenAIChoice[]; usage?: unknown };
+        try {
+          data = (await res.json()) as { choices?: OpenAIChoice[]; usage?: unknown };
+        } catch (err) {
+          throw protocolFailure(`invalid JSON response: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        const usage = parseUsage(data.usage);
+        if (usage) this.usage = usage;
+        const choice = data.choices?.[0];
+        const m = choice?.message;
+        if (!m) throw protocolFailure("model returned no message");
+
+        const msg: Message = { role: "assistant", content: m.content ?? "" };
+        if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
+        const toolCalls = parseToolCalls(m.tool_calls);
+        if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+        return msg;
+      } catch (raw) {
+        const error = this.wrapFailure(raw, deadline, signal);
+        if (!this.shouldRetry(error, attempts, signal)) throw error;
+        attempts += 1;
+        await sleepMs(retryDelayMs(error, attempts - 1), signal);
+      }
     }
   }
 
@@ -216,78 +209,132 @@ export class OpenAIAdapter implements ModelAdapter {
     onDelta: (text: string) => void,
     signal?: AbortSignal,
   ): Promise<Message> {
-    const deadline = this.deadline(signal);
     this.usage = undefined;
-    try {
-      let res = await this.fetchWithRetry(
-        this.chatUrl(),
-        this.requestInit(messages, tools, true, deadline.signal, this.streamUsage),
-        deadline.signal,
-      );
-      if (!res.ok) {
-        const detail = await res.text();
-        // The request failed before any output, so one retry is safe. A gateway
-        // that does not know `stream_options` still answers without it.
-        if (this.streamUsage && res.status === 400 && /stream_options|include_usage/i.test(detail)) {
-          this.streamUsage = false;
-          res = await this.fetchWithRetry(
-            this.chatUrl(),
-            this.requestInit(messages, tools, true, deadline.signal, false),
-            deadline.signal,
+    let attempts = 0;
+    for (;;) {
+      const deadline = this.deadline(signal);
+      let partialOutput = false;
+      try {
+        let res = await this.fetchImpl(
+          this.chatUrl(),
+          this.requestInit(messages, tools, true, deadline.signal, this.streamUsage),
+        );
+        if (!res.ok) {
+          const detail = await res.text();
+          // The request failed before any output, so one retry is safe. A gateway
+          // that does not know `stream_options` still answers without it.
+          if (this.streamUsage && res.status === 400 && /stream_options|include_usage/i.test(detail)) {
+            this.streamUsage = false;
+            res = await this.fetchImpl(
+              this.chatUrl(),
+              this.requestInit(messages, tools, true, deadline.signal, false),
+            );
+            if (!res.ok) throw httpFailure(res, await res.text());
+          } else {
+            throw httpFailure(res, detail);
+          }
+        }
+        if (!res.body) throw protocolFailure("streaming response has no body");
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let content = "";
+        let finishReason: string | undefined;
+        let doneSeen = false;
+        const acc = new Map<number, AccToolCall>();
+
+        for (;;) {
+          let chunk: ReadableStreamReadResult<Uint8Array>;
+          try {
+            chunk = await reader.read();
+          } catch (readError) {
+            const wrapped = this.wrapFailure(readError, deadline, signal);
+            if (wrapped instanceof ModelTimeoutError || (wrapped as Error).name === "AbortError") throw wrapped;
+            throw new StreamInterruptedError(
+              describeError(readError),
+              partialOutput,
+              readError,
+            );
+          }
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          let idx = buffer.indexOf("\n\n");
+          while (idx >= 0) {
+            const frame = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            this.consumeSseFrame(
+              frame,
+              (text) => {
+                if (text !== "") partialOutput = true;
+                onDelta(text);
+              },
+              (text) => {
+                content += text;
+              },
+              (reason) => {
+                finishReason = reason;
+              },
+              () => {
+                doneSeen = true;
+              },
+              () => {
+                partialOutput = true;
+              },
+              acc,
+            );
+            idx = buffer.indexOf("\n\n");
+          }
+        }
+        if (!finishReason && !doneSeen) {
+          throw new StreamInterruptedError(
+            "response ended before finish_reason or [DONE]",
+            partialOutput,
           );
-          if (!res.ok) throw httpFailure(res.status, await res.text());
-        } else {
-          throw httpFailure(res.status, detail);
         }
+
+        const toolCalls: ToolCall[] = [...acc.values()].flatMap((e) => {
+          if (!e.id || !e.name) return [];
+          let args: Record<string, unknown>;
+          try {
+            args = JSON.parse(e.args) as Record<string, unknown>;
+          } catch {
+            args = {};
+          }
+          return [{ id: e.id, name: e.name, arguments: args }];
+        });
+
+        const msg: Message = { role: "assistant", content };
+        if (finishReason) msg.finishReason = finishReason;
+        if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+        return msg;
+      } catch (raw) {
+        const error = raw instanceof StreamInterruptedError ? raw : this.wrapFailure(raw, deadline, signal);
+        // Once text/tool deltas reached the caller, replaying the request would
+        // duplicate visible output; fail explicitly instead of retrying.
+        if (!partialOutput && this.shouldRetry(error, attempts, signal)) {
+          attempts += 1;
+          await sleepMs(retryDelayMs(error, attempts - 1), signal);
+          continue;
+        }
+        throw error;
       }
-      if (!res.body) throw protocolFailure("streaming response has no body");
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let content = "";
-      let finishReason: string | undefined;
-      const acc = new Map<number, AccToolCall>();
-
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf("\n\n");
-        while (idx >= 0) {
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          this.consumeSseFrame(frame, onDelta, (text) => {
-            content += text;
-          }, (reason) => {
-            finishReason = reason;
-          }, acc);
-          idx = buffer.indexOf("\n\n");
-        }
-      }
-
-      const toolCalls: ToolCall[] = [...acc.values()].flatMap((e) => {
-        if (!e.id || !e.name) return [];
-        let args: Record<string, unknown>;
-        try {
-          args = JSON.parse(e.args) as Record<string, unknown>;
-        } catch {
-          args = {};
-        }
-        return [{ id: e.id, name: e.name, arguments: args }];
-      });
-
-      const msg: Message = { role: "assistant", content };
-      if (finishReason) msg.finishReason = finishReason;
-      if (toolCalls.length > 0) msg.toolCalls = toolCalls;
-      return msg;
-    } catch (error) {
-      throw this.wrapFailure(error, deadline, signal);
     }
   }
 
   /**
-   * Race the caller's abort against the request deadline; `expired` tells the
+   * Whether one more attempt is allowed. 429 keeps its old five-attempt budget;
+   * other transient failures get three; caller aborts never retry.
+   */
+  private shouldRetry(error: unknown, attempts: number, signal?: AbortSignal): boolean {
+    if (signal?.aborted) return false;
+    if (!isRetryableFailure(error)) return false;
+    const maxAttempts = Math.min(maxAttemptsFor(error), 5);
+    return attempts + 1 < maxAttempts;
+  }
+
+  /**
+   * Race the caller's abort against one attempt's deadline; `expired` tells the
    * two apart afterwards, since both surface as an aborted signal.
    */
   private deadline(signal?: AbortSignal): { signal?: AbortSignal; expired: () => boolean } {
@@ -300,27 +347,11 @@ export class OpenAIAdapter implements ModelAdapter {
   /** Name the deadline when it ended the request; every other failure passes through untouched. */
   private wrapFailure(error: unknown, deadline: { expired: () => boolean }, caller?: AbortSignal): unknown {
     if (!deadline.expired() || caller?.aborted) return error;
-    return new Error(`model request timed out after ${this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS}ms`, { cause: error });
+    return new ModelTimeoutError(this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, error);
   }
 
   private chatUrl(): string {
     return `${this.config.baseUrl}${this.config.chatPath ?? "/chat/completions"}`;
-  }
-
-  /**
-   * Fetch with a bounded retry on 429 rate limiting. A free or shared endpoint
-   * that throttles is not a reason to fail a turn: wait out the window and try
-   * again, up to a few times, so a run can crawl through a burst of 429s
-   * instead of dying on the first one.
-   */
-  private async fetchWithRetry(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
-    const maxAttempts = 5;
-    let res = await this.fetchImpl(url, init);
-    for (let attempt = 0; attempt < maxAttempts - 1 && isRateLimited(res.status); attempt++) {
-      await sleepMs(backoffMs(res, attempt), signal);
-      res = await this.fetchImpl(url, init);
-    }
-    return res;
   }
 
   private requestInit(
@@ -359,13 +390,19 @@ export class OpenAIAdapter implements ModelAdapter {
     onDelta: (text: string) => void,
     onContent: (text: string) => void,
     onFinish: (reason: string) => void,
+    onDone: () => void,
+    onOutput: () => void,
     acc: Map<number, AccToolCall>,
   ): void {
     for (const line of frame.split("\n")) {
       const trimmed = line.trim();
       if (!trimmed.startsWith("data:")) continue;
       const payload = trimmed.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
+      if (!payload) continue;
+      if (payload === "[DONE]") {
+        onDone();
+        continue;
+      }
       let chunk: { choices?: OpenAIChoice[]; usage?: unknown };
       try {
         chunk = JSON.parse(payload) as { choices?: OpenAIChoice[]; usage?: unknown };
@@ -377,10 +414,12 @@ export class OpenAIAdapter implements ModelAdapter {
       const choice = chunk.choices?.[0];
       const delta = choice?.delta;
       if (delta?.content) {
+        onOutput();
         onContent(delta.content);
         onDelta(delta.content);
       }
       for (const tc of delta?.tool_calls ?? []) {
+        onOutput();
         const i = tc.index ?? 0;
         const entry = acc.get(i) ?? { id: "", name: "", args: "" };
         if (tc.id) entry.id = tc.id;

@@ -176,11 +176,17 @@ function describe(event: LogEvent, toolStartedAt: Map<string, number | undefined
     }
     case "model_call": {
       const summary = `model_call ${event.ok ? "ok" : "FAILED"} ${event.elapsedMs}ms ${event.requestBytes}B${
-        !event.ok && event.error ? ` error=${clip(oneLine(event.error), 100)}` : ""
-      }`;
+        event.model ? ` model=${event.model}` : ""
+      }${!event.ok && event.error ? ` error=${clip(oneLine(event.error), 100)}` : ""}`;
       return {
         summary,
         ...(!event.ok ? { problem: `model call failed: ${clip(oneLine(event.error ?? "unknown error"), 120)}` } : {}),
+      };
+    }
+    case "model_switch": {
+      const usage = event.usage ? ` failed_attempt_usage=${event.usage.totalTokens}` : "";
+      return {
+        summary: `model_switch ${event.from} -> ${event.to} reason=${clip(oneLine(event.reason), 120)}${usage}`,
       };
     }
     case "termination": {
@@ -254,6 +260,8 @@ export function buildTrace(source: string, records: readonly TraceRecord[], corr
       case "model_call":
         modelCalls += 1;
         if (!event.ok) modelErrors += 1;
+        break;
+      case "model_switch":
         break;
       case "verify":
         if (event.exitCode !== 0) verifyFailures += 1;

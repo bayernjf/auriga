@@ -102,6 +102,7 @@ export class InMemoryEventLog implements EventLog {
         case "usage":
         case "budget":
         case "model_call":
+        case "model_switch":
         case "termination":
           break;
       }

@@ -52,6 +52,8 @@ export interface EvalRunOptions {
   /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
   lsp?: { config?: string };
   modelConfig?: string;
+  /** Forward `--fallback-models` so child runs share the same fallback chain. */
+  fallbackModels?: string[];
   /** Forward `--context-window` so each child runs the same pre-request budget. */
   contextWindow?: number;
   /** Forward `--no-budget` to keep a configured budget off in child runs. */
@@ -91,6 +93,9 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
     if (opts.lsp.config !== undefined) argv.push("--lsp-config", opts.lsp.config);
   }
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  if (opts.fallbackModels !== undefined && opts.fallbackModels.length > 0) {
+    argv.push("--fallback-models", opts.fallbackModels.join(","));
+  }
   if (opts.contextWindow !== undefined) argv.push("--context-window", String(opts.contextWindow));
   if (opts.noBudget) argv.push("--no-budget");
   if (opts.extraArgv) argv.push(...opts.extraArgv);

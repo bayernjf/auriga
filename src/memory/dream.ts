@@ -217,6 +217,7 @@ function formatEvent(e: LogEvent): string | undefined {
     case "usage":
     case "budget":
     case "model_call":
+    case "model_switch":
     case "termination":
       return undefined;
   }

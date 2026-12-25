@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
+import { FallbackModelAdapter } from "./model/fallback.js";
 import {
   ModelKitAdapter,
   flushHubUsage,
@@ -138,6 +139,8 @@ Model:
   --model-config <path>    Explicit model config file
                            Also: MODEL_HUB_URL + MODEL_HUB_TOKEN, or
                            MODEL_HUB_BASE_URL + MODEL_HUB_API_KEY + MODEL_NAME
+  --model <alias|model>    Override the configured model
+  --fallback-models <list> Comma-separated fallback chain for transient failures
 
 Output:
   --output-format <fmt>    text (default) | json; --json is an alias for json
@@ -281,21 +284,30 @@ function modelSource(args: CliArgs): ModelResolution {
   // demo without a model"): it must not silently fall through to a real
   // ~/.auriga/model.json or env credential and spend real tokens.
   if (args.mock) return { kind: "mock" };
-  const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
-  if (args.model === undefined) return resolved;
+  let resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
   // Rewriting the model of a scripted demo would only lie about which model
   // answered, so a run without real credentials is refused (design §9.4).
-  if (resolved.kind === "mock") {
-    throw new Error("--model needs a real model configuration");
+  if ((args.model !== undefined || args.fallbackModels !== undefined) && resolved.kind === "mock") {
+    throw new Error(
+      args.model !== undefined
+        ? "--model needs a real model configuration"
+        : "--fallback-models needs a real model configuration",
+    );
   }
-  return { ...resolved, model: args.model };
+  if (args.model !== undefined && resolved.kind !== "mock") resolved = { ...resolved, model: args.model };
+  if (args.fallbackModels !== undefined && resolved.kind !== "mock") {
+    resolved = { ...resolved, fallbackModels: args.fallbackModels };
+  }
+  return resolved;
 }
 
-/** One adapter for one session; `value` overrides the configured model. */
-function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
+/** One concrete adapter for a hub or direct source; no fallback wrapper yet. */
+function singleAdapterFor(
+  resolved: Exclude<ModelResolution, { kind: "mock" }>,
+  model?: string,
+): ModelAdapter {
   if (resolved.kind === "hub") {
     const kitConfig: ModelKitConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
-    const model = value ?? resolved.model;
     if (model !== undefined) kitConfig.model = model;
     if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
     const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
@@ -319,17 +331,33 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
     return new ModelKitAdapter(kitConfig);
   }
 
-  if (resolved.kind === "openai") {
-    const timeout = resolved.requestTimeoutMs;
-    return new OpenAIAdapter({
-      baseUrl: resolved.baseUrl,
-      apiKey: resolved.apiKey,
-      model: value ?? resolved.model,
-      ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
-    });
-  }
+  const timeout = resolved.requestTimeoutMs;
+  return new OpenAIAdapter({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    model: model ?? resolved.model,
+    ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+  });
+}
 
-  return new MockAdapter(demoScript());
+/** One adapter for one session; `value` overrides the configured model. */
+function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
+  if (resolved.kind === "mock") return new MockAdapter(demoScript());
+  const primaryModel = value ?? resolved.model;
+  const fallbacks = [...new Set(resolved.fallbackModels ?? [])].filter((model) => model !== primaryModel);
+  if (fallbacks.length === 0) return singleAdapterFor(resolved, primaryModel);
+  return new FallbackModelAdapter({
+    targets: [
+      {
+        label: primaryModel ?? "primary",
+        create: () => singleAdapterFor(resolved, primaryModel),
+      },
+      ...fallbacks.map((model) => ({
+        label: model,
+        create: () => singleAdapterFor(resolved, model),
+      })),
+    ],
+  });
 }
 
 /**
@@ -1011,6 +1039,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
       ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
       ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
@@ -1255,6 +1284,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.planMode ? { planMode: true } : {}),
     ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
   };
@@ -1337,6 +1367,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
   };

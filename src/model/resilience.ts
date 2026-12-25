@@ -1,0 +1,254 @@
+/**
+ * Unified model request failure classification (AU-90).
+ *
+ * The policy is deliberately one place: HTTP statuses, transport failures,
+ * timeouts and stream interruptions all map to a small set of kinds. Retry and
+ * fallback both branch on these helpers instead of re-parsing messages.
+ */
+
+export type ModelFailureKind =
+  | "rate_limit"
+  | "server"
+  | "request_timeout_http"
+  | "timeout"
+  | "connection"
+  | "stream_interrupted"
+  | "deterministic"
+  | "aborted"
+  | "unknown";
+
+export interface ModelFailureInfo {
+  kind: ModelFailureKind;
+  status?: number;
+  retryAfterMs?: number;
+  retryable: boolean;
+  fallbackEligible: boolean;
+}
+
+/** An upstream reply the provider refused; the status is part of the failure. */
+export class ModelRequestError extends Error {
+  readonly status: number;
+  readonly retryAfterMs?: number;
+
+  constructor(status: number, detail: string, options: { retryAfterMs?: number } = {}) {
+    super(`model request failed: ${status} ${detail}`);
+    this.name = "ModelRequestError";
+    this.status = status;
+    if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
+  }
+}
+
+/** Request deadline expired (not a caller abort). */
+export class ModelTimeoutError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number, cause?: unknown) {
+    super(`model request timed out after ${timeoutMs}ms`, cause === undefined ? undefined : { cause });
+    this.name = "ModelTimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * A streaming response ended or broke before its completion marker. A partial
+ * output is never returned as a successful Message.
+ */
+export class StreamInterruptedError extends Error {
+  readonly partialOutput: boolean;
+
+  constructor(detail: string, partialOutput: boolean, cause?: unknown) {
+    super(
+      `${partialOutput ? "model stream interrupted after partial output" : "model stream interrupted"}: ${detail}`,
+      cause === undefined ? undefined : { cause },
+    );
+    this.name = "StreamInterruptedError";
+    this.partialOutput = partialOutput;
+  }
+}
+
+/** One model's failure while walking a fallback chain. */
+export interface ModelAttemptFailure {
+  model: string;
+  error: unknown;
+}
+
+/**
+ * The whole fallback chain failed. `failures` keeps every original error and
+ * the message prints each one, so a fallback never hides why the primary
+ * failed.
+ */
+export class ModelFallbackError extends Error {
+  readonly failures: ModelAttemptFailure[];
+
+  constructor(failures: ModelAttemptFailure[]) {
+    const detail = failures
+      .map(({ model, error }) => `${model}: ${error instanceof Error ? error.message : String(error)}`)
+      .join("; ");
+    super(`all models failed (${detail})`, { cause: failures[0]?.error });
+    this.name = "ModelFallbackError";
+    this.failures = failures;
+  }
+}
+
+/** A human-readable reason for fallback audit rows. */
+export function failureReason(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+function retryAfterFromHeaders(headers: Headers | undefined): number | undefined {
+  const raw = headers?.get("retry-after");
+  if (!raw) return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 60_000);
+  const date = Date.parse(raw);
+  if (Number.isFinite(date)) {
+    const delta = date - Date.now();
+    if (delta > 0) return Math.min(delta, 60_000);
+  }
+  return undefined;
+}
+
+export function retryAfterMsFromResponse(res: Response): number | undefined {
+  return retryAfterFromHeaders(res.headers);
+}
+
+const TRANSIENT_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_DESTROYED",
+]);
+
+const TIMEOUT_CODES = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+function classifyStatus(status: number): ModelFailureKind {
+  if (status === 429) return "rate_limit";
+  if (status === 408) return "request_timeout_http";
+  if (status >= 500 && status <= 599) return "server";
+  return "deterministic";
+}
+
+type ErrorLike = {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  status?: unknown;
+  retryAfterMs?: unknown;
+  partialOutput?: unknown;
+  cause?: unknown;
+};
+
+/** Classify an error (including its cause chain) into the request policy. */
+export function classifyModelFailure(error: unknown): ModelFailureInfo {
+  let current: unknown = error;
+  let streamPartial: boolean | undefined;
+  let streamInterrupted = false;
+  let sawConnection = false;
+  let sawTimeout = false;
+  let firstStatus: number | undefined;
+  let retryAfterMs: number | undefined;
+
+  for (let depth = 0; depth < 8 && current !== null && current !== undefined; depth++) {
+    const item = current as ErrorLike;
+    if (current instanceof ModelTimeoutError) {
+      sawTimeout = true;
+    }
+    if (current instanceof StreamInterruptedError) {
+      streamInterrupted = true;
+      streamPartial = current.partialOutput;
+    }
+    if (current instanceof ModelRequestError) {
+      if (current.status !== 200) firstStatus ??= current.status;
+      retryAfterMs ??= current.retryAfterMs;
+    } else if (typeof item.status === "number" && item.status > 0) {
+      firstStatus ??= item.status;
+    }
+    if (typeof item.retryAfterMs === "number" && item.retryAfterMs > 0) retryAfterMs ??= item.retryAfterMs;
+    if (item.name === "TimeoutError" || /timed out after/i.test(String(item.message ?? ""))) sawTimeout = true;
+    if (item.name === "AbortError" && !sawTimeout) {
+      // Caller abort is never retried or failed over.
+      if (depth === 0) {
+        return { kind: "aborted", retryable: false, fallbackEligible: false };
+      }
+    }
+    const code = typeof item.code === "string" ? item.code : undefined;
+    if (code && TIMEOUT_CODES.has(code)) sawTimeout = true;
+    if (code && TRANSIENT_CODES.has(code)) sawConnection = true;
+    if (item.name === "TypeError" && /fetch failed|terminated/i.test(String(item.message ?? ""))) {
+      sawConnection = true;
+    }
+    if (/socket hang up|other side closed|connection reset|network error/i.test(String(item.message ?? ""))) {
+      sawConnection = true;
+    }
+    current = item.cause;
+  }
+
+  let kind: ModelFailureKind;
+  if (streamInterrupted) kind = "stream_interrupted";
+  else if (firstStatus !== undefined) kind = classifyStatus(firstStatus);
+  else if (sawTimeout) kind = "timeout";
+  else if (sawConnection) kind = "connection";
+  else if (error instanceof Error && error.name === "AbortError") kind = "aborted";
+  else kind = "unknown";
+
+  const retryable =
+    kind === "rate_limit" ||
+    kind === "server" ||
+    kind === "request_timeout_http" ||
+    kind === "timeout" ||
+    kind === "connection" ||
+    (kind === "stream_interrupted" && streamPartial === false);
+  const fallbackEligible =
+    kind === "rate_limit" ||
+    kind === "server" ||
+    kind === "request_timeout_http" ||
+    kind === "timeout" ||
+    kind === "connection" ||
+    (kind === "stream_interrupted" && streamPartial === false);
+
+  return {
+    kind,
+    ...(firstStatus !== undefined ? { status: firstStatus } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    retryable,
+    fallbackEligible,
+  };
+}
+
+export function isRetryableFailure(error: unknown): boolean {
+  return classifyModelFailure(error).retryable;
+}
+
+export function isFallbackEligible(error: unknown): boolean {
+  return classifyModelFailure(error).fallbackEligible;
+}
+
+/** 429 keeps its pre-AU-90 behavior; other transient classes retry sooner. */
+export function retryDelayMs(error: unknown, attempt: number): number {
+  const info = classifyModelFailure(error);
+  if (info.retryAfterMs !== undefined) return info.retryAfterMs;
+  if (info.kind === "rate_limit") return Math.min(2_000 * 2 ** attempt, 30_000);
+  return Math.min(250 * 2 ** attempt, 5_000);
+}
+
+/** Total attempts (first try included). 429 preserves the old budget of 5. */
+export function maxAttemptsFor(error: unknown): number {
+  return classifyModelFailure(error).kind === "rate_limit" ? 5 : 3;
+}
