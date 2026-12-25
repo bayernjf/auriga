@@ -55,6 +55,7 @@
 | [`iteration/2026-12-25-au-87.md`](iteration/2026-12-25-au-87.md) | AU-87 `auriga trace` 与持续回归：日志 sha-256 哈希链与 `sessions verify`、trace 首问题定位、`--eval-history` / `history` 噪声感知趋势、`regression` 与固定回归集、验收对照与限制 |
 | [`iteration/2026-12-25-au-85.md`](iteration/2026-12-25-au-85.md) | AU-85 Repo map：零依赖符号索引、相关性排序、token/symbol 预算、CLI/ACP/eval 接线、真实模型单次 A/B 冒烟与限制 |
 | [`iteration/2026-12-25-au-84.md`](iteration/2026-12-25-au-84.md) | AU-84 Plan mode 与 checkpoint：动态只读权限门、结构化计划、人审后分步执行、中断续跑、工作区外安全恢复与限制 |
+| [`iteration/2026-12-25-au-86.md`](iteration/2026-12-25-au-86.md) | AU-86 编辑后 LSP diagnostics：最小 LSP 客户端、TypeScript 内置 profile + `--lsp-config`、编辑后诊断事件回喂、超时/崩溃不阻断、CLI/ACP/eval 接线与限制 |
 
 ## 子目录
 
@@ -62,7 +63,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 30 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 31 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

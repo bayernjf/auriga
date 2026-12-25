@@ -123,6 +123,18 @@ are counted explicitly. The index skips generated/hidden directories and
 symlinks, and read/parse failures degrade to no map rather than failing a run.
 It is off by default and composes after AGENTS.md, memory, and host instructions.
 
+Optional post-edit LSP diagnostics: `--lsp` queries a language server after
+`write_file` / `edit_file` and feeds `[diagnostics]` system messages back to the
+model before the next request. TypeScript/JavaScript works out of the box (needs
+`typescript-language-server` on PATH or in `node_modules/.bin`; a missing server
+is skipped silently). Other languages are enabled with `--lsp-config <path>`
+(JSON `servers` array, implies `--lsp`; configured servers take precedence over
+the built-in TypeScript profile). Startup, diagnostics waits, and shutdown are
+all bounded; a crash or timeout only records an unavailable diagnostics event
+and never blocks the edit or the loop. Only paths inside the workspace are
+diagnosed (`..` and symlink escapes are refused). ACP and eval/improve children
+accept the same flags; eval reports record `settings.lsp`.
+
 Read-only planning and checkpoints are also available:
 
 ```bash

@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Opt-in post-edit LSP diagnostics (`--lsp`, `--lsp-config <path>`): after a
+  successful `write_file` or `edit_file`, a minimal LSP client asks the configured
+  server (TypeScript/JavaScript built in; other languages via config) for
+  diagnostics and feeds them back as a `[diagnostics]` system message before the
+  next model request. Timeouts and crashes never block edits or the loop; paths
+  outside the workspace are refused; CLI, ACP, eval and `--improve` children are
+  wired (AU-86).
 - Opt-in `--repo-map` injects a per-turn, relevance-ranked repository symbol
   summary with hard token/symbol ceilings (`--repo-map-tokens`,
   `--repo-map-symbols`), explicit omission counts, and best-effort fallback for

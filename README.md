@@ -150,6 +150,7 @@ npm run build
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
 - Repo map（可选）：`--repo-map` 在每轮模型请求前注入按当前目标排序的仓库符号摘要；支持 TypeScript/JavaScript、Python、Go、Rust、Java/Kotlin/C# 与 C/C++ 的常见声明。`--repo-map-tokens <n>` 控制总 token 上限（默认 2048），`--repo-map-symbols <n>` 控制符号数上限（默认 250）；超出时明确写出省略数量。索引跳过 `node_modules`、构建产物、隐藏目录与符号链接，读取失败只降级、不阻断运行。关闭时不改变原有上下文；开启后顺序固定为 base prompt → AGENTS.md → memory index → host appendix → repo map → 工具/技能清单，历史压缩仍只作用于消息历史。
+- LSP 诊断（可选）：`--lsp` 在 `write_file` / `edit_file` 成功后同步获取语言服务器诊断，并把 `[diagnostics]` 系统消息回喂模型（下一次模型请求前可见）。内置 TypeScript/JavaScript profile（需要 `typescript-language-server` 在 PATH 或工作区 `node_modules/.bin`；缺失时静默跳过，不阻断编辑）。其他语言用 `--lsp-config <path>` 配置（JSON `servers` 数组，隐含 `--lsp`；配置的 server 优先于内置 TS）。LSP 启动、诊断等待、退出均有超时；服务崩溃或超时只记录一条 `diagnostics` 事件，不阻断编辑和主循环；只诊断工作区内路径（`..` 与符号链接逃逸会被拒绝）。ACP 与 eval/improve 子进程同样支持 `--lsp` / `--lsp-config`，eval 报告记录 `settings.lsp`。
 - 计划模式（可选）：`--plan` 或交互式 `/plan` 进入只读计划模式，只放行 D0 工具与 `update_plan`，写文件和 shell 在执行前被拒绝。计划保存在 `.auriga/plans/<id>.json`，包含目标、步骤、风险、验证命令与允许修改路径；人审后执行：
 
   ```bash
