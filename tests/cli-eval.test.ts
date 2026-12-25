@@ -74,6 +74,12 @@ describe("evalChildArgv", () => {
     expect(evalRunSettings(run, {}).repoMap).toEqual({ maxTokens: 900, maxSymbols: 40 });
   });
 
+  it("forwards plan mode without changing the default argv", () => {
+    expect(evalChildArgv(base, "go", "/ws", "/logs/x.jsonl")).not.toContain("--plan");
+    expect(evalChildArgv({ ...base, planMode: true }, "go", "/ws", "/logs/x.jsonl")).toContain("--plan");
+    expect(evalRunSettings({ ...base, planMode: true }, {}).planMode).toBe(true);
+  });
+
   it("forwards the pre-request budget flags when configured", () => {
     const argv = evalChildArgv(
       { ...base, contextWindow: 128000, noBudget: true },

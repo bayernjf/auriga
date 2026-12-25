@@ -118,6 +118,14 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).repoMap).toBeUndefined();
   });
 
+  it("parses plan mode and plan/checkpoint subcommands", () => {
+    expect(parseArgs(["--plan", "goal"]).planMode).toBe(true);
+    expect(parseArgs(["goal"]).planMode).toBeUndefined();
+    expect(parseArgs(["plan", "approve", "plan-1"]).command).toBe("plan");
+    expect(parseArgs(["plan", "approve", "plan-1"]).goal).toBe("approve plan-1");
+    expect(parseArgs(["checkpoint", "restore", "cp-1", "--out", "/tmp/restore"]).command).toBe("checkpoint");
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");
