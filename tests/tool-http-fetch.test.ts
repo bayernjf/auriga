@@ -6,6 +6,7 @@ import { DangerLevelPermission } from "../src/permission/danger-level.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import type { ToolContext } from "../src/types.js";
+import { MemoryBackend } from "./helpers/memory-backend.js";
 
 /**
  * These tests hit a real local HTTP server rather than stubbing fetch: the
@@ -98,6 +99,37 @@ afterAll(async () => {
 const ctx: ToolContext = { cwd: "/tmp" };
 
 describe("http_fetch — real requests", () => {
+  it("refuses to fetch when the execution backend denies network", async () => {
+    const backend = new MemoryBackend({ capabilities: { network: "denied" } });
+    const result = await httpFetchTool.execute(
+      { url: `${base}/text`, allowPrivate: true },
+      { cwd: "/tmp", backend },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/network access is denied/);
+  });
+
+  it("refuses to fetch when the execution backend is unavailable", async () => {
+    const backend = new MemoryBackend({
+      capabilities: { available: false, unavailableReason: "sandbox unavailable on this platform" },
+    });
+    const result = await httpFetchTool.execute(
+      { url: `${base}/text`, allowPrivate: true },
+      { cwd: "/tmp", backend },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/sandbox unavailable on this platform/);
+  });
+
+  it("still fetches when the execution backend allows network", async () => {
+    const backend = new MemoryBackend({ capabilities: { network: "allowed", sandboxed: true } });
+    const result = await httpFetchTool.execute(
+      { url: `${base}/text`, allowPrivate: true },
+      { cwd: "/tmp", backend },
+    );
+    expect(result.ok).toBe(true);
+  });
+
   it("fetches a body and reports status plus content type", async () => {
     const result = await httpFetchTool.execute({ url: `${base}/text`, allowPrivate: true }, ctx);
     expect(result.ok).toBe(true);
