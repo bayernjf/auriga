@@ -106,3 +106,76 @@ describe("allowPaths grading", () => {
     expect(changesAllowed(repo, ["src/a.ts", "src/b.ts"])).toBe(true);
   });
 });
+
+describe("real case failure classification", () => {
+  /** A repo with a committed src/a.ts and tests/x.test.ts, plus a clean clone to grade. */
+  function makeRepo(): { repo: string; setDir: string; clone: () => string } {
+    const repo = makeDir();
+    const git = (args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+    git(["init", "-q"]);
+    git(["config", "user.email", "test@example.com"]);
+    git(["config", "user.name", "test"]);
+    mkdirSync(join(repo, "src"));
+    mkdirSync(join(repo, "tests"));
+    writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n", "utf8");
+    writeFileSync(join(repo, "tests", "x.test.ts"), "export const t = 1;\n", "utf8");
+    git(["add", "."]);
+    git(["commit", "-q", "-m", "init"]);
+
+    const setDir = makeDir("auriga-real-set-");
+    const caseDir = join(setDir, "x");
+    mkdirSync(caseDir);
+    writeFileSync(
+      join(caseDir, "case.json"),
+      JSON.stringify({
+        name: "x",
+        goal: "fix the bug",
+        baseCommit: "HEAD",
+        testFile: "tests/x.test.ts",
+        timeoutSec: 10,
+        allowPaths: ["src/a.ts"],
+      }),
+      "utf8",
+    );
+    const clone = (): string => {
+      const ws = makeDir("auriga-real-ws-");
+      execFileSync("git", ["clone", "-q", repo, ws], { stdio: "ignore" });
+      return ws;
+    };
+    return { repo, setDir, clone };
+  }
+
+  const ctx = (workspace: string) => ({
+    term: { reason: "completed" as const, turns: 1, lastOutput: "" },
+    events: [],
+    workspace,
+  });
+
+  it("names a change outside allowPaths", async () => {
+    const { repo, setDir, clone } = makeRepo();
+    const [c] = loadRealEvalSet(setDir, repo);
+    const ws = clone();
+    writeFileSync(join(ws, "src", "b.ts"), "export const b = 1;\n", "utf8");
+    expect(await c!.check(ctx(ws))).toEqual({
+      passed: false,
+      reason: "changed paths outside allowPaths: src/b.ts",
+    });
+  });
+
+  it("tells an untouched workspace apart from a wrong fix", async () => {
+    const { repo, setDir, clone } = makeRepo();
+    const [c] = loadRealEvalSet(setDir, repo);
+
+    // Nothing changed: the hidden test cannot pass, and the report must say the
+    // agent never touched the repo rather than blaming its fix.
+    const untouched = await c!.check(ctx(clone()));
+    expect(untouched).toMatchObject({ passed: false });
+    expect((untouched as { reason: string }).reason).toContain("no changes in the workspace");
+
+    // An allowed change whose hidden test still fails: this clone has no vitest
+    // binary, so the grader's own test run cannot succeed.
+    const ws = clone();
+    writeFileSync(join(ws, "src", "a.ts"), "export const a = 2;\n", "utf8");
+    expect(await c!.check(ctx(ws))).toEqual({ passed: false, reason: "hidden test failed: tests/x.test.ts" });
+  });
+});

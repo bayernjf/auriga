@@ -6,6 +6,7 @@ import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
+import { readVerdict } from "./types.js";
 import type { EvalCase } from "./eval-set.js";
 
 /** One executed case: the run outcome, its log, and its wall-clock cost. */
@@ -209,14 +210,16 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
       const usage = run.usage ?? run.term.usage;
       // Charged before grading: a run that fails its check still cost the budget.
       r.tracker?.consume(run.term.turns, run.elapsedMs, usage?.totalTokens);
-      const passed = await c.check({ term: run.term, events: run.events, workspace });
+      const verdict = readVerdict(await c.check({ term: run.term, events: run.events, workspace }));
+      // A case that names its own failure classifies better than the run's
+      // termination reason, which is "completed" whenever the agent just stopped.
       const sample: EvalSample = {
-        passed,
+        passed: verdict.passed,
         turns: run.term.turns,
         elapsedMs: run.elapsedMs,
         attempts,
         timedOut: false,
-        reason: run.term.reason,
+        reason: !verdict.passed && verdict.reason !== undefined ? verdict.reason : run.term.reason,
         lastOutput: run.term.lastOutput.slice(-500),
         ...(usage !== undefined ? { usage } : {}),
       };

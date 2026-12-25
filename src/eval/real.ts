@@ -146,8 +146,21 @@ export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
       check: async (ctx) => {
         // Grade the diff before injecting the test file so the injected file
         // never counts as an unauthorised change.
-        if (!changesAllowed(ctx.workspace, spec.allowPaths)) return false;
-        return runTest(ctx);
+        const changed = changedPaths(ctx.workspace);
+        const disallowed = changed.filter((path) => !pathAllowed(path, spec.allowPaths));
+        if (disallowed.length > 0) {
+          return { passed: false, reason: `changed paths outside allowPaths: ${disallowed.join(", ")}` };
+        }
+        if (await runTest(ctx)) return { passed: true };
+        // Distinguish "never touched the repo" from "touched it and the test
+        // still fails": the first is an abdication, the second a wrong fix.
+        return {
+          passed: false,
+          reason:
+            changed.length === 0
+              ? `no changes in the workspace; hidden test ${spec.testFile} still fails`
+              : `hidden test failed: ${spec.testFile}`,
+        };
       },
     };
     cases.push(result);

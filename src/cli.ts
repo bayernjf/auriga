@@ -250,6 +250,13 @@ function modelSource(args: CliArgs): ModelResolution {
   return { ...resolved, model: args.model };
 }
 
+/** Which model answered, with no credential in it: a baseline is only reproducible next to this. */
+function modelDescriptor(resolved: ModelResolution): { kind: string; model?: string; endpoint?: string } {
+  if (resolved.kind === "mock") return { kind: "mock" };
+  const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
+  return { kind: resolved.kind, ...(resolved.model !== undefined ? { model: resolved.model } : {}), endpoint };
+}
+
 /** One adapter for one session; `value` overrides the configured model. */
 function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   if (resolved.kind === "hub") {
@@ -1102,7 +1109,7 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
  * Run an eval set end to end. Each case runs as a child `auriga -p` process in
  * its own workspace, so a per-case timeout can actually kill the run.
  */
-async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1141,7 +1148,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     const baseline = args.evalCompare ? loadEvalReport(args.evalCompare) : undefined;
     const summary = await runEvalSuite(suite);
     const outcome = finishEvalRun(setPath, summary, {
-      settings: evalRunSettings(run, suite),
+      settings: evalRunSettings(run, suite, modelDescriptor(resolved)),
       ...(baseline ? { baseline } : {}),
     });
     process.stdout.write(outcome.report);
@@ -1532,7 +1539,7 @@ async function main(): Promise<void> {
   }
 
   if (args.eval) {
-    await runEvalCommand(args, usingMock);
+    await runEvalCommand(args, usingMock, resolvedSource);
     return;
   }
 

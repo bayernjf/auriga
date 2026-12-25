@@ -162,6 +162,13 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
   };
 }
 
+/** Which model answered a run; never carries a credential. */
+export interface EvalModelDescriptor {
+  kind: string;
+  model?: string;
+  endpoint?: string;
+}
+
 /** How a run was configured; a baseline is only reproducible next to its settings. */
 export interface EvalRunSettings {
   maxTurns: number;
@@ -171,6 +178,7 @@ export interface EvalRunSettings {
   runs: number;
   timeoutMs?: number;
   compress?: number;
+  model?: EvalModelDescriptor;
 }
 
 /** One case on one side of a comparison. */
@@ -266,6 +274,7 @@ export function formatEvalReport(
 export function evalRunSettings(
   run: EvalRunOptions,
   suite: { caseTimeoutMs?: number; retries?: number; runs?: number },
+  model?: EvalModelDescriptor,
 ): EvalRunSettings {
   return {
     maxTurns: run.maxTurns,
@@ -274,6 +283,7 @@ export function evalRunSettings(
     runs: suite.runs ?? 1,
     ...(suite.caseTimeoutMs !== undefined ? { timeoutMs: suite.caseTimeoutMs } : {}),
     ...(run.compress !== undefined ? { compress: run.compress } : {}),
+    ...(model !== undefined ? { model } : {}),
   };
 }
 
