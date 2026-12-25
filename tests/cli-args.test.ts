@@ -31,6 +31,11 @@ describe("parseArgs", () => {
     expect(args.cwd).toBeUndefined();
   });
 
+  it("parses an explicit read-only danger level of zero", () => {
+    expect(parseArgs(["--danger-level", "0", "goal"]).dangerLevel).toBe(0);
+    expect(parseArgs(["--danger-level", "3", "goal"]).dangerLevel).toBe(3);
+  });
+
   it("parses --version", () => {
     expect(parseArgs(["--version"]).version).toBe(true);
     expect(parseArgs(["goal"]).version).toBe(false);

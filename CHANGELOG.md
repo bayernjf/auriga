@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `--danger-level 0` is now parsed as read-only D0 instead of falling back to
+  D3; the previous positive-integer parser silently enabled writes and shell
+  execution for an explicitly read-only invocation.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added

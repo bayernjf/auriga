@@ -343,7 +343,10 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--continue") continueLast = true;
     else if (a === "--skills") skillDirs = (optionArgv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    else if (a === "--danger-level") { const v = parseIntArg(optionArgv[++i], 3); dangerLevel = Math.min(3, Math.max(0, Math.floor(v))); }
+    else if (a === "--danger-level") {
+      const value = Number(optionArgv[++i]);
+      dangerLevel = Number.isInteger(value) && value >= 0 && value <= 3 ? value : 3;
+    }
     else if (a === "--dangerously-skip-permissions") skipPermissions = true;
     else if (a === "--permission-mode") {
       const value = optionArgv[++i];
