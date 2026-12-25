@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `run_shell` accepts an optional `timeoutMs` (1–600000ms, default 30000ms).
+
+### Fixed
+
+- Shell commands, `--verify`, and eval children now run in a dedicated process
+  group on POSIX; timeout/cancel terminates descendants instead of only the
+  direct child. Shell and eval stderr capture is bounded, and ordinary eval runs
+  default to a 10-minute per-case timeout (AU-83).
+- `--sandbox workspace` now fails closed on unsupported platforms instead of
+  silently running without isolation (AU-83).
+
 ## [0.4.0] - 2026-12-25
 
 ### Added
