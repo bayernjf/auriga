@@ -50,6 +50,8 @@ export interface CliArgs {
   evalCompare?: string;
   /** `--eval-memory-ab <dir>`: run the memory A/B set (with vs without memory). */
   evalMemoryAb?: string;
+  /** `--eval-history <path>`: append this run to the regression history index (JSONL). */
+  evalHistory?: string;
   strategy?: string;
   compress?: number;
   /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
@@ -81,6 +83,14 @@ export interface CliArgs {
   memoryRollback?: string;
   /** `--strategy-rollback <version>`: restore a strategy file to an earlier version. */
   strategyRollback?: string;
+  /** `--improve-budget-runs`: max eval runs per A/B side (default 20). */
+  improveBudgetRuns?: number;
+  /** `--improve-budget-turns`: max turns in a single run (default 50). */
+  improveBudgetTurns?: number;
+  /** `--improve-budget-time`: max accumulated wall clock per side, in ms (default 300000). */
+  improveBudgetTime?: number;
+  /** `--improve-budget-tokens`: max accumulated tokens per side; only reported usage counts. */
+  improveBudgetTokens?: number;
   cwd?: string;
   modelConfig?: string;
   /** `--model`: the model this run uses, overriding the configured one. */
@@ -104,8 +114,8 @@ const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
 export type InputFormat = "text" | "stream-json";
 const INPUT_FORMATS: readonly InputFormat[] = ["text", "stream-json"];
 
-export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats";
-const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats"];
+export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats" | "trace" | "sessions" | "history" | "regression";
+const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats", "trace", "sessions", "history", "regression"];
 
 /** Flags that consume the next token, so a value is never mistaken for a subcommand. */
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -123,9 +133,14 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-link",
   "--eval-out",
   "--eval-compare",
+  "--eval-history",
   "--eval-memory-ab",
   "--strategy",
   "--strategy-rollback",
+  "--improve-budget-runs",
+  "--improve-budget-turns",
+  "--improve-budget-time",
+  "--improve-budget-tokens",
   "--compress",
   "--context-window",
   "--skills",
@@ -201,6 +216,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalOut: string | undefined;
   let evalCompare: string | undefined;
   let evalMemoryAb: string | undefined;
+  let evalHistory: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
   let since: string | undefined;
@@ -222,6 +238,10 @@ export function parseArgs(argv: string[]): CliArgs {
   let apply: string | undefined;
   let memoryRollback: string | undefined;
   let strategyRollback: string | undefined;
+  let improveBudgetRuns: number | undefined;
+  let improveBudgetTurns: number | undefined;
+  let improveBudgetTime: number | undefined;
+  let improveBudgetTokens: number | undefined;
   let cwd: string | undefined;
   let modelConfig: string | undefined;
   let model: string | undefined;
@@ -282,7 +302,20 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-out") evalOut = optionArgv[++i];
     else if (a === "--eval-compare") evalCompare = optionArgv[++i];
     else if (a === "--eval-memory-ab") evalMemoryAb = optionArgv[++i];
+    else if (a === "--eval-history") evalHistory = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
+    else if (a === "--improve-budget-runs" || a === "--improve-budget-turns" || a === "--improve-budget-time" || a === "--improve-budget-tokens") {
+      // A budget flag that is silently ignored would weaken the hard stop, so a
+      // bad value is a usage error instead of a fallback to the default.
+      const raw = optionArgv[++i];
+      const value = Number(raw);
+      if (raw === undefined) usageError ??= `${a} requires a value: a positive integer`;
+      else if (!Number.isInteger(value) || value < 1) usageError ??= `${a}: expected a positive integer, got "${raw}"`;
+      else if (a === "--improve-budget-runs") improveBudgetRuns = value;
+      else if (a === "--improve-budget-turns") improveBudgetTurns = value;
+      else if (a === "--improve-budget-time") improveBudgetTime = value;
+      else improveBudgetTokens = value;
+    }
     else if (a === "--strategy-rollback") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--strategy-rollback requires a value: a strategy version number";
@@ -368,8 +401,13 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalOut !== undefined) args.evalOut = evalOut;
   if (evalCompare !== undefined) args.evalCompare = evalCompare;
   if (evalMemoryAb !== undefined) args.evalMemoryAb = evalMemoryAb;
+  if (evalHistory !== undefined) args.evalHistory = evalHistory;
   if (strategy !== undefined) args.strategy = strategy;
   if (strategyRollback !== undefined) args.strategyRollback = strategyRollback;
+  if (improveBudgetRuns !== undefined) args.improveBudgetRuns = improveBudgetRuns;
+  if (improveBudgetTurns !== undefined) args.improveBudgetTurns = improveBudgetTurns;
+  if (improveBudgetTime !== undefined) args.improveBudgetTime = improveBudgetTime;
+  if (improveBudgetTokens !== undefined) args.improveBudgetTokens = improveBudgetTokens;
   if (compress !== undefined) args.compress = compress;
   if (since !== undefined) args.since = since;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;

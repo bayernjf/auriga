@@ -6,6 +6,49 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+### Added
+
+- `run_shell` accepts an optional `timeoutMs` (1–600000ms, default 30000ms).
+- Session logs are chained with SHA-256 (`prevHash`/`hash` on each event);
+  `auriga sessions verify [<id|last|path>]` recomputes the chain and names the
+  line of a truncated, edited or removed event, exiting 1 on any issue. Logs
+  written before hash chains are still readable and reported as unchained
+  (AU-87).
+- `auriga trace <session>` (id, `last`, or a log file) prints a session
+  timeline and calls out the first problem of the run (failed model call,
+  tool error, failed verify, budget abort, length finish, non-completed
+  termination); `--json` emits the `TraceReport` (version 1) for tools
+  (AU-87).
+- `--eval-history <path>` appends each finished eval run to a JSONL history
+  index and prints its noise-aware verdict against the previous entry;
+  `auriga history [<file>] [--json]` shows the trend table, and
+  `auriga regression [<manifest>]` runs the fixed regression set in
+  `evals/regression.json` (`auriga-hard` and `real`) and records history
+  (AU-87).
+- `--improve-budget-runs`, `--improve-budget-turns`, `--improve-budget-time` and
+  `--improve-budget-tokens` make the A/B budget configurable, with a total token
+  ceiling on reported usage and a pre-flight review that refuses a plan which
+  cannot fit before the first model call (AU-92).
+- `--improve --eval-set` accepts a real-eval directory, which implies its repo.
+- An eval case's `check` may return `{ passed, reason }`, so a real case names a
+  change outside `allowPaths`, an untouched workspace or a failing hidden test
+  instead of repeating the run's termination reason; eval reports record which
+  model answered, without any credential (AU-92).
+
+### Fixed
+
+- Shell commands, `--verify`, and eval children now run in a dedicated process
+  group on POSIX; timeout/cancel terminates descendants instead of only the
+  direct child. Shell and eval stderr capture is bounded, and ordinary eval runs
+  default to a 10-minute per-case timeout (AU-83).
+- `--sandbox workspace` now fails closed on unsupported platforms instead of
+  silently running without isolation (AU-83).
+- Eval budgets now charge a run's reported tokens before grading and charge a
+  timed-out case for the wall clock it burned; a run that rejects on abort is
+  recorded as a timeout instead of an infrastructure error (AU-92).
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

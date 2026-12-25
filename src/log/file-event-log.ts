@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { InMemoryEventLog, stampEvent } from "./event-log.js";
 import type { EventLog, PendingEffect } from "./event-log.js";
 import type { LogEvent } from "./events.js";
+import { GENESIS_HASH, chainEvents, sealEvent } from "./hash-chain.js";
 import type { Message } from "../types.js";
 
 /**
@@ -46,10 +47,15 @@ export class FileEventLog implements EventLog {
   }
 
   append(event: LogEvent): void {
-    // The file and the memory mirror must hold the same event, time stamp included.
+    // The file and the memory mirror must hold the same event, time stamp and
+    // chain fields included. A log written before hash chains existed starts a
+    // fresh chain from genesis on its first new append.
     const stored = stampEvent(event);
-    this.memory.appendRecorded(stored);
-    appendFileSync(this.path, `${JSON.stringify(stored)}\n`);
+    const last = this.memory.events[this.memory.events.length - 1];
+    const prev = typeof last?.hash === "string" ? last.hash : GENESIS_HASH;
+    const sealed = sealEvent(stored, prev);
+    this.memory.appendRecorded(sealed);
+    appendFileSync(this.path, `${JSON.stringify(sealed)}\n`);
   }
 
   replayMessages(): Message[] {
@@ -79,9 +85,18 @@ export class FileEventLog implements EventLog {
     return child;
   }
 
-  /** Atomically rewrite the file via a temp file + rename (crash-safe). */
+  /**
+   * Atomically rewrite the file via a temp file + rename (crash-safe). The
+   * events are re-chained from genesis so the rewritten file verifies on its
+   * own, and the memory mirror is rebuilt from the sealed events so a later
+   * append continues the chain that is actually on disk.
+   */
   private writeAll(): void {
-    const lines = this.memory.events.map((e) => JSON.stringify(e));
+    const sealed = chainEvents(this.memory.events);
+    const reborn = new InMemoryEventLog();
+    for (const e of sealed) reborn.appendRecorded(e);
+    this.memory = reborn;
+    const lines = sealed.map((e) => JSON.stringify(e));
     const content = lines.length ? `${lines.join("\n")}\n` : "";
     const tmp = `${this.path}.${randomUUID()}.tmp`;
     try {

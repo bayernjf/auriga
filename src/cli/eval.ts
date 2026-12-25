@@ -18,6 +18,15 @@ import { addUsage } from "../model/usage.js";
 import { formatJudgement, judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
 import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
+import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
+import type { ModelResolution } from "../model/config.js";
+
+/** Safety net for eval cases that do not specify their own timeout. */
+export const DEFAULT_EVAL_CASE_TIMEOUT_MS = 600_000;
+
+export function resolveEvalCaseTimeout(value: number | undefined): number {
+  return value ?? DEFAULT_EVAL_CASE_TIMEOUT_MS;
+}
 
 /**
  * `auriga --eval` — run an eval set against a real model and report pass rate
@@ -126,18 +135,19 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
     const started = Date.now();
     const child = spawn(opts.nodeBin ?? process.execPath, evalChildArgv(opts, goal, workspace, logFile), {
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
       // The child is still a normal CLI session, but its spend belongs to the
       // eval feature, not to interactive chat.
       env: { ...process.env, AURIGA_USAGE_FEATURE: "eval" },
     });
-    let stderr = "";
+    const stderr = new BoundedTextBuffer();
     child.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString();
+      stderr.append(d.toString());
     });
     child.stdout.on("data", () => undefined); // drain so the child never blocks on a full pipe
 
     const kill = (): void => {
-      child.kill("SIGKILL");
+      terminateProcessTree(child, "SIGKILL");
     };
     if (signal) {
       if (signal.aborted) kill();
@@ -149,8 +159,22 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
     });
     if (signal) signal.removeEventListener("abort", kill);
 
-    return readChildRun(logFile, Date.now() - started, exitCode, stderr);
+    return readChildRun(logFile, Date.now() - started, exitCode, stderr.toString());
   };
+}
+
+/** Which model answered a run; never carries a credential. */
+export interface EvalModelDescriptor {
+  kind: string;
+  model?: string;
+  endpoint?: string;
+}
+
+/** Model identity for reports and the history index; never carries a credential. */
+export function modelDescriptor(resolved: ModelResolution): EvalModelDescriptor {
+  if (resolved.kind === "mock") return { kind: "mock" };
+  const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
+  return { kind: resolved.kind, ...(resolved.model !== undefined ? { model: resolved.model } : {}), endpoint };
 }
 
 /** How a run was configured; a baseline is only reproducible next to its settings. */
@@ -162,6 +186,7 @@ export interface EvalRunSettings {
   runs: number;
   timeoutMs?: number;
   compress?: number;
+  model?: EvalModelDescriptor;
 }
 
 /** One case on one side of a comparison. */
@@ -257,6 +282,7 @@ export function formatEvalReport(
 export function evalRunSettings(
   run: EvalRunOptions,
   suite: { caseTimeoutMs?: number; retries?: number; runs?: number },
+  model?: EvalModelDescriptor,
 ): EvalRunSettings {
   return {
     maxTurns: run.maxTurns,
@@ -265,6 +291,7 @@ export function evalRunSettings(
     runs: suite.runs ?? 1,
     ...(suite.caseTimeoutMs !== undefined ? { timeoutMs: suite.caseTimeoutMs } : {}),
     ...(run.compress !== undefined ? { compress: run.compress } : {}),
+    ...(model !== undefined ? { model } : {}),
   };
 }
 
@@ -515,11 +542,12 @@ export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSum
   const isRealDir = statSync(options.setPath).isDirectory();
   const repoPath = options.repo ?? (isRealDir ? process.cwd() : undefined);
   const cases = isRealDir ? loadRealEvalSet(options.setPath, repoPath!) : loadEvalSet(options.setPath);
+  const caseTimeoutMs = resolveEvalCaseTimeout(options.caseTimeoutMs);
   const suiteOptions: Parameters<typeof runEvalSet>[2] = {
     ...(repoPath !== undefined
       ? { repo: { path: repoPath, ...(options.linkDirs ? { linkDirs: options.linkDirs } : {}) } }
       : {}),
-    ...(options.caseTimeoutMs !== undefined ? { caseTimeoutMs: options.caseTimeoutMs } : {}),
+    caseTimeoutMs,
     ...(options.retries !== undefined ? { retries: options.retries } : {}),
     ...(options.runs !== undefined ? { runs: options.runs } : {}),
     ...(options.onProgress !== undefined

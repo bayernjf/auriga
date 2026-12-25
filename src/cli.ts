@@ -24,11 +24,12 @@ import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message, Termination } from "./types.js";
-import type { RunCase } from "./eval/runner.js";
+import type { EvalSummary, RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
+import { loadRealEvalSet } from "./eval/real.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
-import { BudgetExceeded, type ImprovementBudget } from "./improvement/budget.js";
+import { BudgetExceeded, reviewBudgetPlan, type ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
 import { loadPromptFile, savePromptFile, writePromptVariant } from "./improvement/prompt-store.js";
 import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store.js";
@@ -42,6 +43,8 @@ import {
   finishEvalRun,
   formatEvalComparison,
   loadEvalReport,
+  modelDescriptor,
+  resolveEvalCaseTimeout,
   runEvalSuite,
   writeEvalReport,
 } from "./cli/eval.js";
@@ -53,6 +56,11 @@ import { renderMemoryIndex } from "./memory/index-render.js";
 import { applyDream, proposeDream, type DreamReviewer } from "./memory/dream.js";
 import { listSnapshots, rollbackToSnapshot } from "./memory/versions.js";
 import { formatMemoryAbReport, formatMemoryAbSummary, loadMemoryAbSet, runMemoryAb } from "./eval/memory-ab.js";
+import { runTraceCommand } from "./cli/trace.js";
+import { runSessionsCommand } from "./cli/sessions.js";
+import { runHistoryCommand } from "./cli/history.js";
+import { runRegressionCommand } from "./cli/regression.js";
+import { appendHistoryEntry, compareHistoryEntries, gitHead, historyEntryFromSummary, previousEntryFor, readHistory } from "./eval/history.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -96,6 +104,10 @@ Usage:
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
   auriga stats [--since 7d] [--json] [--cwd <dir>]
+  auriga trace <session-id | last | path> [--json]
+  auriga sessions verify [<session-id | last | path>] [--json]
+  auriga history [<history-file>] [--json]
+  auriga regression [<manifest>] [options]
   auriga update
 
 Run:
@@ -142,9 +154,13 @@ Context and improvement:
                            --eval-link, --eval-timeout, --eval-retries and
                            --eval-runs apply here too; logs in --log-dir
                            (default: .auriga/improve-logs)
-  --eval-set <path>        Eval cases for --improve
+  --eval-set <path>        Eval cases for --improve (JSON set or real-eval directory)
   --strategy <path>        Strategy JSON for --improve
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
+  --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
+  --improve-budget-turns <n>   Max turns in one run (default: 50)
+  --improve-budget-time <ms>   Max accumulated wall clock per side (default: 300000)
+  --improve-budget-tokens <n>  Max accumulated tokens per side (reported usage only)
   --dream                  Review run logs into semantic memory (propose → adopt)
   --log-dir <dir>          Batch logs for --dream --out
   --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
@@ -155,11 +171,12 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
   --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
-  --eval-timeout <ms>      Per-case wall-clock cap (default: none)
+  --eval-timeout <ms>      Per-case wall-clock cap (default: 600000)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
   --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
+  --eval-history <path>    Append this run to the regression history index (JSONL)
   --eval-memory-ab <dir>   Run a memory A/B set (with vs without memory, misuse rate)
 
 Help:
@@ -173,6 +190,18 @@ Stats:
   stats                    Aggregate sessions in ~/.auriga/sessions
   --since <window>         Only sessions newer than 7d / 24h / 30m / YYYY-MM-DD
   --json                   Machine-readable StatsReport (version 1)
+
+Trace and log integrity:
+  trace <session>          Timeline of one session (id, "last", or a log file)
+                           with the first problem of the run called out
+  trace --json             TraceReport (version 1) for tools and scripts
+  sessions verify [<t>]    Recompute session log hash chains; one target, or all
+                           stored sessions; exits 1 when a log was cut or edited
+  history [<file>]         Trend table over the eval history index
+                           (default .auriga/eval-history.jsonl)
+  regression [<manifest>]  Run the fixed regression set (default
+                           evals/regression.json), record history and judge
+                           each suite against its previous entry
 
 Auth:
   auth login               Browser login through model-hub (loopback + PKCE);
@@ -188,6 +217,8 @@ Examples:
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
   auriga --eval evals/hard.json --eval-out .auriga/baseline.json
+  auriga trace last
+  auriga sessions verify
   auriga --eval evals/hard.json --eval-compare .auriga/baseline.json
   auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json
 
@@ -764,11 +795,21 @@ function contentForDiff(cwd: string, path: string): string | undefined {
   }
 }
 
-const IMPROVE_BUDGET: ImprovementBudget = {
+const DEFAULT_IMPROVE_BUDGET: ImprovementBudget = {
   maxRuns: 20,
   maxTurnsPerRun: 50,
   maxTotalElapsedMs: 5 * 60 * 1000,
 };
+
+/** Per-side hard budget for the A/B, overridable from the command line. */
+function resolveImproveBudget(args: CliArgs): ImprovementBudget {
+  return {
+    maxRuns: args.improveBudgetRuns ?? DEFAULT_IMPROVE_BUDGET.maxRuns,
+    maxTurnsPerRun: args.improveBudgetTurns ?? DEFAULT_IMPROVE_BUDGET.maxTurnsPerRun,
+    maxTotalElapsedMs: args.improveBudgetTime ?? DEFAULT_IMPROVE_BUDGET.maxTotalElapsedMs,
+    ...(args.improveBudgetTokens !== undefined ? { maxTotalTokens: args.improveBudgetTokens } : {}),
+  };
+}
 
 /**
  * The improvement loop (ADR-0008 step ②–⑥) on the `--eval` runner: every A/B
@@ -793,7 +834,43 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   }
   // The gate is a person (ADR-0008). Without a terminal to answer in, the loop
   // would spend the whole A/B budget and then die on the closed prompt, so
-  // refuse before the first model call instead.
+  // refuse before the first model call instead. Checked after the budget
+  // review: a plan that cannot fit is worth reporting even without a terminal.
+  const prompt = loadPromptFile(args.promptFile);
+  // A real-eval directory needs the repo it checks out from; a JSON set does not.
+  const isRealDir = args.evalSet !== undefined && existsSync(args.evalSet) && statSync(args.evalSet).isDirectory();
+  const cases = args.evalSet === undefined
+    ? getBaselineEvalSet()
+    : isRealDir
+      ? loadRealEvalSet(args.evalSet, args.evalRepo ?? process.cwd())
+      : loadEvalSet(args.evalSet);
+  const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
+
+  // Review the budget before the first model call: an A/B that cannot fit is
+  // refused now, not after the proposal and half a side have already been paid.
+  const budget = resolveImproveBudget(args);
+  const samples = args.evalRuns ?? 1;
+  const suiteCaseTimeoutMs = resolveEvalCaseTimeout(args.evalTimeout);
+  const worstCaseMs = cases.reduce((sum, c) => sum + (c.timeoutMs ?? suiteCaseTimeoutMs), 0) * samples;
+  const planProblems = reviewBudgetPlan(budget, {
+    runs: cases.length * samples,
+    childMaxTurns: args.maxTurns,
+    worstCaseMs,
+  });
+  const blocking = planProblems.filter((p) => p.blocking);
+  if (blocking.length > 0) {
+    for (const problem of blocking) process.stderr.write(`[improve] budget too small: ${problem.message}\n`);
+    process.stderr.write("[improve] nothing was spent; no proposal was generated and the prompt is unchanged.\n");
+    process.exitCode = 2;
+    return;
+  }
+  for (const problem of planProblems) process.stderr.write(`[improve] budget warning: ${problem.message}\n`);
+  process.stderr.write(
+    `[improve] budget per side: runs ${budget.maxRuns}, turns/run ${budget.maxTurnsPerRun}, time ${budget.maxTotalElapsedMs}ms` +
+      `${budget.maxTotalTokens !== undefined ? `, tokens ${budget.maxTotalTokens}` : ""}; ` +
+      `plan: ${cases.length} cases × ${samples} sample(s) = ${cases.length * samples} runs\n`,
+  );
+
   if (!process.stdin.isTTY) {
     process.stderr.write(
       "--improve needs an interactive terminal: a person approves the proposal after the A/B.\n" +
@@ -803,9 +880,6 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
     return;
   }
 
-  const prompt = loadPromptFile(args.promptFile);
-  const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
-  const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
   // Absolute: every child runs with -C <its own workspace>, so a relative log
   // dir would make each child write its event log somewhere else than the place
   // this process reads it back from.
@@ -842,8 +916,12 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   };
 
   const suite: ImprovementSuiteOptions = {
-    ...(args.evalRepo !== undefined ? { repo: { path: args.evalRepo, ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } } : {}),
-    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    // A real-eval case only means something inside a worktree of its repo, so
+    // the directory form implies the repo even without --eval-repo.
+    ...(args.evalRepo !== undefined || isRealDir
+      ? { repo: { path: args.evalRepo ?? process.cwd(), ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } }
+      : {}),
+    caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onResult: (r) =>
@@ -871,7 +949,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       cases,
       makeRun,
       reviewer: interactiveReviewer(ask),
-      budget: IMPROVE_BUDGET,
+      budget,
       suite,
     });
 
@@ -1049,7 +1127,7 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
  * Run an eval set end to end. Each case runs as a child `auriga -p` process in
  * its own workspace, so a per-case timeout can actually kill the run.
  */
-async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1078,7 +1156,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     run,
     ...(args.evalRepo !== undefined ? { repo: args.evalRepo } : {}),
     ...(args.evalLinkDirs !== undefined ? { linkDirs: args.evalLinkDirs } : {}),
-    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onProgress: (line: string) => process.stderr.write(`${line}\n`),
@@ -1088,7 +1166,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     const baseline = args.evalCompare ? loadEvalReport(args.evalCompare) : undefined;
     const summary = await runEvalSuite(suite);
     const outcome = finishEvalRun(setPath, summary, {
-      settings: evalRunSettings(run, suite),
+      settings: evalRunSettings(run, suite, modelDescriptor(resolved)),
       ...(baseline ? { baseline } : {}),
     });
     process.stdout.write(outcome.report);
@@ -1096,9 +1174,39 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     process.exitCode = outcome.exitCode;
     // Last, so a path that cannot be written never costs the stdout report.
     if (args.evalOut) writeEvalReport(args.evalOut, outcome.report);
+    if (args.evalHistory) recordEvalHistory(args, setPath, summary, resolved);
   } catch (err) {
     process.stderr.write(`[eval] ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;
+  }
+}
+
+/** Append the finished run to the regression history index and report its verdict against the previous entry. */
+function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary, resolved: ModelResolution): void {
+  const historyPath = args.evalHistory!;
+  try {
+    const previous = previousEntryFor(readHistory(historyPath), setPath);
+    const commit = gitHead(args.cwd ?? process.cwd());
+    const entry = historyEntryFromSummary(summary, {
+      set: setPath,
+      auriga: AURIGA_VERSION,
+      ...(commit !== undefined ? { commit } : {}),
+      model: modelDescriptor(resolved),
+      ...(args.evalOut !== undefined ? { report: args.evalOut } : {}),
+    });
+    appendHistoryEntry(historyPath, entry);
+    if (previous) {
+      const judgement = compareHistoryEntries(previous, entry);
+      const noise = judgement.noise
+        ? ` (noise ±${Number(judgement.noise.turns.toFixed(2))} turns, ±${Math.round(judgement.noise.elapsedMs)}ms)`
+        : "";
+      process.stderr.write(`[eval] history vs previous (${previous.at}): ${judgement.verdict}${noise}\n`);
+      for (const reason of judgement.reasons) process.stderr.write(`[eval]   · ${reason}\n`);
+    } else {
+      process.stderr.write(`[eval] history: first entry for ${setPath} in ${historyPath}\n`);
+    }
+  } catch (err) {
+    process.stderr.write(`[eval] history not recorded: ${err instanceof Error ? err.message : String(err)}\n`);
   }
 }
 
@@ -1410,6 +1518,34 @@ async function main(): Promise<void> {
     await runStatsCommand(args);
     return;
   }
+  if (args.command === "trace") {
+    await runTraceCommand(args);
+    return;
+  }
+  if (args.command === "sessions") {
+    await runSessionsCommand(args);
+    return;
+  }
+  if (args.command === "history") {
+    await runHistoryCommand(args);
+    return;
+  }
+  if (args.command === "regression") {
+    let resolvedRegression: ModelResolution;
+    try {
+      resolvedRegression = modelSource(args);
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    await runRegressionCommand(args, {
+      usingMock: resolvedRegression.kind === "mock",
+      resolved: resolvedRegression,
+      version: AURIGA_VERSION,
+    });
+    return;
+  }
   if (args.memoryRollback !== undefined) {
     await runMemoryRollbackCommand(args);
     return;
@@ -1479,7 +1615,7 @@ async function main(): Promise<void> {
   }
 
   if (args.eval) {
-    await runEvalCommand(args, usingMock);
+    await runEvalCommand(args, usingMock, resolvedSource);
     return;
   }
 

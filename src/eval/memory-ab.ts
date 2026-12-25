@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { LogEvent } from "../log/events.js";
 import type { TokenUsage } from "../types.js";
 import { parseEvalSet } from "./load.js";
-import type { EvalCase, EvalContext } from "./types.js";
+import { readVerdict, type EvalCase, type EvalContext } from "./types.js";
 import type { EvalRun, RunCase } from "./runner.js";
 
 /**
@@ -254,7 +254,7 @@ async function sample(c: MemoryAbCase, run: RunCase, timeoutMs?: number): Promis
     const ctx: EvalContext = { term: outcome.term, events, workspace };
     let passed = false;
     try {
-      passed = await c.case.check(ctx);
+      passed = readVerdict(await c.case.check(ctx)).passed;
     } catch {
       passed = false;
     }

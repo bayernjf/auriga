@@ -9,13 +9,14 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.4.0: GitHub tag `v0.4.0` and GitHub Release (npm `latest` is still
-  `0.3.0`; publishing `0.4.0` to npm awaits a valid publish token). 0.4.0 brings
-  the memory P2–P4 close-out (Dream 2.0 propose/adopt, `--memory-rollback`
-  snapshots, `--eval-memory-ab` A/B baseline), `--strategy-rollback`, and
-  OpenAI adapter 429 backoff retry. 0.3.0 was released on 2026-12-24; 0.2.0 was
-  the first public release; 0.2.1 is deprecated because its tarball omitted a
-  runtime dependency.
+- Version 0.5.0: GitHub tag `v0.5.0` and GitHub Release (npm `latest` is still
+  `0.4.0`; publishing `0.5.0` to npm awaits a valid publish token). 0.5.0 brings
+  execution hardening (process-tree cleanup, bounded output, eval timeouts,
+  fail-closed sandbox), a configurable `--improve` budget with a real eval
+  baseline, `auriga trace` / `sessions verify` log hash chains, and
+  `auriga history` / `auriga regression` history tracking. 0.4.0 was released
+  on 2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public release;
+  0.2.1 is deprecated because its tarball omitted a runtime dependency.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -29,21 +30,21 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.3.0` as `latest` for now; the `0.4.0` GitHub Release tarball
-(`bayjf-auriga-0.4.0.tgz`) and source are available.
+npm serves `0.4.0` as `latest` for now; the `0.5.0` GitHub Release tarball
+(`bayjf-auriga-0.5.0.tgz`) and source are available.
 
-From npm (`latest` is `0.3.0`):
+From npm (`latest` is `0.4.0`):
 
 ```bash
-npm i -g @bayjf/auriga@0.3.0
+npm i -g @bayjf/auriga@0.4.0
 # or
-npx @bayjf/auriga@0.3.0 --version
+npx @bayjf/auriga@0.4.0 --version
 ```
 
-From the `0.4.0` GitHub Release tarball:
+From the `0.5.0` GitHub Release tarball:
 
 ```bash
-npm i -g ./bayjf-auriga-0.4.0.tgz
+npm i -g ./bayjf-auriga-0.5.0.tgz
 auriga --version
 ```
 
@@ -62,7 +63,7 @@ From a tarball:
 
 ```bash
 npm pack          # prepack builds first
-npm i -g ./bayjf-auriga-0.4.0.tgz
+npm i -g ./bayjf-auriga-0.5.0.tgz
 auriga --version
 ```
 

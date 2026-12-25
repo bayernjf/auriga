@@ -14,6 +14,18 @@ export interface EvalContext {
 }
 
 /**
+ * A check's verdict. A case that can say *why* it failed returns an object, so
+ * a report can classify a failure instead of only repeating the run's
+ * termination reason (which is "completed" whenever the agent simply stopped).
+ */
+export type CheckResult = boolean | { passed: boolean; reason?: string };
+
+/** Normalize a verdict into its boolean and the reason a failure carries, if any. */
+export function readVerdict(verdict: CheckResult): { passed: boolean; reason?: string } {
+  return typeof verdict === "boolean" ? { passed: verdict } : verdict;
+}
+
+/**
  * A fixed, independent task. `setup` seeds the workspace; `check` decides pass
  * from observable outcomes only, never from the model's self-report.
  */
@@ -21,7 +33,7 @@ export interface EvalCase {
   name: string;
   goal: string;
   setup?(workspace: string): void;
-  check(ctx: EvalContext): boolean | Promise<boolean>;
+  check(ctx: EvalContext): CheckResult | Promise<CheckResult>;
   /** Per-case git ref for the suite's repo worktree (real-task eval). */
   repoRef?: string;
   /** Per-case timeout override, in ms. */

@@ -31,6 +31,7 @@
 | [`design/15-agent-maturity.md`](design/15-agent-maturity.md) | Agent 成熟度评估：十层打分（2.9/5）、三个短板、影响×成本投入排序；决定先投哪块之前读（active） |
 | [`design/16-core-hardening-plan.md`](design/16-core-hardening-plan.md) | 核心加固方案：预算 / stats / 沙箱 / 记忆 / 真实 eval 六项的文件级设计与验收；开工前读（active） |
 | [`design/17-hardening-execution-plan.md`](design/17-hardening-execution-plan.md) | 续作落地方案：S0 收口小修、R1 token 预算、R2 stats、记忆 P1、R3 沙箱、R5 真实 eval 的文件级设计与验收；本轮开工前读（active） |
+| [`design/18-agent-capability-plan.md`](design/18-agent-capability-plan.md) | Agent 能力迭代计划：参考 agent 能力对照、P0–P2 优先级、AU-83～AU-92 任务拆分、依赖、验收与 0.5.x～0.8.x 发布航班；决定下一阶段投入与排期之前读（active） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
 | [`decisions/ADR-0010-memory-write-trust.md`](decisions/ADR-0010-memory-write-trust.md) | 决策：记忆写入按信任等级、`memory_note` 只写 unverified、Dream 是 active 唯一写者；改 `src/memory/` 写路径之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |
@@ -47,14 +48,18 @@
 | [`iteration/2026-12-07-usage-hooks.md`](iteration/2026-12-07-usage-hooks.md) | usage 上报完整性、H5 hooks、`auriga update` 与 Registry 模板：真实 hub 记账证据、六类 hook 事件的裁决语义、Apache-2.0 与贡献者 CLA、eval 现状（改 usage / hooks / 发布登记 / 贡献政策之前读） |
 | [`iteration/2026-12-24-hardening-round.md`](iteration/2026-12-24-hardening-round.md) | 核心加固四批落地（S0–S3）：token 预算、`auriga stats`、记忆 P1、沙箱、真实任务 eval 的提交、实现偏差、三向验证与未做项（审计本轮改动之前读） |
 | [`iteration/2026-12-25-memory-ab-baseline.md`](iteration/2026-12-25-memory-ab-baseline.md) | 记忆 A/B 评估基线（AU-76）：`evals/memory-ab/` 12 任务 with/without 双跑、种子记忆与陷阱设计、误用率样本级口径与真实模型基线数字 |
+| [`iteration/2026-12-25-release-v0.4.0.md`](iteration/2026-12-25-release-v0.4.0.md) | v0.4.0 发布记录：PR #41 / merge commit / tag、GitHub Release 与 npm `latest` 资产 sha256 一致性、npm 冒烟证据及凭证排障记录 |
+| [`iteration/2026-12-25-au-83.md`](iteration/2026-12-25-au-83.md) | AU-83 执行可靠性加固：进程树清理、有界输出、eval 默认超时与 workspace sandbox fail-closed 的实现、测试与限制 |
+| [`iteration/2026-12-25-au-92.md`](iteration/2026-12-25-au-92.md) | AU-92 可配置预算与真实 eval 基线：`--improve-budget-*`、token 上限与开始前预检、失败分类、`evals/real` 六例真实模型基线（0/6）与限制 |
+| [`iteration/2026-12-25-au-87.md`](iteration/2026-12-25-au-87.md) | AU-87 `auriga trace` 与持续回归：日志 sha-256 哈希链与 `sessions verify`、trace 首问题定位、`--eval-history` / `history` 噪声感知趋势、`regression` 与固定回归集、验收对照与限制 |
 
 ## 子目录
 
 | 目录 | 说明 |
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
-| [`design/`](design/) | 子目录；共 17 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 23 个 Markdown 文件 |
+| [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 27 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

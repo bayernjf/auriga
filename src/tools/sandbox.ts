@@ -8,8 +8,8 @@ import { join, resolve } from "node:path";
  * `sandbox-exec` wraps the shell in an SBPL profile: files outside the
  * workspace stay readable (the agent needs to read sources) but not writable,
  * and network is denied unless explicitly allowed. Opt-in because `npm install`
- * and `git fetch` would otherwise fail with a surprise; non-macOS platforms
- * pass through with one stderr note.
+ * and `git fetch` would otherwise fail with a surprise; unsupported platforms
+ * fail closed instead of silently running without isolation.
  */
 
 export interface SandboxOptions {
@@ -23,18 +23,13 @@ export function sandboxAvailable(platform: NodeJS.Platform = process.platform): 
   return platform === "darwin" && existsSync(SANDBOX_EXEC);
 }
 
-let unavailableNoted = false;
-
-/** Tell the user once that the sandbox is not available on this platform. */
-export function noteSandboxUnavailable(): void {
-  if (unavailableNoted) return;
-  unavailableNoted = true;
-  process.stderr.write("[sandbox] not available on this platform; running without isolation\n");
-}
-
-/** Test hook: let the next process print the platform note again. */
-export function resetSandboxNoteForTest(): void {
-  unavailableNoted = false;
+/** A workspace sandbox request must never silently become an unsandboxed run. */
+export function sandboxUnavailableError(platform: NodeJS.Platform = process.platform): string | undefined {
+  if (sandboxAvailable(platform)) return undefined;
+  if (platform !== "darwin") {
+    return `workspace sandbox is not supported on ${platform}; use --sandbox off to explicitly run without isolation`;
+  }
+  return `workspace sandbox is unavailable: ${SANDBOX_EXEC} was not found; use --sandbox off to explicitly run without isolation`;
 }
 
 /** Escape a string literal for an SBPL filter. */

@@ -6,6 +6,7 @@ import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
+import { readVerdict } from "./types.js";
 import type { EvalCase } from "./eval-set.js";
 
 /** One executed case: the run outcome, its log, and its wall-clock cost. */
@@ -166,6 +167,11 @@ async function runWithTimeout(
     // not be graded.
     if (timedOut || outcome === "timeout") return { timedOut: true };
     return { run: outcome, timedOut: false };
+  } catch (err) {
+    // Same for a run that rejects on the abort: the timer already decided, so
+    // the suite records a timeout instead of an infrastructure error.
+    if (timedOut) return { timedOut: true };
+    throw err;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -195,19 +201,25 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
       c.setup?.(workspace);
       const outcome = await runWithTimeout(c.goal, workspace, r.run, timeoutMs);
       if (outcome.timedOut || !outcome.run) {
+        // A timeout still spent its wall clock; charging it keeps a set of
+        // timing-out cases from being free against the budget.
+        r.tracker?.consume(0, timeoutMs ?? 0);
         return { passed: false, turns: 0, elapsedMs: timeoutMs ?? 0, attempts, timedOut: true, reason: "timeout" };
       }
       const run = outcome.run;
-      r.tracker?.consume(run.term.turns, run.elapsedMs);
-      const passed = await c.check({ term: run.term, events: run.events, workspace });
       const usage = run.usage ?? run.term.usage;
+      // Charged before grading: a run that fails its check still cost the budget.
+      r.tracker?.consume(run.term.turns, run.elapsedMs, usage?.totalTokens);
+      const verdict = readVerdict(await c.check({ term: run.term, events: run.events, workspace }));
+      // A case that names its own failure classifies better than the run's
+      // termination reason, which is "completed" whenever the agent just stopped.
       const sample: EvalSample = {
-        passed,
+        passed: verdict.passed,
         turns: run.term.turns,
         elapsedMs: run.elapsedMs,
         attempts,
         timedOut: false,
-        reason: run.term.reason,
+        reason: !verdict.passed && verdict.reason !== undefined ? verdict.reason : run.term.reason,
         lastOutput: run.term.lastOutput.slice(-500),
         ...(usage !== undefined ? { usage } : {}),
       };
@@ -273,7 +285,7 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
 }
 
 /** What each pass over the set cost: the i-th sample of every case, summed. */
-interface PassTotals {
+export interface PassTotals {
   runs: number;
   turns: number[];
   elapsedMs: number[];
@@ -287,7 +299,7 @@ interface PassTotals {
  * least two samples: one unsampled case would leave the passes incomplete.
  * Tokens are absent when any sample did not report usage.
  */
-function passTotals(summary: EvalSummary): PassTotals | undefined {
+export function passTotals(summary: EvalSummary): PassTotals | undefined {
   if (summary.results.length === 0) return undefined;
   const runs = Math.min(...summary.results.map((r) => r.samples?.length ?? 0));
   if (runs < 2) return undefined;

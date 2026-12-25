@@ -20,6 +20,7 @@ import {
   type BudgetAction,
 } from "../context/budget.js";
 import { ModelSummarizer } from "../model/summarizer.js";
+import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
 
 export interface LoopDeps {
   assembler: ContextAssembler;
@@ -94,32 +95,37 @@ async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext)
 /** Run the verify command in the workspace and capture its outcome (never throws). */
 async function runVerifyCommand(command: string, cwd: string, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
   return new Promise((resolve) => {
-    const child = spawn(command, { shell: true, cwd });
-    let stdout = "";
-    let stderr = "";
+    const child = spawn(command, { shell: true, cwd, detached: process.platform !== "win32" });
+    const stdout = new BoundedTextBuffer();
+    const stderr = new BoundedTextBuffer();
     let settled = false;
+    const stopTree = () => {
+      terminateProcessTree(child, "SIGTERM");
+      setTimeout(() => terminateProcessTree(child, "SIGKILL"), 250);
+    };
     const finish = (exitCode: number | null) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
-        resolve({ stdout, stderr, exitCode });
+        resolve({ stdout: stdout.toString(), stderr: stderr.toString(), exitCode });
       }
     };
     const abort = () => {
-      child.kill("SIGTERM");
+      stopTree();
       finish(null);
     };
     signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(() => {
-      child.kill();
+      stopTree();
       finish(null);
     }, 30_000);
+    if (signal?.aborted) abort();
     child.stdout.on("data", (d: Buffer) => {
-      stdout += d.toString();
+      stdout.append(d.toString());
     });
     child.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString();
+      stderr.append(d.toString());
     });
     child.on("error", () => finish(null));
     child.on("close", (code) => finish(code));

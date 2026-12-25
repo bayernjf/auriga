@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  buildEvalRun,
   compareEvalRuns,
   evalChildArgv,
   evalExitCode,
@@ -13,6 +14,7 @@ import {
   loadEvalReport,
   parseEvalReport,
   readChildRun,
+  resolveEvalCaseTimeout,
   writeEvalReport,
 } from "../src/cli/eval.js";
 import { parseArgs } from "../src/cli/args.js";
@@ -95,6 +97,29 @@ describe("evalChildArgv", () => {
     );
     expect(argv.slice(-4)).toEqual(["--prompt-file", "/tmp/variant.json", "--", "go"]);
   });
+});
+
+describe("buildEvalRun", () => {
+  it("kills the eval child and its descendants on abort", async () => {
+    const dir = tempDir();
+    const marker = join(dir, "eval-orphan.txt");
+    const script = join(dir, "child.cjs");
+    writeFileSync(
+      script,
+      `const { spawn } = require("node:child_process");\n` +
+        `const marker = ${JSON.stringify(marker)};\n` +
+        `spawn(process.execPath, ["-e", "setTimeout(() => require('fs').writeFileSync(process.argv[1], 'orphan'), 900)", marker], { stdio: "ignore" });\n` +
+        `setTimeout(() => {}, 5000);\n`,
+      "utf8",
+    );
+    const controller = new AbortController();
+    const run = buildEvalRun({ ...base, cliEntry: script, logDir: join(dir, "logs") });
+    const pending = run("go", join(dir, "workspace"), controller.signal);
+    setTimeout(() => controller.abort(), 100);
+    await pending;
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
 });
 
 describe("readChildRun", () => {
@@ -180,6 +205,11 @@ describe("report and exit code", () => {
 });
 
 describe("eval flags", () => {
+  it("uses a finite default case timeout and preserves explicit overrides", () => {
+    expect(resolveEvalCaseTimeout(undefined)).toBe(600_000);
+    expect(resolveEvalCaseTimeout(1_800_000)).toBe(1_800_000);
+  });
+
   it("parses the eval command options", () => {
     const args = parseArgs([
       "--eval",

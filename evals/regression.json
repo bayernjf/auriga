@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "description": "Fixed regression set for auriga (AU-87). Run with `auriga regression` from the repo root; paths are relative to the working directory. Add --eval-runs 3 to sample each case so the history verdict can separate code regressions from model noise.",
+  "suites": [
+    { "name": "auriga-hard", "set": "evals/auriga-hard.json", "repo": ".", "linkDirs": ["node_modules"] },
+    { "name": "real", "set": "evals/real", "repo": ".", "linkDirs": ["node_modules"] }
+  ]
+}
