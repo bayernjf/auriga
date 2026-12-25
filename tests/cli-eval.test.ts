@@ -65,6 +65,15 @@ describe("evalChildArgv", () => {
     expect(argv[argv.length - 1]).toBe("go");
   });
 
+  it("forwards repo map flags and records them in settings", () => {
+    const run = { ...base, repoMap: { maxTokens: 900, maxSymbols: 40 } };
+    const argv = evalChildArgv(run, "go", "/ws", "/logs/x.jsonl");
+    expect(argv).toContain("--repo-map");
+    expect(argv[argv.indexOf("--repo-map-tokens") + 1]).toBe("900");
+    expect(argv[argv.indexOf("--repo-map-symbols") + 1]).toBe("40");
+    expect(evalRunSettings(run, {}).repoMap).toEqual({ maxTokens: 900, maxSymbols: 40 });
+  });
+
   it("forwards the pre-request budget flags when configured", () => {
     const argv = evalChildArgv(
       { ...base, contextWindow: 128000, noBudget: true },

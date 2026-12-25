@@ -1,5 +1,6 @@
 import { isSessionId } from "../host/session/store.js";
 import type { DangerLevel } from "../types.js";
+import type { RepoMapOptions } from "../context/repo-map.js";
 
 /** Public default: workspace writes only. Shell and writes outside cwd need an explicit flag. */
 export const DEFAULT_DANGER_LEVEL: DangerLevel = 1;
@@ -54,6 +55,8 @@ export interface CliArgs {
   evalHistory?: string;
   strategy?: string;
   compress?: number;
+  /** Opt-in repository symbol map; budget is enforced by the assembler. */
+  repoMap?: RepoMapOptions;
   /** `--since`: stats window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
   since?: string;
   /** `--context-window`: model context window in tokens; enables the request budget. */
@@ -142,6 +145,9 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--improve-budget-time",
   "--improve-budget-tokens",
   "--compress",
+  "--repo-map",
+  "--repo-map-tokens",
+  "--repo-map-symbols",
   "--context-window",
   "--skills",
   "--danger-level",
@@ -219,6 +225,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let evalHistory: string | undefined;
   let strategy: string | undefined;
   let compress: number | undefined;
+  let repoMap: RepoMapOptions | undefined;
   let since: string | undefined;
   let contextWindow: number | undefined;
   let noBudget = false;
@@ -322,6 +329,18 @@ export function parseArgs(argv: string[]): CliArgs {
       else strategyRollback = value;
     }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
+    else if (a === "--repo-map") repoMap ??= {};
+    else if (a === "--repo-map-tokens" || a === "--repo-map-symbols") {
+      const raw = optionArgv[++i];
+      const value = Number(raw);
+      if (raw === undefined) usageError ??= `${a} requires a value: a positive integer`;
+      else if (!Number.isInteger(value) || value < 1) usageError ??= `${a}: expected a positive integer, got "${raw}"`;
+      else {
+        repoMap ??= {};
+        if (a === "--repo-map-tokens") repoMap.maxTokens = value;
+        else repoMap.maxSymbols = value;
+      }
+    }
     else if (a === "--context-window") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) contextWindow = v; }
     else if (a === "--no-budget") noBudget = true;
     else if (a === "--sandbox") {
@@ -412,6 +431,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (improveBudgetTime !== undefined) args.improveBudgetTime = improveBudgetTime;
   if (improveBudgetTokens !== undefined) args.improveBudgetTokens = improveBudgetTokens;
   if (compress !== undefined) args.compress = compress;
+  if (repoMap !== undefined) args.repoMap = repoMap;
   if (since !== undefined) args.since = since;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;
   if (noBudget) args.noBudget = true;

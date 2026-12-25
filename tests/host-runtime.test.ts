@@ -150,6 +150,13 @@ describe("buildRuntime", () => {
     expect(a.executor).not.toBe(b.executor);
   });
 
+  it("enables the repository map assembler only when requested", async () => {
+    const plain = buildRuntime({ ...base, cwd: "/work", maxTurns: 7, maxOutputTokens: 42 });
+    expect(plain.assembler.constructor.name).toBe("FullReplayAssembler");
+    const mapped = buildRuntime({ ...base, cwd: "/work", maxTurns: 7, maxOutputTokens: 42, repoMap: {} });
+    expect(mapped.assembler.constructor.name).toBe("RepoMapAssembler");
+  });
+
   it("summarises only when compression is asked for", () => {
     const plain = buildRuntime(base);
     const compressed = buildRuntime({ ...base, compress: 4 });

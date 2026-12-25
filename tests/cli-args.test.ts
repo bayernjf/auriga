@@ -108,6 +108,16 @@ describe("parseArgs", () => {
     expect(parseArgs(["--improve-budget-tokens"]).usageError).toContain("requires a value");
   });
 
+  it("parses repo map flags and rejects invalid budgets", () => {
+    const args = parseArgs(["--repo-map", "--repo-map-tokens", "1500", "--repo-map-symbols", "80", "goal"]);
+    expect(args.repoMap).toEqual({ maxTokens: 1500, maxSymbols: 80 });
+    expect(args.goal).toBe("goal");
+    expect(parseArgs(["--repo-map-tokens", "100", "goal"]).repoMap).toEqual({ maxTokens: 100 });
+    expect(parseArgs(["--repo-map-tokens", "0"]).usageError).toContain("positive integer");
+    expect(parseArgs(["--repo-map-symbols"]).usageError).toContain("requires a value");
+    expect(parseArgs(["goal"]).repoMap).toBeUndefined();
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");

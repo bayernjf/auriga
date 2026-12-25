@@ -9,6 +9,8 @@ import { makeSkillPlugin } from "../skill/plugin.js";
 import { makeMemoryPlugin } from "../memory/plugin.js";
 import { DangerLevelPermission } from "../permission/danger-level.js";
 import { CompressingAssembler } from "../context/compression.js";
+import { RepoMapAssembler } from "../context/repo-map-assembler.js";
+import type { RepoMapOptions } from "../context/repo-map.js";
 import { ModelSummarizer } from "../model/summarizer.js";
 import type { ModelAdapter } from "../model/adapter.js";
 import type { SemanticMemoryStore } from "../memory/semantic-store.js";
@@ -70,6 +72,8 @@ export interface RuntimeOptions extends RegistryOptions {
   permission?: Permission;
   /** Summarise once the conversation passes this many messages; off by default. */
   compress?: number;
+  /** Opt-in repository symbol index, ranked for each turn's latest user goal. */
+  repoMap?: RepoMapOptions;
   /** Context window of the model; enables the pre-request token budget when set. */
   contextWindowTokens?: number;
   /** Opt-in workspace sandbox for run_shell (`--sandbox workspace`). */
@@ -119,7 +123,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     }),
     options.skills ?? [],
   );
-  const assembler =
+  const historyAssembler =
     options.compress !== undefined && options.compress > 0
       ? new CompressingAssembler(base, {
           maxMessages: options.compress,
@@ -127,6 +131,9 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
           summarizer: new ModelSummarizer(options.model),
         })
       : base;
+  const assembler = options.repoMap
+    ? new RepoMapAssembler(historyAssembler, options.cwd, options.repoMap)
+    : historyAssembler;
 
   return {
     config,

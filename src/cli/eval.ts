@@ -47,6 +47,7 @@ export interface EvalRunOptions {
   dangerLevel: number;
   maxOutputTokens?: number;
   compress?: number;
+  repoMap?: import("../context/repo-map.js").RepoMapOptions;
   modelConfig?: string;
   /** Forward `--context-window` so each child runs the same pre-request budget. */
   contextWindow?: number;
@@ -76,6 +77,11 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   ];
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
+  if (opts.repoMap) {
+    argv.push("--repo-map");
+    if (opts.repoMap.maxTokens !== undefined) argv.push("--repo-map-tokens", String(opts.repoMap.maxTokens));
+    if (opts.repoMap.maxSymbols !== undefined) argv.push("--repo-map-symbols", String(opts.repoMap.maxSymbols));
+  }
   if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
   if (opts.contextWindow !== undefined) argv.push("--context-window", String(opts.contextWindow));
   if (opts.noBudget) argv.push("--no-budget");
@@ -186,6 +192,7 @@ export interface EvalRunSettings {
   runs: number;
   timeoutMs?: number;
   compress?: number;
+  repoMap?: import("../context/repo-map.js").RepoMapOptions;
   model?: EvalModelDescriptor;
 }
 
@@ -291,6 +298,7 @@ export function evalRunSettings(
     runs: suite.runs ?? 1,
     ...(suite.caseTimeoutMs !== undefined ? { timeoutMs: suite.caseTimeoutMs } : {}),
     ...(run.compress !== undefined ? { compress: run.compress } : {}),
+    ...(run.repoMap !== undefined ? { repoMap: run.repoMap } : {}),
     ...(model !== undefined ? { model } : {}),
   };
 }

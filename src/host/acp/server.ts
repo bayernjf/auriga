@@ -77,6 +77,8 @@ export interface AcpOptions {
   noBudget?: boolean;
   /** Context compression threshold (`--compress`), same as the CLI. */
   compress?: number;
+  /** Optional per-session repository symbol map. */
+  repoMap?: import("../../context/repo-map.js").RepoMapOptions;
   /** User-level hooks (`~/.auriga/settings.json`); absent disables them. */
   hookSettings?: HookSettings;
 }
@@ -487,6 +489,7 @@ function sessionRuntime(
       ? { memoryIndex: renderMemoryIndex(options.memory.activeMemories) }
       : {}),
     ...(options.compress !== undefined && options.compress > 0 ? { compress: options.compress } : {}),
+    ...(options.repoMap !== undefined ? { repoMap: options.repoMap } : {}),
     ...(options.contextWindowTokens !== undefined && !options.noBudget
       ? { contextWindowTokens: options.contextWindowTokens }
       : {}),

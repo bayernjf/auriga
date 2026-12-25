@@ -144,6 +144,9 @@ Context and improvement:
   --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
+  --repo-map               Inject a relevance-ranked repository symbol map
+  --repo-map-tokens <n>    Repo map token ceiling (default: 2048)
+  --repo-map-symbols <n>   Repo map symbol ceiling (default: 250)
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off)
@@ -906,6 +909,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
+      ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
       ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
@@ -1147,6 +1151,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
@@ -1227,6 +1232,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     dangerLevel: resolveDangerLevel(args.dangerLevel ?? 1),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
@@ -1370,6 +1376,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
+      ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     },
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
     Writable.toWeb(process.stdout),
@@ -1671,6 +1678,7 @@ async function main(): Promise<void> {
     ...(memory ? { memory } : {}),
     ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
+    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
     ...(args.sandbox === "workspace"
       ? { sandbox: { mode: "workspace" as const, allowNetwork: args.sandboxNetwork === true } }
