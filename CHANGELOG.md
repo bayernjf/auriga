@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in `--repo-map` injects a per-turn, relevance-ranked repository symbol
+  summary with hard token/symbol ceilings (`--repo-map-tokens`,
+  `--repo-map-symbols`), explicit omission counts, and best-effort fallback for
+  unreadable or unsupported files (AU-85).
+
 ### Fixed
 
 - `--danger-level 0` is now parsed as read-only D0 instead of falling back to

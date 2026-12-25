@@ -116,6 +116,13 @@ Session logs are stored under `~/.auriga/sessions/` and may contain source code.
 Model credentials are stored in plain text in `~/.auriga/model.json`. Auriga
 does not collect telemetry.
 
+Optional repository context: `--repo-map` injects a symbol summary ranked for
+the current goal before each model request. Use `--repo-map-tokens <n>` (default
+2048) and `--repo-map-symbols <n>` (default 250) to cap its size; omitted symbols
+are counted explicitly. The index skips generated/hidden directories and
+symlinks, and read/parse failures degrade to no map rather than failing a run.
+It is off by default and composes after AGENTS.md, memory, and host instructions.
+
 ## Documentation
 
 The full documentation is in Chinese:

@@ -11,7 +11,7 @@
 ## 状态
 
 - 版本：`0.5.0`（GitHub tag `v0.5.0` 与 GitHub Release 均已发布；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 的 npm 发布待有效发布 token）；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）、H4（上下文与技能）与 H5 hooks 已完成；下一步 H6 登记与上游。`0.5.0` 带来执行可靠性加固（进程树清理、有界输出、eval 超时、sandbox fail-closed）、`--improve` 可配置预算与真实 eval 基线、`auriga trace` / `sessions verify` 会话哈希链，以及 `auriga history` / `auriga regression` 回归历史。
-- 验证：`npm run typecheck`、`npm test`（114 文件 / 1076 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 验证：`npm run typecheck`、`npm test`（115 文件 / 1094 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
@@ -145,6 +145,7 @@ npm run build
 - `auriga auth login`：通过浏览器登录 model-hub（loopback 回调 + PKCE S256）；成功后把 access/refresh token 写入 `~/.auriga/identity.json`（0600），不打印 token。需要 `MODEL_HUB_URL` + `MODEL_HUB_TOKEN`（或 hub 形态的 `~/.auriga/model.json`）；未登录时其余命令行为不变。
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
+- Repo map（可选）：`--repo-map` 在每轮模型请求前注入按当前目标排序的仓库符号摘要；支持 TypeScript/JavaScript、Python、Go、Rust、Java/Kotlin/C# 与 C/C++ 的常见声明。`--repo-map-tokens <n>` 控制总 token 上限（默认 2048），`--repo-map-symbols <n>` 控制符号数上限（默认 250）；超出时明确写出省略数量。索引跳过 `node_modules`、构建产物、隐藏目录与符号链接，读取失败只降级、不阻断运行。关闭时不改变原有上下文；开启后顺序固定为 base prompt → AGENTS.md → memory index → host appendix → repo map → 工具/技能清单，历史压缩仍只作用于消息历史。
 - 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。
 - `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
