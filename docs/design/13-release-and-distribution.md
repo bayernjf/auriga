@@ -212,13 +212,13 @@ auriga --version
 
 ## 6. 发布 Runbook（一次完整发布）
 
-1. 代码就绪：`dev` 上 typecheck + test + build 全绿（Node 22 / 24）。
-2. 发布准备批次（AU-64～67）合入 `dev` 后，开 `dev → main` PR，等 CI，合并；确认 `main` 的 CI 也绿。
-3. `git checkout main && git pull`，改 `package.json` 的 `version`，写 CHANGELOG 条目，提交 `chore: release vX.Y.Z`。
-4. `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin main --follow-tags`。
-5. 首发（`v0.2.0`）在本机手动发布：`npm login`（`bayjf`）→ `npm whoami` 确认是 `bayjf`（scoped 包要求发布者是 scope 所有者；`bayernjf` 会 403）→ `npm publish --access public`。若账号开了 2FA，准备好 OTP。后续版本再把这一步搬进 tag 触发的 workflow（`NPM_TOKEN` 或 Trusted Publishing）。
-6. `gh release create vX.Y.Z bayjf-auriga-X.Y.Z.tgz --title "vX.Y.Z" --notes-file …`，再上传 `.sha256`。
-7. 冒烟：`npx @bayjf/auriga@X.Y.Z --version`、`doctor`、`acp` 握手各一次。
+1. 代码就绪：`dev` 上 typecheck + test + build 全绿（Node 22 / 24）。`package.json` 版本必须满足 `engines` / CI 一致的 Node 版本。
+2. **在 `dev` 上做发布准备**（不在 `main` 上改版本、绝不直推 `main`）：清空 `dist` 防孤儿文件残留，跑全量验证门与 tarball 冒烟；`package.json`/`package-lock.json` 版本、`CHANGELOG` 的 `[X.Y.Z]` 段与 `README`/`README.en` 版本引用提交 `chore(release): bump version to X.Y.Z` 等原子提交并 push `dev`（随后 `dev` 进入冻结）。
+3. 开 `dev → main` PR，做冲突预检并等 CI 全绿后，经 owner 明确授权用 **merge commit**（禁止 squash / rebase-merge）合并；确认 `main` 的 CI 也绿，再确认 `git diff --quiet origin/main origin/dev` 两分支树一致。
+4. `git checkout main && git pull --ff-only origin main`，在 merge commit 上 `git tag -a vX.Y.Z -m "vX.Y.Z"`，**只推 tag**：`git push origin vX.Y.Z`，然后切回 `dev`。tarball 在 detached tag worktree 里干净 build 后 `npm pack` 生成，附 `shasum -a 256` 文件。
+5. npm 发布（账号必须是 `bayjf`，`bayernjf` 对 scope 会 403）：**必须显式指定官方源** `--registry=https://registry.npmjs.org/`（环境默认可能是 `npmmirror` 或注入的 `NPM_CONFIG_USERCONFIG`），用 `--//registry.npmjs.org/:_authToken=<bypass-2FA-token>` 显式传有效 token 执行 `npm publish --access public`（本机 `~/.npmrc` 默认 token 可能失效）。长期方案为 tag 触发的 GitHub OIDC Trusted Publishing workflow。
+6. `gh release create vX.Y.Z bayjf-auriga-X.Y.Z.tgz bayjf-auriga-X.Y.Z.tgz.sha256 --title "vX.Y.Z" --notes-file …`。
+7. 冒烟：`gh release download` 下载后先 `shasum -a 256 -c` 校验再装 tarball 验 `--version`；npm 发布后用 `npm view @bayjf/auriga version --registry=https://registry.npmjs.org/` 与 `npx @bayjf/auriga@X.Y.Z --version`、`doctor` 验证（注意 CDN 缓存延迟，勿重复 publish）。
 8. H6 之后：更新 ACP Registry 条目里的 `version` 与 `distribution.npx`。
 9. 失败回滚：`npm deprecate @bayjf/auriga@X.Y.Z "原因"`，发 patch；Release 说明补一句；不要尝试删除已发布版本。
 

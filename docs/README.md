@@ -47,6 +47,7 @@
 | [`iteration/2026-12-07-usage-hooks.md`](iteration/2026-12-07-usage-hooks.md) | usage 上报完整性、H5 hooks、`auriga update` 与 Registry 模板：真实 hub 记账证据、六类 hook 事件的裁决语义、Apache-2.0 与贡献者 CLA、eval 现状（改 usage / hooks / 发布登记 / 贡献政策之前读） |
 | [`iteration/2026-12-24-hardening-round.md`](iteration/2026-12-24-hardening-round.md) | 核心加固四批落地（S0–S3）：token 预算、`auriga stats`、记忆 P1、沙箱、真实任务 eval 的提交、实现偏差、三向验证与未做项（审计本轮改动之前读） |
 | [`iteration/2026-12-25-memory-ab-baseline.md`](iteration/2026-12-25-memory-ab-baseline.md) | 记忆 A/B 评估基线（AU-76）：`evals/memory-ab/` 12 任务 with/without 双跑、种子记忆与陷阱设计、误用率样本级口径与真实模型基线数字 |
+| [`iteration/2026-12-25-release-v0.4.0.md`](iteration/2026-12-25-release-v0.4.0.md) | v0.4.0 发布记录：PR #41 / merge commit / tag 与 GitHub Release 资产和 sha256、冒烟证据，以及 npm 0.4.0 因无有效 token 暂缓的原因与续发步骤 |
 
 ## 子目录
 
@@ -54,7 +55,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 17 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 23 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 24 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
