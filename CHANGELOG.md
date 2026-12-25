@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Unified model request resilience (AU-90): 429 keeps its existing five-attempt
+  budget and `Retry-After` handling; 408, 5xx, connection failures and
+  per-attempt timeouts retry with a bounded three-attempt budget, while
+  400/401/403/404 fail fast. Each attempt gets a fresh `requestTimeoutMs`
+  deadline. Streaming responses retry only before any text/tool-call delta is
+  emitted and otherwise fail explicitly with `StreamInterruptedError` when the
+  stream ends without `finish_reason` or `[DONE]` (never returning partial
+  output as success).
+- Optional fallback model chains via `fallbackModels` in the model config or
+  `--fallback-models <a,b,...>` (forwarded to eval/improve/memory-ab child
+  processes). Fallback is sticky for the session and only switches on
+  transient failures; all original errors survive in `ModelFallbackError`.
+  Session logs record `model_switch` events with reason and failed-attempt
+  usage, and `model_call` / `usage` events carry the final `model`.
 - Skill 2.0 packages (AU-88): `SKILL.md` frontmatter accepts optional
   `version`, `source` and `permissions`; `scripts/`, `references/` and
   `assets/` are resolved with canonical path checks (no traversal, absolute

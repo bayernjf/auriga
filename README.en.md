@@ -91,6 +91,15 @@ Any OpenAI-compatible endpoint works; `baseUrl` must include `/v1`. Run
 `auriga doctor` first. Without a model configuration, `-p` refuses to fall back
 to the scripted demo and exits 2; `--mock` is only for the demo.
 
+Optional `fallbackModels` (or `--fallback-models a,b,...`) configures an ordered
+fallback chain. Transient failures (408, 429, 5xx, connection errors, timeouts,
+streams interrupted before any output) switch models; 400/401/403/404 and
+caller aborts fail fast. Retries are bounded (429 keeps its five-attempt budget;
+other transient errors get three attempts), and session logs record `model_switch`
+events with reason and failed-attempt usage plus the final `model` on `model_call`
+and `usage` events. A stream that drops after partial output or ends without
+`finish_reason`/`[DONE]` fails explicitly instead of returning half a reply.
+
 ## Usage
 
 ```bash

@@ -166,6 +166,7 @@ npm run build
 - Skill 2.0 能力包：`SKILL.md` frontmatter 可声明 `version`、`source` 与 `permissions`（例如 `permissions: shell`）；技能目录支持 `scripts/`、`references/`、`assets/` 资源解析，`read_skill` 传 `path` 可读取资源（拒绝 `..`、绝对路径与符号链接逃逸）。`run_skill_script` 是 D3 工具，只有声明 `permissions: shell` 的技能脚本可执行，并且必须经过统一 executor 的 D0–D3 权限门、审批与 workspace sandbox。交互式支持 `/skill:<name> [input]` 显式调用、`/skill` 列出并热重载技能定义；旧 `SKILL.md` 保持兼容。
 - `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
+- `--fallback-models <a,b,...>`：可选 fallback 模型链；主模型遇到临时失败（超时、连接错误、408、429、5xx、未产生输出的流中断）后按顺序切换，400/401/403/404 与调用方中止不切换。切换记录为 `model_switch` 事件（含原因与失败尝试 usage），`model_call` / `usage` 事件带最终 `model` 字段。
 - `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
 - `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。启动时加 `--plan` 可让每个 ACP 会话从只读计划模式开始；ACP 暂无原生审批方法，批准计划仍使用 CLI `auriga plan approve <id>`。
 
@@ -187,7 +188,11 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 
 可选字段 `contextWindowTokens`（正整数）：模型的上下文窗口；配了才会发 `usage_update`（`used` / `size`），不配不发。
 
-可选字段 `requestTimeoutMs`（正整数，毫秒）：单次模型请求的上限，含流式响应体；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+可选字段 `requestTimeoutMs`（正整数，毫秒）：单次尝试的模型请求上限（含流式响应体）；缺省 600000（600 秒），`0` 表示不设上限。到点报 `model request timed out after Nms`。
+
+可选字段 `fallbackModels`（字符串数组）：可选 fallback 模型链，顺序即优先级；直连形态复用同一 `baseUrl`/`apiKey` 仅替换模型名，hub 形态按 alias 解析到各自 assignment。未配置时等价于 `--fallback-models` 未给出。
+
+请求重试策略：429 保持最多 5 次尝试（优先 `Retry-After`，否则 2s→4s→8s→16s）；408、5xx、连接失败、超时与尚未输出任何内容的断流最多 3 次尝试（250ms→500ms 退避）；400/401/403/404 与协议错误立即失败。流式响应一旦已经输出文本或 tool call 增量，后续中断会显式失败且不再重试或 fallback，避免重复输出与重复工具副作用。
 
 ## Hooks
 
