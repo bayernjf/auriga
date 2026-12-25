@@ -70,6 +70,39 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();
   });
 
+  it("parses the --improve-budget-* flags", () => {
+    const args = parseArgs([
+      "--improve",
+      "--improve-budget-runs",
+      "40",
+      "--improve-budget-turns",
+      "80",
+      "--improve-budget-time",
+      "1800000",
+      "--improve-budget-tokens",
+      "2000000",
+    ]);
+    expect(args.improveBudgetRuns).toBe(40);
+    expect(args.improveBudgetTurns).toBe(80);
+    expect(args.improveBudgetTime).toBe(1_800_000);
+    expect(args.improveBudgetTokens).toBe(2_000_000);
+    expect(parseArgs(["goal"]).improveBudgetRuns).toBeUndefined();
+  });
+
+  it("keeps a budget flag value out of the goal and the subcommand slot", () => {
+    const args = parseArgs(["--improve-budget-runs", "12", "doctor"]);
+    expect(args.improveBudgetRuns).toBe(12);
+    expect(args.command).toBe("doctor");
+    expect(args.goal).toBe("");
+  });
+
+  it("records a usage error for a bad or missing budget value", () => {
+    expect(parseArgs(["--improve-budget-runs", "0"]).usageError).toContain("positive integer");
+    expect(parseArgs(["--improve-budget-turns", "many"]).usageError).toContain('got "many"');
+    expect(parseArgs(["--improve-budget-time", "1.5"]).usageError).toContain("positive integer");
+    expect(parseArgs(["--improve-budget-tokens"]).usageError).toContain("requires a value");
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");

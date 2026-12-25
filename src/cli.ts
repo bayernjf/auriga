@@ -27,8 +27,9 @@ import type { Message, Termination } from "./types.js";
 import type { RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
+import { loadRealEvalSet } from "./eval/real.js";
 import { ModelProposalGenerator } from "./analysis/model-proposal.js";
-import { BudgetExceeded, type ImprovementBudget } from "./improvement/budget.js";
+import { BudgetExceeded, reviewBudgetPlan, type ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
 import { loadPromptFile, savePromptFile, writePromptVariant } from "./improvement/prompt-store.js";
 import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store.js";
@@ -143,9 +144,13 @@ Context and improvement:
                            --eval-link, --eval-timeout, --eval-retries and
                            --eval-runs apply here too; logs in --log-dir
                            (default: .auriga/improve-logs)
-  --eval-set <path>        Eval cases for --improve
+  --eval-set <path>        Eval cases for --improve (JSON set or real-eval directory)
   --strategy <path>        Strategy JSON for --improve
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
+  --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
+  --improve-budget-turns <n>   Max turns in one run (default: 50)
+  --improve-budget-time <ms>   Max accumulated wall clock per side (default: 300000)
+  --improve-budget-tokens <n>  Max accumulated tokens per side (reported usage only)
   --dream                  Review run logs into semantic memory (propose → adopt)
   --log-dir <dir>          Batch logs for --dream --out
   --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
@@ -765,11 +770,21 @@ function contentForDiff(cwd: string, path: string): string | undefined {
   }
 }
 
-const IMPROVE_BUDGET: ImprovementBudget = {
+const DEFAULT_IMPROVE_BUDGET: ImprovementBudget = {
   maxRuns: 20,
   maxTurnsPerRun: 50,
   maxTotalElapsedMs: 5 * 60 * 1000,
 };
+
+/** Per-side hard budget for the A/B, overridable from the command line. */
+function resolveImproveBudget(args: CliArgs): ImprovementBudget {
+  return {
+    maxRuns: args.improveBudgetRuns ?? DEFAULT_IMPROVE_BUDGET.maxRuns,
+    maxTurnsPerRun: args.improveBudgetTurns ?? DEFAULT_IMPROVE_BUDGET.maxTurnsPerRun,
+    maxTotalElapsedMs: args.improveBudgetTime ?? DEFAULT_IMPROVE_BUDGET.maxTotalElapsedMs,
+    ...(args.improveBudgetTokens !== undefined ? { maxTotalTokens: args.improveBudgetTokens } : {}),
+  };
+}
 
 /**
  * The improvement loop (ADR-0008 step ②–⑥) on the `--eval` runner: every A/B
@@ -794,7 +809,43 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   }
   // The gate is a person (ADR-0008). Without a terminal to answer in, the loop
   // would spend the whole A/B budget and then die on the closed prompt, so
-  // refuse before the first model call instead.
+  // refuse before the first model call instead. Checked after the budget
+  // review: a plan that cannot fit is worth reporting even without a terminal.
+  const prompt = loadPromptFile(args.promptFile);
+  // A real-eval directory needs the repo it checks out from; a JSON set does not.
+  const isRealDir = args.evalSet !== undefined && existsSync(args.evalSet) && statSync(args.evalSet).isDirectory();
+  const cases = args.evalSet === undefined
+    ? getBaselineEvalSet()
+    : isRealDir
+      ? loadRealEvalSet(args.evalSet, args.evalRepo ?? process.cwd())
+      : loadEvalSet(args.evalSet);
+  const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
+
+  // Review the budget before the first model call: an A/B that cannot fit is
+  // refused now, not after the proposal and half a side have already been paid.
+  const budget = resolveImproveBudget(args);
+  const samples = args.evalRuns ?? 1;
+  const suiteCaseTimeoutMs = resolveEvalCaseTimeout(args.evalTimeout);
+  const worstCaseMs = cases.reduce((sum, c) => sum + (c.timeoutMs ?? suiteCaseTimeoutMs), 0) * samples;
+  const planProblems = reviewBudgetPlan(budget, {
+    runs: cases.length * samples,
+    childMaxTurns: args.maxTurns,
+    worstCaseMs,
+  });
+  const blocking = planProblems.filter((p) => p.blocking);
+  if (blocking.length > 0) {
+    for (const problem of blocking) process.stderr.write(`[improve] budget too small: ${problem.message}\n`);
+    process.stderr.write("[improve] nothing was spent; no proposal was generated and the prompt is unchanged.\n");
+    process.exitCode = 2;
+    return;
+  }
+  for (const problem of planProblems) process.stderr.write(`[improve] budget warning: ${problem.message}\n`);
+  process.stderr.write(
+    `[improve] budget per side: runs ${budget.maxRuns}, turns/run ${budget.maxTurnsPerRun}, time ${budget.maxTotalElapsedMs}ms` +
+      `${budget.maxTotalTokens !== undefined ? `, tokens ${budget.maxTotalTokens}` : ""}; ` +
+      `plan: ${cases.length} cases × ${samples} sample(s) = ${cases.length * samples} runs\n`,
+  );
+
   if (!process.stdin.isTTY) {
     process.stderr.write(
       "--improve needs an interactive terminal: a person approves the proposal after the A/B.\n" +
@@ -803,10 +854,6 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
     process.exitCode = 2;
     return;
   }
-
-  const prompt = loadPromptFile(args.promptFile);
-  const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
-  const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
 
   // Absolute: every child runs with -C <its own workspace>, so a relative log
   // dir would make each child write its event log somewhere else than the place
@@ -844,7 +891,11 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   };
 
   const suite: ImprovementSuiteOptions = {
-    ...(args.evalRepo !== undefined ? { repo: { path: args.evalRepo, ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } } : {}),
+    // A real-eval case only means something inside a worktree of its repo, so
+    // the directory form implies the repo even without --eval-repo.
+    ...(args.evalRepo !== undefined || isRealDir
+      ? { repo: { path: args.evalRepo ?? process.cwd(), ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } }
+      : {}),
     caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
@@ -873,7 +924,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       cases,
       makeRun,
       reviewer: interactiveReviewer(ask),
-      budget: IMPROVE_BUDGET,
+      budget,
       suite,
     });
 

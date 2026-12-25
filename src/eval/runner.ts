@@ -166,6 +166,11 @@ async function runWithTimeout(
     // not be graded.
     if (timedOut || outcome === "timeout") return { timedOut: true };
     return { run: outcome, timedOut: false };
+  } catch (err) {
+    // Same for a run that rejects on the abort: the timer already decided, so
+    // the suite records a timeout instead of an infrastructure error.
+    if (timedOut) return { timedOut: true };
+    throw err;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -195,12 +200,16 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
       c.setup?.(workspace);
       const outcome = await runWithTimeout(c.goal, workspace, r.run, timeoutMs);
       if (outcome.timedOut || !outcome.run) {
+        // A timeout still spent its wall clock; charging it keeps a set of
+        // timing-out cases from being free against the budget.
+        r.tracker?.consume(0, timeoutMs ?? 0);
         return { passed: false, turns: 0, elapsedMs: timeoutMs ?? 0, attempts, timedOut: true, reason: "timeout" };
       }
       const run = outcome.run;
-      r.tracker?.consume(run.term.turns, run.elapsedMs);
-      const passed = await c.check({ term: run.term, events: run.events, workspace });
       const usage = run.usage ?? run.term.usage;
+      // Charged before grading: a run that fails its check still cost the budget.
+      r.tracker?.consume(run.term.turns, run.elapsedMs, usage?.totalTokens);
+      const passed = await c.check({ term: run.term, events: run.events, workspace });
       const sample: EvalSample = {
         passed,
         turns: run.term.turns,
