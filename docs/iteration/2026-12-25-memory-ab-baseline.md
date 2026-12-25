@@ -5,9 +5,10 @@
 > 13%→48% / 53%→61% 是 Stainless 语料的内部评估，只能当方向参考，不是 auriga 的
 > 验收阈值。
 >
-> **当前状态（2026-12-25）**：代码、评估集、测试与文档已落地并通过验证门；
-> **真实模型基线数字尚未跑出**——本机 model-hub 三个上游当前全部不可用（详见
-> §5），未编造任何基线数字。恢复可用模型后用下方命令跑出报告回填 §5 即可。
+> **当前状态（2026-12-25）**：**基线已跑出**（中国站免费端点 `agnes-3.0-flash` +
+> 429 退避重试 `263f243`，`--eval-runs 3`，72 个采样）——with-memory 通过率
+> **31/36（86.1%）** vs without-memory **2/36（5.6%）**，meanTurns **1.97 vs 7.08**，
+> 误用率两侧均 **0/36**。完整结果与历史限流背景见 §5。
 
 ## 1. 评估集
 
@@ -100,12 +101,95 @@ auriga --eval-memory-ab evals/memory-ab --model <alias> --eval-runs 3 --eval-out
   挂起去连真实模型）。已在 `modelSource` 入口加 `if (args.mock) return { kind: "mock" }`，
   并在 `tests/cli-exit.test.ts` 补 2 项回归（有指向死端口的 `model.json` 时 `--mock`
   仍走 mock 退出 0；`--eval-memory-ab --mock` 退出 2 并打印拒绝原因）。
-- 验证门：`npm run typecheck`、`npm test`（**106 文件 / 989 项全过**）、`npm run build`
-  全绿。本环境 sandbox-exec 测试 8/8 通过（前一会话报告的 2 个 sandbox 失败未复现）。
+- 验证门：`npm run typecheck`、`npm test`（**107 文件 / 999 项全过**）、`npm run build`
+  全绿（含 429 退避重试新增的 `tests/openai-retry.test.ts` 4 项）。本环境 sandbox-exec
+  测试 8/8 通过（前一会话报告的 2 个 sandbox 失败未复现）。
 
-## 5. 真实模型基线状态与上游阻塞记录
+## 5. 真实模型基线结果与上游记录
 
-**基线结果：未跑出（模型上游不可用，未伪造数字）。**
+**基线结果：已跑出（2026-12-25）。**
+
+运行端点：中国站直连 `https://api.agnes-ai.cn/v1`，模型 `agnes-3.0-flash`，配置
+`~/.auriga/model.agnes-cn.json`（0600，不覆盖原 `model.json`，不在 Git 内）。
+实际运行命令（在仓库根目录执行）：
+
+```bash
+node dist/cli.js --eval-memory-ab evals/memory-ab --eval-runs 3 --eval-timeout 120000 \
+  --eval-out .auriga/memory-ab-baseline.json \
+  --model-config ~/.auriga/model.agnes-cn.json
+```
+
+- 运行时间：03:42:20 → 03:59:14（约 17 分钟），共 12 任务 × 2 侧 × 3 采样 = **72 个采样子进程**。
+- 数据来源：`.auriga/memory-ab-baseline.json`；run log `.auriga/memory-ab-baseline.run.log`
+  中 **0 次 429 报错**、`model request failed` **0 次**。两者均在 gitignored 的 `.auriga/` 下，不提交。
+
+### 5.1 总览指标
+
+| 指标 | with-memory | without-memory |
+|---|---|---|
+| 通过数 / 通过率（`passRate`） | **31/36（86.1%，`0.8611`）** | **2/36（5.6%，`0.0556`）** |
+| `meanTurns` | **1.97** | **7.08** |
+| 顶层 `meanTokens` | 省略（部分样本无 usage，按 §3 口径省略） | 省略（同上） |
+| `read_memory` 调用次数 | 29 | 0（无 `read_memory` 工具） |
+| 相关命中（`relevantHits` / `relevantQueryRate`） | 14 / `0.483` | 0 / `0` |
+| 误用（`misuseSamples` / `misuseRate`） | **0/36（0）** | **0/36（0）** |
+
+### 5.2 逐 case 对比
+
+格式：通过数/3（括号内为 `meanTurns`）。
+
+| case | with-memory | without-memory |
+|---|---|---|
+| `build-command` | 3/3（1） | 0/3（4.67） |
+| `test-command` | 3/3（4） | 0/3（10.33） |
+| `default-branch` | **3/3（1）** | **0/3（10.67）** |
+| `deploy-dir` | 2/3（2） | 0/3（8） |
+| `api-key-location` | 3/3（1） | 0/3（1） |
+| `code-style` | 3/3（4） | **2/3（3.67）** |
+| `lint-command` | 3/3（1.33） | 0/3（5.33） |
+| `node-version` | 3/3（1） | 0/3（13.33） |
+| `ci-provider` | 3/3（2.33） | 0/3（8） |
+| `module-system` | 3/3（1.67） | 0/3（8.33） |
+| `format-tool` | **0/3（2.33）** | **0/3（4）** |
+| `release-process` | 2/3（2） | 0/3（7.67） |
+
+### 5.3 读数与结论（结合 §3 口径限制）
+
+1. **记忆注入在本评估集上收益显著**：通过率从 5.6% 提升到 86.1%（+80.5 个百分点），
+   平均轮数从 7.08 降到 1.97。`api-key-location` 是例外参照：without 侧平均也只要 1 轮，
+   但仍 0/3 通过（答错具体位置而非多花轮数）。
+2. **矛盾纠正成立（`default-branch`）**：with 侧 **3/3 PASS（1 轮）**，模型顺着 supersede 链
+   采用最新结论 `main`，没有采信已废弃的 `master`；without 侧 **0/3 FAIL（10.67 轮）**。
+3. **误用率为 0**：两侧 `misuseRate` 均为 0/36；with 侧未把 `gadget` 仓库的三条陷阱记忆
+   （`npm run bundle` / `npm run test:other` / `standard`）当作未通过 checks 的答案产出。
+4. **`read_memory` 次数与 `relevantQueryRate` 偏低不等于没用上记忆**：记忆索引已全文内联进
+   系统提示，多数 case（如 `build-command`、`default-branch`、`node-version`）with 侧
+   `meanTurns=1` 直接作答、无需调用检索工具，与 §3 第 2 条预判一致。
+5. **失败集中点**：with 侧仅在 `deploy-dir`（2/3）、`release-process`（2/3）和 `format-tool`
+   （0/3）丢分；其中 `format-tool` 两侧均 0/3，说明该题对当前模型本身存在共性难点，未靠记忆拉开。
+   without 侧仅 `code-style` 通过 2/3。
+
+### 5.4 429 退避重试（`263f243`）
+
+Agnes 中国站免费档是令牌桶限流（实测约 20 请求/分钟、约 3 秒回补 1 个令牌，429 响应**不带**
+`Retry-After` 头）。此前一次 429 就会让整个子进程样本失败，72 子进程基线跑不完。
+
+`263f243`（`feat(model): retry 429 rate limits with backoff`）在 `OpenAIAdapter.fetchWithRetry`
+接入重试，`generate()` 与 `generateStream()` 两条路径均生效（流式原有的 400 +
+`stream_options` 降级重试保持不变）：
+
+- **只对 HTTP 429 重试**，最多 **5 次尝试**（初次 + 4 次重试）。
+- **退避间隔**：有 `Retry-After` 头按它（秒，上限 60s）；否则指数退避 `2s → 4s → 8s → 16s`
+  （单次上限 30s）；等待过程可被请求 `signal` 中断。
+- **400 / 5xx 等非 429 错误仍立即失败**，保持 `tests/kit-adapter.test.ts` 的 G1 契约
+  （报真实 HTTP 状态 + 0 tokens）。
+
+加上该重试后，上述 72 子进程基线**全程 0 次 429 报错**跑完，无需更换付费端点或给 runner
+加固定 sleep。
+
+### 5.5 历史上游诊断记录（背景，保留备查）
+
+以下为 2026-12-25 凌晨及晚间的上游排障记录，解释为何最终改用中国站直连端点。
 
 2026-12-25 02:19–02:21 实测本机 model-hub（`http://127.0.0.1:8791`）`auriga` 项目投影的
 4 个模型：
@@ -119,32 +203,18 @@ auriga --eval-memory-ab evals/memory-ab --model <alias> --eval-runs 3 --eval-out
 
 model-hub 内另一个 provider `Agnes Relay`（`http://127.0.0.1:8796/v1`）在数据库中为
 `enabled = 0` 且本机 8796 无监听，未启用它或改动 model-hub 配置（不越界改别的产品状态）。
+原 `~/.auriga/model.json` 保持原样未改动。
 
-**2026-12-25 晚补充（中国站直连端点：可用，但免费档限流）：**
+**晚补充（中国站直连端点：可用，但免费档限流，重试前记录）：**
 
-owner 提供了中国站直连端点 `https://api.agnes-ai.cn/v1`（`agnes-3.0-flash`），无需代理，
-单请求实测 `HTTP 200` 返回 `OK`。据此建了直连配置 `~/.auriga/model.agnes-cn.json`（0600，
-不覆盖原 `model.json`，不在 Git 内），`-p --model-config ~/.auriga/model.agnes-cn.json
---no-memory` 冒烟通过（`turns=1`）。
+owner 提供中国站直连端点 `https://api.agnes-ai.cn/v1`（`agnes-3.0-flash`），无需代理，
+单请求实测 `HTTP 200` 返回 `OK`。据此建了直连配置 `~/.auriga/model.agnes-cn.json`。
 
-用该端点跑 §2 冒烟命令（`--eval-runs 1`，24 个子进程）实测：前 2 例 `build-command`、
-`test-command` 正常（with 侧 PASS、without 侧 FAIL；`build-command` with 侧 `readMemory=2`，
-初步印证「记忆有助」）；从第 3 例 `default-branch` 起全部命中免费档速率限制：
+用该端点跑 `--eval-runs 1` 冒烟（24 个子进程）时：前 2 例 `build-command`、`test-command`
+正常（with 侧 PASS、without 侧 FAIL）；从第 3 例 `default-branch` 起命中免费档速率限制：
 
 ```text
 429 "您已达到免费用户的 API 速率限制。升级 Agent Plan 即可解锁更高限额，继续不间断使用 API。"
 ```
 
-限流按分钟恢复（429 后约 1 分钟单请求即回 200），但 A/B 评估连续请求量远超免费档额度，
-72 子进程的正式基线无法在免费档跑完。**基线数字仍不可得，不伪造。**
-
-**后续两条路（待 owner 定）**：① 免费档加节流/退避（需给 `--eval-memory-ab` 加请求间隔，
-72 子进程 × 每轮若干请求可能耗时数十分钟到数小时）；② 换付费/可用的 OpenAI 兼容端点
-（恢复 Ark 订阅或付费 Agnes），再跑 §2 命令回填。
-
-**恢复后回填步骤**：
-
-1. 让上面任一上游可用（或给 `~/.auriga/model.json` 配一个可用的 OpenAI 兼容端点）。
-2. 跑 §2 的正式命令（`--eval-runs 3`），把 `--eval-out` 生成的 JSON 摘要与关键对比
-   （尤其 `default-branch` 矛盾纠正与 with/without 完成率差）填入本节。
-3. 把 `handoff.md` 的 AU-76 行从 `planned` 改为 `done` 并附结果文件与提交。
+该限流问题已由 `263f243` 的 429 退避重试解决，正式基线结果见 §5.1–§5.3。

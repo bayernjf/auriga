@@ -18,10 +18,22 @@ All notable changes to this project are documented here. The format follows
 - Memory P4 — memory A/B baseline runner: `auriga --eval-memory-ab <dir>`
   runs `evals/memory-ab/` (12 tasks) with vs without memory, reporting pass
   rate, mean turns/tokens, `read_memory` calls and an output-level misuse rate.
-  Sets no pass threshold and refuses `--mock` (AU-76).
+  Sets no pass threshold and refuses `--mock` (AU-76). First real baseline
+  (`--eval-runs 3`): with-memory 31/36 (86.1%) vs without-memory 2/36 (5.6%),
+  misuse 0/36 on both sides.
+- `--strategy-rollback <version>` (with `--strategy <path>`) restores an
+  earlier strategy version as a new version and persists the full history, so
+  a bad strategy edit is reversible without hand-editing JSON (`ea18542`).
+- `OpenAIAdapter` now retries HTTP 429 responses with backoff (up to 5
+  attempts; `Retry-After` honoured up to 60s, otherwise exponential backoff
+  2s/4s/8s/16s capped at 30s, abortable via `signal`) on both `generate()` and
+  `generateStream()`. Non-429 4xx/5xx errors still fail immediately (`263f243`).
 
 ### Fixed
 
+- Eval child processes now receive `--context-window` and `--no-budget` on all
+  three subprocess paths (`--eval`, `--improve`, `--eval-memory-ab`), instead of
+  silently running with the budget always off (`90f6c43`).
 - `--mock` now explicitly selects the scripted demo even when
   `~/.auriga/model.json` or environment credentials point to a real model
   (previously `--mock` only permitted fallback mock and could silently spend
