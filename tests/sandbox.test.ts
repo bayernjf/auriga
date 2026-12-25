@@ -10,6 +10,7 @@ import {
   buildSandboxProfile,
   escapeSchemeString,
   sandboxAvailable,
+  sandboxUnavailableError,
   wrapShellCommand,
 } from "../src/tools/sandbox.js";
 
@@ -61,6 +62,13 @@ describe("sandbox profile", () => {
     expect(sandboxAvailable("linux")).toBe(false);
     expect(sandboxAvailable("win32")).toBe(false);
     expect(sandboxAvailable("darwin")).toBe(existsSync(SANDBOX_EXEC));
+  });
+
+  it("fails closed with an explicit message on unsupported platforms", () => {
+    expect(sandboxUnavailableError("linux")).toContain("not supported on linux");
+    expect(sandboxUnavailableError("win32")).toContain("not supported on win32");
+    if (existsSync(SANDBOX_EXEC)) expect(sandboxUnavailableError("darwin")).toBeUndefined();
+    else expect(sandboxUnavailableError("darwin")).toContain("was not found");
   });
 
   it("parses --sandbox and --sandbox-network, rejecting bad modes", () => {

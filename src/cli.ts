@@ -42,6 +42,7 @@ import {
   finishEvalRun,
   formatEvalComparison,
   loadEvalReport,
+  resolveEvalCaseTimeout,
   runEvalSuite,
   writeEvalReport,
 } from "./cli/eval.js";
@@ -155,7 +156,7 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
   --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
-  --eval-timeout <ms>      Per-case wall-clock cap (default: none)
+  --eval-timeout <ms>      Per-case wall-clock cap (default: 600000)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
@@ -806,6 +807,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   const prompt = loadPromptFile(args.promptFile);
   const cases = args.evalSet ? loadEvalSet(args.evalSet) : getBaselineEvalSet();
   const strategy = args.strategy ? loadStrategyFile(args.strategy) : new VersionedStrategy(DEFAULT_IMPROVEMENT_STRATEGY);
+
   // Absolute: every child runs with -C <its own workspace>, so a relative log
   // dir would make each child write its event log somewhere else than the place
   // this process reads it back from.
@@ -843,7 +845,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
 
   const suite: ImprovementSuiteOptions = {
     ...(args.evalRepo !== undefined ? { repo: { path: args.evalRepo, ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } } : {}),
-    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onResult: (r) =>
@@ -1078,7 +1080,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     run,
     ...(args.evalRepo !== undefined ? { repo: args.evalRepo } : {}),
     ...(args.evalLinkDirs !== undefined ? { linkDirs: args.evalLinkDirs } : {}),
-    ...(args.evalTimeout !== undefined ? { caseTimeoutMs: args.evalTimeout } : {}),
+    caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onProgress: (line: string) => process.stderr.write(`${line}\n`),

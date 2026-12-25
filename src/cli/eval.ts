@@ -18,6 +18,14 @@ import { addUsage } from "../model/usage.js";
 import { formatJudgement, judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
 import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
+import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
+
+/** Safety net for eval cases that do not specify their own timeout. */
+export const DEFAULT_EVAL_CASE_TIMEOUT_MS = 600_000;
+
+export function resolveEvalCaseTimeout(value: number | undefined): number {
+  return value ?? DEFAULT_EVAL_CASE_TIMEOUT_MS;
+}
 
 /**
  * `auriga --eval` — run an eval set against a real model and report pass rate
@@ -126,18 +134,19 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
     const started = Date.now();
     const child = spawn(opts.nodeBin ?? process.execPath, evalChildArgv(opts, goal, workspace, logFile), {
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
       // The child is still a normal CLI session, but its spend belongs to the
       // eval feature, not to interactive chat.
       env: { ...process.env, AURIGA_USAGE_FEATURE: "eval" },
     });
-    let stderr = "";
+    const stderr = new BoundedTextBuffer();
     child.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString();
+      stderr.append(d.toString());
     });
     child.stdout.on("data", () => undefined); // drain so the child never blocks on a full pipe
 
     const kill = (): void => {
-      child.kill("SIGKILL");
+      terminateProcessTree(child, "SIGKILL");
     };
     if (signal) {
       if (signal.aborted) kill();
@@ -149,7 +158,7 @@ export function buildEvalRun(opts: EvalRunOptions): RunCase {
     });
     if (signal) signal.removeEventListener("abort", kill);
 
-    return readChildRun(logFile, Date.now() - started, exitCode, stderr);
+    return readChildRun(logFile, Date.now() - started, exitCode, stderr.toString());
   };
 }
 
@@ -515,11 +524,12 @@ export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSum
   const isRealDir = statSync(options.setPath).isDirectory();
   const repoPath = options.repo ?? (isRealDir ? process.cwd() : undefined);
   const cases = isRealDir ? loadRealEvalSet(options.setPath, repoPath!) : loadEvalSet(options.setPath);
+  const caseTimeoutMs = resolveEvalCaseTimeout(options.caseTimeoutMs);
   const suiteOptions: Parameters<typeof runEvalSet>[2] = {
     ...(repoPath !== undefined
       ? { repo: { path: repoPath, ...(options.linkDirs ? { linkDirs: options.linkDirs } : {}) } }
       : {}),
-    ...(options.caseTimeoutMs !== undefined ? { caseTimeoutMs: options.caseTimeoutMs } : {}),
+    caseTimeoutMs,
     ...(options.retries !== undefined ? { retries: options.retries } : {}),
     ...(options.runs !== undefined ? { runs: options.runs } : {}),
     ...(options.onProgress !== undefined
