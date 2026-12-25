@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
+This release rolls up the 0.6.0 (complex coding agent), 0.7.0 (capability
+reuse and sessions), and 0.8.0 (execution backends) capability batches
+(AU-84 through AU-91) that landed on `dev` after 0.5.0.
+
 ### Added
 
 - Pluggable execution backends (AU-91): `ExecutionBackend` now defines
