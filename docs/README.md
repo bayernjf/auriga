@@ -31,7 +31,7 @@
 | [`design/15-agent-maturity.md`](design/15-agent-maturity.md) | Agent 成熟度评估：十层打分（2.9/5）、三个短板、影响×成本投入排序；决定先投哪块之前读（active） |
 | [`design/16-core-hardening-plan.md`](design/16-core-hardening-plan.md) | 核心加固方案：预算 / stats / 沙箱 / 记忆 / 真实 eval 六项的文件级设计与验收；开工前读（active） |
 | [`design/17-hardening-execution-plan.md`](design/17-hardening-execution-plan.md) | 续作落地方案：S0 收口小修、R1 token 预算、R2 stats、记忆 P1、R3 沙箱、R5 真实 eval 的文件级设计与验收；本轮开工前读（active） |
-| [`design/18-agent-capability-plan.md`](design/18-agent-capability-plan.md) | Agent 能力迭代计划：参考 agent 能力对照、P0–P2 优先级、AU-83～AU-92 任务拆分、依赖、验收与 0.5.x～0.8.x 发布航班；决定下一阶段投入与排期之前读（active） |
+| [`design/18-agent-capability-plan.md`](design/18-agent-capability-plan.md) | Agent 能力迭代计划：参考 agent 能力对照、P0–P2 优先级、AU-83～AU-92 任务拆分、依赖、验收与 0.5.x～0.8.x 发布航班；决定投入与排期之前读（completed，2026-12-25） |
 | [`decisions/ADR-0009-host-integration-contract.md`](decisions/ADR-0009-host-integration-contract.md) | 决策：ACP 提前落地、对齐主流 CLI 惯例、经 ACP Registry 登记；改协议边界之前读（Accepted） |
 | [`decisions/ADR-0010-memory-write-trust.md`](decisions/ADR-0010-memory-write-trust.md) | 决策：记忆写入按信任等级、`memory_note` 只写 unverified、Dream 是 active 唯一写者；改 `src/memory/` 写路径之前读（Accepted） |
 | [`iteration/2026-12-05-au-52.md`](iteration/2026-12-05-au-52.md) | 宿主可发现性的评估证据：Orca / Multica 的检测逻辑、行业规范核对、auriga 实测 |

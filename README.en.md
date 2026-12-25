@@ -21,6 +21,12 @@ long-term goal of an auditable self-improvement loop.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
+- Real evaluation status (2026-12-25): the v0.8.0 `evals/real` rerun remains
+  **0/6**; five of six cases hit the 180-second per-case cap, three of them
+  because the model endpoint stalled or returned no assistant event. The hub
+  alias `agnes-flash` upstream is unreachable from this machine; the direct
+  `agnes-3.0-flash` endpoint works but is slow/intermittent. See
+  `docs/iteration/2026-12-25-real-eval-v080.md`.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
