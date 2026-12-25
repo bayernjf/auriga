@@ -9,6 +9,15 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `run_shell` accepts an optional `timeoutMs` (1–600000ms, default 30000ms).
+- `--improve-budget-runs`, `--improve-budget-turns`, `--improve-budget-time` and
+  `--improve-budget-tokens` make the A/B budget configurable, with a total token
+  ceiling on reported usage and a pre-flight review that refuses a plan which
+  cannot fit before the first model call (AU-92).
+- `--improve --eval-set` accepts a real-eval directory, which implies its repo.
+- An eval case's `check` may return `{ passed, reason }`, so a real case names a
+  change outside `allowPaths`, an untouched workspace or a failing hidden test
+  instead of repeating the run's termination reason; eval reports record which
+  model answered, without any credential (AU-92).
 
 ### Fixed
 
@@ -18,6 +27,9 @@ All notable changes to this project are documented here. The format follows
   default to a 10-minute per-case timeout (AU-83).
 - `--sandbox workspace` now fails closed on unsupported platforms instead of
   silently running without isolation (AU-83).
+- Eval budgets now charge a run's reported tokens before grading and charge a
+  timed-out case for the wall clock it burned; a run that rejects on abort is
+  recorded as a timeout instead of an infrastructure error (AU-92).
 
 ## [0.4.0] - 2026-12-25
 
