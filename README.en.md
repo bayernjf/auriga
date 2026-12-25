@@ -9,8 +9,8 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.5.0: GitHub tag `v0.5.0` and GitHub Release (npm `latest` is still
-  `0.4.0`; publishing `0.5.0` to npm awaits a valid publish token). 0.5.0 brings
+- Version 0.5.0: tagged `v0.5.0` and published to GitHub Releases (npm `latest`
+  is still `0.4.0`; publishing `0.5.0` to npm awaits a valid publish token). 0.5.0 brings
   execution hardening (process-tree cleanup, bounded output, eval timeouts,
   fail-closed sandbox), a configurable `--improve` budget with a real eval
   baseline, `auriga trace` / `sessions verify` log hash chains, and
