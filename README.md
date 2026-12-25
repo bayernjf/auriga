@@ -11,7 +11,7 @@
 ## 状态
 
 - 版本：`0.8.0`（本批发布：GitHub tag `v0.8.0` 与 GitHub Release 均已发布；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 与 `0.8.0` 的 npm 发布均待有效发布 token）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
-- 验证：`npm run typecheck`、`npm test`（125 文件 / 1231 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
+- 验证：`npm run typecheck`、`npm test`（125 文件 / 1234 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0；下一步是在模型端点稳定后复测真实 eval，并补 repo-map / LSP 真实任务 A/B 证据。
 - 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
@@ -229,7 +229,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 ## 安全与隐私
 
 - **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。例外：`--eval` / `--improve` 的子进程在一次性 worktree 里默认 D3。
-- **没有 OS 沙箱**：D0–D3 是进程内权限门，`run_shell` 仍以你的用户权限执行。不要在不信任的仓库或提示词上放开 D3。
+- **权限与沙箱**：D0–D3 是进程内权限门；默认 D1 只能写当前工作区，执行 shell 需显式 D3。可选 `--backend sandbox`（macOS `sandbox-exec`）把 shell 写入限制在工作区，并默认禁止子进程网络（`--sandbox-network` 放开），非 macOS 上 fail closed。`http_fetch` 也遵守后端 `network` 能力：后端不允许网络或后端不可用时直接拒绝，不会绕过沙箱。不要在不信任的仓库或提示词上放开 D3。
 - **会话落盘**：`~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 保存完整对话与工具输出（可能包含代码片段）；不需要时直接删除对应文件。
 - **计划与 checkpoint**：`.auriga/plans/` 与 `.auriga/checkpoints/` 位于工作区内但已被 Git 忽略；checkpoint 会复制工作区文件，可能包含源码。潜在凭据文件会被跳过，但仍应像对待会话日志一样保护该目录。
 - **模型密钥**：`~/.auriga/model.json` 是明文，建议 `chmod 600`；不要把密钥写进仓库或 `AGENTS.md`。
