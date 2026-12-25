@@ -59,6 +59,7 @@
 | [`iteration/2026-12-25-au-88.md`](iteration/2026-12-25-au-88.md) | AU-88 Skill 2.0 能力包：元数据版本/来源/权限、`scripts/references/assets` 路径安全解析、`run_skill_script` D3 权限门与沙箱、`/skill:name` 显式调用与热重载、兼容旧 `SKILL.md` 与限制 |
 | [`iteration/2026-12-25-au-90.md`](iteration/2026-12-25-au-90.md) | AU-90 模型请求韧性与 fallback：统一失败分类、429/临时错误有界重试、流式中断显式失败、`fallbackModels`/`--fallback-models`、`model_switch` 审计事件与最终模型记录、限制 |
 | [`iteration/2026-12-25-au-89.md`](iteration/2026-12-25-au-89.md) | AU-89 会话 fork / search / verify：任意历史行 fork 且原日志不变、关键词/项目/时间/失败类型搜索（含权限拒绝与工具错误）、父子与当前分支树、共享完整性校验、fork 恢复不重复 settled effect 与限制 |
+| [`iteration/2026-12-25-au-91.md`](iteration/2026-12-25-au-91.md) | AU-91 执行后端抽象：ExecutionBackend 接口与能力声明、LocalBackend/SandboxBackend、内置工具与 verify 迁移、超时/取消/输出/工作区边界统一、`--backend` 开关、环境过滤与非本地后端守卫、限制 |
 
 ## 子目录
 
@@ -66,7 +67,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 34 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 35 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

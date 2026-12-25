@@ -8,6 +8,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Pluggable execution backends (AU-91): `ExecutionBackend` now defines
+  `exec`, `cancel`, `stat`, `read`, `write`, `readDir`, `cleanup` and
+  capability declarations, with `LocalBackend` and the macOS `SandboxBackend`
+  implementations. Built-in tools and the loop verify command no longer call
+  `spawn`/`fs` directly; `run_shell`, `run_skill_script`, file tools, document
+  readers and `search_files` execute through the session backend. Timeout,
+  cancellation (`signal` and `cancel(execId)`), bounded output and workspace
+  boundaries are enforced in the backend. `--backend local|sandbox` selects the
+  backend (conflicting `--sandbox` combinations exit 2; legacy `--sandbox`
+  remains supported), and eval/improve child processes forward it. Sandbox
+  commands run with credential-like environment variables filtered; tools that
+  require host files (`query_sqlite`, `run_skill_script`) refuse non-local
+  backends instead of silently reading host state.
 - Session branching and history tools (AU-89): `auriga sessions fork <session>
   --at <line>` creates a new, independently hash-chained session through any
   source event line without modifying the original log; `auriga sessions search`
