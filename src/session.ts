@@ -44,7 +44,15 @@ export class FullReplayAssembler implements ContextAssembler {
   async build(session: Session, tools: Tool[]): Promise<Message[]> {
     const toolList = tools.map((t) => `- ${t.name}: ${t.description}`).join("\n");
     const skillList = this.skills.length
-      ? `\n\nAvailable skills:\n${this.skills.map((s) => `- ${s.name}: ${s.description}`).join("\n")}`
+      ? `\n\nAvailable skills:\n${this.skills
+          .map((s) => {
+            const meta = [
+              s.version !== undefined ? `v${s.version}` : "",
+              s.source !== undefined ? `source ${s.source}` : "",
+            ].filter(Boolean);
+            return `- ${s.name}${meta.length > 0 ? ` (${meta.join(", ")})` : ""}: ${s.description}`;
+          })
+          .join("\n")}`
       : "";
     const system: Message = {
       role: "system",

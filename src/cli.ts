@@ -48,7 +48,8 @@ import {
   runEvalSuite,
   writeEvalReport,
 } from "./cli/eval.js";
-import { loadSkills } from "./skill/load.js";
+import { SkillCatalog } from "./skill/catalog.js";
+import { renderSkillInvocation } from "./skill/invoke.js";
 import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
@@ -395,6 +396,8 @@ interface InteractiveOptions {
   newSession: () => string;
   planController: PlanController;
   checkpointStore: CheckpointStore;
+  /** Shared catalog so `/skill:name` can hot-reload definitions from disk. */
+  skills: SkillCatalog;
 }
 
 async function runInteractive(initialGoal: string, deps: LoopDeps, options: InteractiveOptions): Promise<void> {
@@ -423,6 +426,16 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     completer: (line: string): [string[], string] => {
       const typed = line.trimStart();
       // Only the command word itself is completed; arguments are free text.
+      if (typed.startsWith("/skill:") && !typed.includes(" ")) {
+        const prefix = typed.slice("/skill:".length);
+        const names = options.skills
+          .list()
+          .map((skill) => skill.name)
+          .filter((name) => name.startsWith(prefix))
+          .sort()
+          .map((name) => `/skill:${name}`);
+        return [names, typed];
+      }
       if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
       // `@` completes a workspace path wherever it appears in the goal.
       if (atToken(line) !== null) {
@@ -651,6 +664,36 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
         out.note(err instanceof Error ? err.message : String(err));
       }
       showPrompt();
+      return;
+    }
+    if (name === "/skill") {
+      const reloaded = await options.skills.reload();
+      for (const failure of reloaded.failures) out.note(`skill load failed: ${failure.dir} — ${failure.error}`);
+      const skillName = args[0];
+      if (skillName === undefined) {
+        const list = options.skills.list();
+        if (list.length === 0) out.note("no skills loaded");
+        for (const skill of list) {
+          const meta = [
+            skill.version !== undefined ? `v${skill.version}` : "",
+            skill.source !== undefined ? `source ${skill.source}` : "",
+            skill.permissions !== undefined && skill.permissions.length > 0 ? `permissions ${skill.permissions.join(", ")}` : "",
+          ].filter(Boolean);
+          out.note(`${skill.name}${meta.length > 0 ? ` (${meta.join(", ")})` : ""}: ${skill.description}`);
+        }
+        showPrompt();
+        return;
+      }
+      const skill = options.skills.get(skillName);
+      if (!skill) {
+        const available = options.skills.list().map((candidate) => candidate.name).join(", ") || "(none)";
+        out.note(`unknown skill: ${skillName}; available: ${available}`);
+        showPrompt();
+        return;
+      }
+      const input = args.slice(1).join(" ");
+      out.note(`invoking skill ${skill.name}${skill.version !== undefined ? ` v${skill.version}` : ""}`);
+      steering.push({ role: "user", content: renderSkillInvocation(skill, input) });
       return;
     }
     out.note(`unknown command ${name} — /help lists them`);
@@ -1325,16 +1368,19 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
  * and skipped; the others still load.
  */
 async function loadConfiguredSkills(args: CliArgs, cwd: string): Promise<Skill[]> {
+  const catalog = await loadConfiguredSkillCatalog(args, cwd);
+  return catalog.skills;
+}
+
+async function loadConfiguredSkillCatalog(args: CliArgs, cwd: string): Promise<SkillCatalog> {
   const discovered = await discoverSkillDirs(cwd);
   const dirs = [...(args.skillDirs ?? []), ...discovered.project, ...discovered.user];
-  if (dirs.length === 0) return [];
-  const result = await loadSkills(dirs);
-  for (const f of result.failures) {
+  const catalog = new SkillCatalog(dirs);
+  const { failures } = await catalog.reload();
+  for (const f of failures) {
     process.stderr.write(`[auriga] skill load failed: ${f.dir} — ${f.error}\n`);
   }
-  const byName = new Map<string, Skill>();
-  for (const skill of result.skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
-  return [...byName.values()];
+  return catalog;
 }
 
 /** One goal per stdin line: `{"type":"user","message":{"role":"user","content":"…"}}`. */
@@ -1660,7 +1706,8 @@ async function main(): Promise<void> {
   if (!mcpEntries) return;
 
   const workspaceCwd = args.cwd ?? process.cwd();
-  const skills = await loadConfiguredSkills(args, workspaceCwd);
+  const skillCatalog = await loadConfiguredSkillCatalog(args, workspaceCwd);
+  const skills = skillCatalog.skills;
   const agentsMd = (await collectAgentsMd(workspaceCwd)).text;
 
   // User-level hooks only. A broken settings file is a warning, not a crash:
@@ -1975,6 +2022,7 @@ async function main(): Promise<void> {
       permission: sessionPermission,
       planController,
       checkpointStore: new CheckpointStore(config.cwd),
+      skills: skillCatalog,
       sessionId: () => sessionId,
       newSession: () => {
         const store = new SessionStore({ cwd: config.cwd });
