@@ -29,6 +29,10 @@ export interface ModelKitConfig {
   feature?: string;
   /** Per-request deadline in ms; absent means the adapter default. */
   requestTimeoutMs?: number;
+  /** Optional deadline in ms until the first response activity arrives. */
+  firstResponseTimeoutMs?: number;
+  /** Optional max silence in ms between streaming response chunks. */
+  streamIdleTimeoutMs?: number;
   /** Catalog cache path; defaults to `~/.auriga/hub-catalog.json`. */
   cachePath?: string;
   /** Fetch override: catalog pull, chat and usage reports share it. */
@@ -299,6 +303,8 @@ export class ModelKitAdapter implements ModelAdapter {
     if (this.inner) return this.inner;
     const { model } = await this.resolve();
     const timeout = this.config.requestTimeoutMs;
+    const firstTimeout = this.config.firstResponseTimeoutMs;
+    const idleTimeout = this.config.streamIdleTimeoutMs;
     this.inner = new OpenAIAdapter(
       {
         baseUrl: model.baseUrl,
@@ -306,6 +312,8 @@ export class ModelKitAdapter implements ModelAdapter {
         model: model.model,
         chatPath: model.endpoints.chat ?? "/chat/completions",
         ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
+        ...(firstTimeout !== undefined ? { firstResponseTimeoutMs: firstTimeout } : {}),
+        ...(idleTimeout !== undefined ? { streamIdleTimeoutMs: idleTimeout } : {}),
       },
       this.fetchImpl,
     );

@@ -106,6 +106,18 @@ export const httpFetchTool: Tool = {
       return fail("url must be a non-empty string");
     }
 
+    const capabilities = ctx.backend?.capabilities;
+    if (capabilities) {
+      if (!capabilities.available) {
+        return fail(
+          `http_fetch is unavailable: ${capabilities.unavailableReason ?? "execution backend is unavailable"}`,
+        );
+      }
+      if (capabilities.network === "denied") {
+        return fail("http_fetch is denied: network access is denied by the current execution backend");
+      }
+    }
+
     let parsed: URL;
     try {
       parsed = new URL(args.url);

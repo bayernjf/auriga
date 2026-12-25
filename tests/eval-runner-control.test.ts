@@ -62,6 +62,51 @@ describe("runEvalSet cost and control", () => {
     expect(summary.results[0]).toMatchObject({ passed: false, timedOut: true });
   });
 
+  it("uses the case timeout when no explicit override is given", async () => {
+    const ws = workspaceDirs();
+    let aborted = false;
+    const hanging: RunCase = (_goal, _workspace, signal) =>
+      new Promise<EvalRun>((resolve) => {
+        signal?.addEventListener("abort", () => {
+          aborted = true;
+          resolve({ term: { reason: "aborted", turns: 0, lastOutput: "aborted" }, events: [], elapsedMs: 1 });
+        });
+      });
+    const ownTimeout: EvalCase[] = [{ name: "own", goal: "go", timeoutMs: 20, check: () => true }];
+
+    const summary = await runEvalSet(ownTimeout, hanging, {
+      makeWorkspace: ws.make,
+      cleanupWorkspace: ws.cleanup,
+      caseTimeoutMs: 5000,
+    });
+
+    expect(aborted).toBe(true);
+    expect(summary.results[0]).toMatchObject({ passed: false, timedOut: true });
+  });
+
+  it("lets an explicit timeout override take precedence over the case timeout", async () => {
+    const ws = workspaceDirs();
+    let aborted = false;
+    const hanging: RunCase = (_goal, _workspace, signal) =>
+      new Promise<EvalRun>((resolve) => {
+        signal?.addEventListener("abort", () => {
+          aborted = true;
+          resolve({ term: { reason: "aborted", turns: 0, lastOutput: "aborted" }, events: [], elapsedMs: 1 });
+        });
+      });
+    const ownTimeout: EvalCase[] = [{ name: "own", goal: "go", timeoutMs: 5000, check: () => true }];
+
+    const summary = await runEvalSet(ownTimeout, hanging, {
+      makeWorkspace: ws.make,
+      cleanupWorkspace: ws.cleanup,
+      caseTimeoutMs: 6000,
+      caseTimeoutOverrideMs: 20,
+    });
+
+    expect(aborted).toBe(true);
+    expect(summary.results[0]).toMatchObject({ passed: false, timedOut: true });
+  });
+
   it("retries a retryable error on a fresh workspace and keeps the successful attempt", async () => {
     const ws = workspaceDirs();
     let calls = 0;

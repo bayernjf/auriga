@@ -146,6 +146,7 @@ export async function runRegressionCommand(args: CliArgs, ctx: RegressionContext
       ...(suiteDef.repo !== undefined ? { repo: suiteDef.repo } : {}),
       ...(suiteDef.linkDirs !== undefined ? { linkDirs: suiteDef.linkDirs } : {}),
       caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
+      ...(args.evalTimeout !== undefined ? { caseTimeoutOverrideMs: args.evalTimeout } : {}),
       ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
       ...(runs !== undefined ? { runs } : {}),
       onProgress: (line: string) => process.stderr.write(`${line}\n`),

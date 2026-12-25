@@ -34,6 +34,20 @@ export interface OpenAIConfig {
    * upstream hangs the turn, and the run with it.
    */
   requestTimeoutMs?: number;
+  /**
+   * Optional deadline for the first response activity: first streaming output
+   * (text or tool-call delta) or a complete non-streaming response. When it
+   * fires, retry/fallback can kick in long before the overall request timeout.
+   * Absent means the overall deadline is the only bound.
+   */
+  firstResponseTimeoutMs?: number;
+  /**
+   * Optional streaming inactivity deadline: reset on every response chunk and
+   * abort when the gap exceeds this value. Catches a stream that went silent
+   * after partial output; once output exists retry/fallback is intentionally
+   * not attempted, but the turn fails fast instead of hanging to requestTimeoutMs.
+   */
+  streamIdleTimeoutMs?: number;
 }
 
 /**
@@ -145,6 +159,14 @@ function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+interface AttemptWatch {
+  signal?: AbortSignal;
+  markFirstResponse: () => void;
+  noteActivity: () => void;
+  cleanup: () => void;
+  wrapFailure: (error: unknown, caller?: AbortSignal) => unknown;
+}
+
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
   private fetchImpl: typeof fetch;
@@ -170,11 +192,11 @@ export class OpenAIAdapter implements ModelAdapter {
     this.usage = undefined;
     let attempts = 0;
     for (;;) {
-      const deadline = this.deadline(signal);
+      const watch = this.attemptWatch(signal);
       try {
         const res = await this.fetchImpl(
           this.chatUrl(),
-          this.requestInit(messages, tools, false, deadline.signal),
+          this.requestInit(messages, tools, false, watch.signal),
         );
         if (!res.ok) throw httpFailure(res, await res.text());
         let data: { choices?: OpenAIChoice[]; usage?: unknown };
@@ -183,6 +205,7 @@ export class OpenAIAdapter implements ModelAdapter {
         } catch (err) {
           throw protocolFailure(`invalid JSON response: ${err instanceof Error ? err.message : String(err)}`);
         }
+        watch.markFirstResponse();
         const usage = parseUsage(data.usage);
         if (usage) this.usage = usage;
         const choice = data.choices?.[0];
@@ -193,9 +216,11 @@ export class OpenAIAdapter implements ModelAdapter {
         if (choice?.finish_reason) msg.finishReason = choice.finish_reason;
         const toolCalls = parseToolCalls(m.tool_calls);
         if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+        watch.cleanup();
         return msg;
       } catch (raw) {
-        const error = this.wrapFailure(raw, deadline, signal);
+        watch.cleanup();
+        const error = raw instanceof ModelTimeoutError ? raw : watch.wrapFailure(raw, signal);
         if (!this.shouldRetry(error, attempts, signal)) throw error;
         attempts += 1;
         await sleepMs(retryDelayMs(error, attempts - 1), signal);
@@ -212,12 +237,12 @@ export class OpenAIAdapter implements ModelAdapter {
     this.usage = undefined;
     let attempts = 0;
     for (;;) {
-      const deadline = this.deadline(signal);
+      const watch = this.attemptWatch(signal, this.config.streamIdleTimeoutMs);
       let partialOutput = false;
       try {
         let res = await this.fetchImpl(
           this.chatUrl(),
-          this.requestInit(messages, tools, true, deadline.signal, this.streamUsage),
+          this.requestInit(messages, tools, true, watch.signal, this.streamUsage),
         );
         if (!res.ok) {
           const detail = await res.text();
@@ -227,7 +252,7 @@ export class OpenAIAdapter implements ModelAdapter {
             this.streamUsage = false;
             res = await this.fetchImpl(
               this.chatUrl(),
-              this.requestInit(messages, tools, true, deadline.signal, false),
+              this.requestInit(messages, tools, true, watch.signal, false),
             );
             if (!res.ok) throw httpFailure(res, await res.text());
           } else {
@@ -249,7 +274,7 @@ export class OpenAIAdapter implements ModelAdapter {
           try {
             chunk = await reader.read();
           } catch (readError) {
-            const wrapped = this.wrapFailure(readError, deadline, signal);
+            const wrapped = watch.wrapFailure(readError, signal);
             if (wrapped instanceof ModelTimeoutError || (wrapped as Error).name === "AbortError") throw wrapped;
             throw new StreamInterruptedError(
               describeError(readError),
@@ -258,6 +283,7 @@ export class OpenAIAdapter implements ModelAdapter {
             );
           }
           if (chunk.done) break;
+          watch.noteActivity();
           buffer += decoder.decode(chunk.value, { stream: true });
           let idx = buffer.indexOf("\n\n");
           while (idx >= 0) {
@@ -274,12 +300,15 @@ export class OpenAIAdapter implements ModelAdapter {
               },
               (reason) => {
                 finishReason = reason;
+                watch.markFirstResponse();
               },
               () => {
                 doneSeen = true;
+                watch.markFirstResponse();
               },
               () => {
                 partialOutput = true;
+                watch.markFirstResponse();
               },
               acc,
             );
@@ -307,9 +336,14 @@ export class OpenAIAdapter implements ModelAdapter {
         const msg: Message = { role: "assistant", content };
         if (finishReason) msg.finishReason = finishReason;
         if (toolCalls.length > 0) msg.toolCalls = toolCalls;
+        watch.cleanup();
         return msg;
       } catch (raw) {
-        const error = raw instanceof StreamInterruptedError ? raw : this.wrapFailure(raw, deadline, signal);
+        watch.cleanup();
+        const error =
+          raw instanceof StreamInterruptedError || raw instanceof ModelTimeoutError
+            ? raw
+            : watch.wrapFailure(raw, signal);
         // Once text/tool deltas reached the caller, replaying the request would
         // duplicate visible output; fail explicitly instead of retrying.
         if (!partialOutput && this.shouldRetry(error, attempts, signal)) {
@@ -334,20 +368,72 @@ export class OpenAIAdapter implements ModelAdapter {
   }
 
   /**
-   * Race the caller's abort against one attempt's deadline; `expired` tells the
-   * two apart afterwards, since both surface as an aborted signal.
+   * Race the caller's abort against the overall deadline and the optional
+   * first-response deadline. The first-response timer is cleared as soon as
+   * streaming output arrives (or a complete non-streaming response is parsed),
+   * so a long but healthy stream is still bounded only by the overall timeout.
    */
-  private deadline(signal?: AbortSignal): { signal?: AbortSignal; expired: () => boolean } {
-    const ms = this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-    if (ms <= 0) return signal ? { signal, expired: () => false } : { expired: () => false };
-    const timeout = AbortSignal.timeout(ms);
-    return { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, expired: () => timeout.aborted };
-  }
-
-  /** Name the deadline when it ended the request; every other failure passes through untouched. */
-  private wrapFailure(error: unknown, deadline: { expired: () => boolean }, caller?: AbortSignal): unknown {
-    if (!deadline.expired() || caller?.aborted) return error;
-    return new ModelTimeoutError(this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, error);
+  private attemptWatch(caller?: AbortSignal, streamIdleMs?: number): AttemptWatch {
+    const overallMs = this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const overall = overallMs > 0 ? AbortSignal.timeout(overallMs) : undefined;
+    const firstMs = this.config.firstResponseTimeoutMs;
+    let firstExpired = false;
+    let firstTimer: ReturnType<typeof setTimeout> | undefined;
+    let firstController: AbortController | undefined;
+    if (firstMs !== undefined && firstMs > 0) {
+      firstController = new AbortController();
+      firstTimer = setTimeout(() => {
+        firstExpired = true;
+        firstController?.abort(new Error("first response timeout"));
+      }, firstMs);
+    }
+    let idleExpired = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const idleController =
+      streamIdleMs !== undefined && streamIdleMs > 0 ? new AbortController() : undefined;
+    const armIdle = (): void => {
+      if (!idleController || streamIdleMs === undefined) return;
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleExpired = true;
+        idleController.abort(new Error("stream idle timeout"));
+      }, streamIdleMs);
+    };
+    armIdle();
+    const signals: AbortSignal[] = [];
+    if (caller) signals.push(caller);
+    if (overall) signals.push(overall);
+    if (firstController) signals.push(firstController.signal);
+    if (idleController) signals.push(idleController.signal);
+    const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+    const clear = (): void => {
+      if (firstTimer !== undefined) {
+        clearTimeout(firstTimer);
+        firstTimer = undefined;
+      }
+      if (idleTimer !== undefined) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
+    };
+    return {
+      ...(signal !== undefined ? { signal } : {}),
+      markFirstResponse: () => {
+        if (firstTimer !== undefined) {
+          clearTimeout(firstTimer);
+          firstTimer = undefined;
+        }
+      },
+      noteActivity: armIdle,
+      cleanup: clear,
+      wrapFailure: (error, callerSignal) => {
+        if (callerSignal?.aborted) return error;
+        if (firstExpired && firstMs !== undefined) return new ModelTimeoutError(firstMs, error, "first_response");
+        if (idleExpired && streamIdleMs !== undefined) return new ModelTimeoutError(streamIdleMs, error, "stream_idle");
+        if (overall?.aborted) return new ModelTimeoutError(overallMs, error);
+        return error;
+      },
+    };
   }
 
   private chatUrl(): string {

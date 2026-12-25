@@ -62,6 +62,11 @@
 | [`iteration/2026-12-25-au-91.md`](iteration/2026-12-25-au-91.md) | AU-91 执行后端抽象：ExecutionBackend 接口与能力声明、LocalBackend/SandboxBackend、内置工具与 verify 迁移、超时/取消/输出/工作区边界统一、`--backend` 开关、环境过滤与非本地后端守卫、限制 |
 | [`iteration/2026-12-25-release-v0.8.0.md`](iteration/2026-12-25-release-v0.8.0.md) | v0.8.0 发布记录与真实模型验证：PR #43 / merge commit `6f7edca` / main CI / annotated tag 与 GitHub Release 附件 SHA-256、下载安装冒烟、CI 竞态修复 `38ab870`、真实模型 sandbox/repo-map/verify 任务与 npm 待 token 状态 |
 | [`iteration/2026-12-25-real-eval-v080.md`](iteration/2026-12-25-real-eval-v080.md) | v0.8.0 全量真实 eval 复测与能力 A/B 尝试：`evals/real` 0/6（5/6 超时及上游延迟归类）、model-hub/直连模型入口诊断、repo-map 多任务 A/B 未完成记录与后续建议 |
+| [`iteration/2026-12-25-eval-timeout-override.md`](iteration/2026-12-25-eval-timeout-override.md) | eval 超时显式覆盖：`--eval-timeout` 仅在显式传入时覆盖真实用例自带 `timeoutSec`，runner 优先级、`--improve`/`regression` 透传与测试 |
+| [`iteration/2026-12-25-first-response-timeout.md`](iteration/2026-12-25-first-response-timeout.md) | 模型首响超时：`firstResponseTimeoutMs` 在首个流式输出/完整响应前限时，可重试/fallback，区分 `ModelTimeoutError.phase`，配置与 kit/CLI 透传 |
+| [`iteration/2026-12-25-stream-idle-timeout.md`](iteration/2026-12-25-stream-idle-timeout.md) | 流式空闲超时：`streamIdleTimeoutMs` 在首响后按 chunk 间静默中止，`stream_idle` phase，已有部分输出时快速失败不重试/fallback |
+| [`iteration/2026-12-25-fallback-endpoints.md`](iteration/2026-12-25-fallback-endpoints.md) | fallback 独立端点：`fallbackModels` 支持带独立 `baseUrl`/`apiKey` 与超时覆盖的对象，可跨 provider 切换；校验、CLI 测试与限制 |
+| [`iteration/2026-12-25-http-fetch-network-policy.md`](iteration/2026-12-25-http-fetch-network-policy.md) | http_fetch 网络策略：遵守执行后端 `available` / `network` 能力，禁网或后端不可用时 fail closed，覆盖 AU-91 遗留缺口 |
 
 ## 子目录
 
@@ -69,7 +74,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 37 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 42 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

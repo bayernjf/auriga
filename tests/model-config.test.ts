@@ -82,6 +82,50 @@ describe("parseModelConfig", () => {
     }
   });
 
+  it("accepts an optional firstResponseTimeoutMs in both shapes", () => {
+    const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", firstResponseTimeoutMs: 30_000 }));
+    expect(hub.kind === "hub" ? hub.firstResponseTimeoutMs : undefined).toBe(30_000);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", firstResponseTimeoutMs: 45_000 }),
+    );
+    expect(direct.kind === "openai" ? direct.firstResponseTimeoutMs : undefined).toBe(45_000);
+  });
+
+  it("leaves firstResponseTimeoutMs absent when it is not configured", () => {
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "firstResponseTimeoutMs",
+    );
+  });
+
+  it("rejects a firstResponseTimeoutMs that is not a positive integer", () => {
+    for (const bad of [0, -1, 1.5, "1000"]) {
+      const text = JSON.stringify({ hubUrl: "http://hub", hubToken: "t", firstResponseTimeoutMs: bad });
+      expect(() => parseModelConfig(text)).toThrow(/firstResponseTimeoutMs: expected a positive integer/);
+    }
+  });
+
+  it("accepts an optional streamIdleTimeoutMs in both shapes", () => {
+    const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", streamIdleTimeoutMs: 30_000 }));
+    expect(hub.kind === "hub" ? hub.streamIdleTimeoutMs : undefined).toBe(30_000);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", streamIdleTimeoutMs: 45_000 }),
+    );
+    expect(direct.kind === "openai" ? direct.streamIdleTimeoutMs : undefined).toBe(45_000);
+  });
+
+  it("leaves streamIdleTimeoutMs absent when it is not configured", () => {
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "streamIdleTimeoutMs",
+    );
+  });
+
+  it("rejects a streamIdleTimeoutMs that is not a positive integer", () => {
+    for (const bad of [0, -1, 1.5, "1000"]) {
+      const text = JSON.stringify({ hubUrl: "http://hub", hubToken: "t", streamIdleTimeoutMs: bad });
+      expect(() => parseModelConfig(text)).toThrow(/streamIdleTimeoutMs: expected a positive integer/);
+    }
+  });
+
   it("accepts an optional contextWindowTokens in both shapes", () => {
     const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", contextWindowTokens: 128_000 }));
     expect(hub.kind === "hub" ? hub.contextWindowTokens : undefined).toBe(128_000);
@@ -118,10 +162,67 @@ describe("parseModelConfig", () => {
     );
   });
 
+  it("accepts fallback objects with an independent endpoint and timeout overrides", () => {
+    const parsed = parseModelConfig(
+      JSON.stringify({
+        baseUrl: "https://primary.example/v1",
+        apiKey: "primary-key",
+        model: "primary",
+        fallbackModels: [
+          {
+            model: " backup ",
+            baseUrl: "https://backup.example/v1",
+            apiKey: "backup-key",
+            requestTimeoutMs: 120000,
+            firstResponseTimeoutMs: 30000,
+            streamIdleTimeoutMs: 30000,
+          },
+          {
+            model: "backup",
+            baseUrl: "https://backup.example/v1",
+            apiKey: "backup-key",
+            requestTimeoutMs: 120000,
+            firstResponseTimeoutMs: 30000,
+            streamIdleTimeoutMs: 30000,
+          },
+          "same-endpoint",
+          { model: "same-endpoint-with-timeout", firstResponseTimeoutMs: 15000 },
+        ],
+      }),
+    );
+    expect(parsed.kind === "openai" ? parsed.fallbackModels : undefined).toEqual([
+      {
+        model: "backup",
+        baseUrl: "https://backup.example/v1",
+        apiKey: "backup-key",
+        requestTimeoutMs: 120000,
+        firstResponseTimeoutMs: 30000,
+        streamIdleTimeoutMs: 30000,
+      },
+      "same-endpoint",
+      { model: "same-endpoint-with-timeout", firstResponseTimeoutMs: 15000 },
+    ]);
+  });
+
   it("rejects malformed fallbackModels", () => {
     for (const bad of ["backup", [""], ["ok", 1], [null]]) {
       const text = JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", fallbackModels: bad });
-      expect(() => parseModelConfig(text)).toThrow(/fallbackModels: expected an array of non-empty strings/);
+      expect(() => parseModelConfig(text)).toThrow(/fallbackModels/);
+    }
+  });
+
+  it("validates fallback object fields fail closed", () => {
+    const badObjects: Array<[unknown, RegExp]> = [
+      [{}, /fallbackModels\[0\]\.model/],
+      [{ model: "x", baseUrl: "https://b" }, /baseUrl and apiKey must be provided together/],
+      [{ model: "x", apiKey: "k" }, /baseUrl and apiKey must be provided together/],
+      [{ model: "x", baseUrl: "", apiKey: "k" }, /fallbackModels\[0\]\.baseUrl/],
+      [{ model: "x", unknown: true }, /unknown keys for fallback object/],
+      [{ model: "x", firstResponseTimeoutMs: 0 }, /fallbackModels\[0\]\.firstResponseTimeoutMs/],
+    ];
+    for (const [item, pattern] of badObjects) {
+      const text = JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", fallbackModels: [item] });
+      expect(() => parseModelConfig(text)).toThrow(pattern);
     }
   });
 });

@@ -71,8 +71,10 @@ export interface RepoWorkspace {
 
 export interface EvalSuiteOptions {
   budget?: ImprovementBudget;
-  /** Abort a case that runs longer than this; the case is recorded as failed. */
+  /** Default cap for a case that does not declare its own timeout. */
   caseTimeoutMs?: number;
+  /** Explicit CLI override that takes precedence over a case's own timeout. */
+  caseTimeoutOverrideMs?: number;
   /** Extra attempts for a case whose run ended in a retryable error (default 0). */
   retries?: number;
   /** Decides whether a failed run is worth retrying; defaults to network errors. */
@@ -184,6 +186,7 @@ interface CaseRunner {
   make: (c: EvalCase) => string;
   cleanup: (dir: string) => void;
   caseTimeoutMs: number | undefined;
+  caseTimeoutOverrideMs: number | undefined;
   retries: number;
   retryable: (term: Termination) => boolean;
 }
@@ -196,7 +199,7 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
     // A retry gets a fresh workspace: the previous attempt may have left
     // half-written files behind, and a retry must not inherit them.
     const workspace = r.make(c);
-    const timeoutMs = c.timeoutMs ?? r.caseTimeoutMs;
+    const timeoutMs = r.caseTimeoutOverrideMs ?? c.timeoutMs ?? r.caseTimeoutMs;
     try {
       c.setup?.(workspace);
       const outcome = await runWithTimeout(c.goal, workspace, r.run, timeoutMs);
@@ -453,6 +456,7 @@ export async function runEvalSet(
     make,
     cleanup,
     caseTimeoutMs: options.caseTimeoutMs,
+    caseTimeoutOverrideMs: options.caseTimeoutOverrideMs,
     retries: options.retries ?? 0,
     retryable: options.retryable ?? isRetryableError,
   };

@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Model timeout guards (AU-94/AU-95): optional `firstResponseTimeoutMs`
+  (deadline before the first streaming delta or a complete non-streaming
+  response) and `streamIdleTimeoutMs` (maximum silence between streaming
+  chunks). Both are accepted by hub and direct configs and forwarded through
+  `ModelKitAdapter`; a `stream_idle` stall after partial output fails fast
+  without retrying or falling back.
+- Independent fallback targets (AU-96): `fallbackModels` entries may be objects
+  with `model`, paired `baseUrl`/`apiKey`, and optional `requestTimeoutMs`,
+  `firstResponseTimeoutMs`, `streamIdleTimeoutMs`, enabling cross-provider
+  fallback while keeping string entries compatible.
+
+### Changed
+
+- Explicit `--eval-timeout` now overrides per-case timeouts, including
+  `case.json` `timeoutSec` in real eval sets, across `--eval`, `--improve`,
+  and `regression`; omitting the flag preserves the existing per-case timeout
+  behavior (AU-93).
+
+### Fixed
+
+- `http_fetch` now honors the execution backend's `available` and `network`
+  capabilities, refusing unavailable backends and network-denied sandboxes
+  before opening a socket (AU-97).
+
 ## [0.8.0] - 2026-12-25
 
 This release rolls up the 0.6.0 (complex coding agent), 0.7.0 (capability

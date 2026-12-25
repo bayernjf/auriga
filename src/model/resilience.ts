@@ -41,11 +41,19 @@ export class ModelRequestError extends Error {
 /** Request deadline expired (not a caller abort). */
 export class ModelTimeoutError extends Error {
   readonly timeoutMs: number;
+  readonly phase: "request" | "first_response" | "stream_idle";
 
-  constructor(timeoutMs: number, cause?: unknown) {
-    super(`model request timed out after ${timeoutMs}ms`, cause === undefined ? undefined : { cause });
+  constructor(timeoutMs: number, cause?: unknown, phase: "request" | "first_response" | "stream_idle" = "request") {
+    const label =
+      phase === "first_response"
+        ? "model first response timed out"
+        : phase === "stream_idle"
+          ? "model stream idle timed out"
+          : "model request timed out";
+    super(`${label} after ${timeoutMs}ms`, cause === undefined ? undefined : { cause });
     this.name = "ModelTimeoutError";
     this.timeoutMs = timeoutMs;
+    this.phase = phase;
   }
 }
 

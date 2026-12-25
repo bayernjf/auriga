@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,11 +8,13 @@ import { isolatedEnv, runCli } from "./helpers/run-cli.js";
 interface Upstream {
   url: string;
   models: string[];
+  auths: string[];
   stop(): Promise<void>;
 }
 
 async function startUpstream(statusByModel: Record<string, number>): Promise<Upstream> {
   const models: string[] = [];
+  const auths: string[] = [];
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -20,6 +22,7 @@ async function startUpstream(statusByModel: Record<string, number>): Promise<Ups
       const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { model?: string };
       const model = body.model ?? "";
       models.push(model);
+      auths.push(req.headers.authorization ?? "");
       const status = statusByModel[model] ?? 200;
       if (status !== 200) {
         res.writeHead(status, { "Content-Type": "text/plain" });
@@ -41,6 +44,7 @@ async function startUpstream(statusByModel: Record<string, number>): Promise<Ups
   return {
     url: `http://127.0.0.1:${port}`,
     models,
+    auths,
     stop: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
@@ -114,6 +118,39 @@ describe("--fallback-models (AU-90)", () => {
       expect(upstream.models).toEqual(["primary"]);
     } finally {
       await upstream.stop();
+    }
+  });
+
+  it("uses a fallback object with its own endpoint and key", { timeout: 60000 }, async () => {
+    const primary = await startUpstream({ primary: 503 });
+    const backup = await startUpstream({ backup: 200 });
+    try {
+      const dir = makeDir();
+      const configPath = join(dir, "model.json");
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          baseUrl: primary.url,
+          apiKey: "primary-key",
+          model: "primary",
+          fallbackModels: [{ model: "backup", baseUrl: backup.url, apiKey: "backup-key" }],
+        }),
+        { mode: 0o600 },
+      );
+      const result = await runCli(
+        ["-p", "--model-config", configPath, "goal"],
+        isolatedEnv(makeDir()),
+        dir,
+      );
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("answer from backup");
+      expect(primary.models).toEqual(["primary", "primary", "primary"]);
+      expect(backup.models).toEqual(["backup"]);
+      expect(primary.auths).toEqual(["Bearer primary-key", "Bearer primary-key", "Bearer primary-key"]);
+      expect(backup.auths).toEqual(["Bearer backup-key"]);
+    } finally {
+      await primary.stop();
+      await backup.stop();
     }
   });
 
