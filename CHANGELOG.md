@@ -6,12 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
 - Memory P2 — Dream 2.0 propose/adopt split: `--dream --out <dir>` writes a
   `proposal.jsonl` + `diff.md` with event-level `sources` and drops candidates
-  without sources; `--apply` snapshots, deduplicates, reviews and marks
-  superseded entries via `store.rewrite` (AU-74).
+  without sources; `--dream --apply <dir>` snapshots, deduplicates, reviews
+  and marks superseded entries via `store.rewrite` (AU-74).
 - Memory P3 — versioned snapshots and rollback: `--memory-rollback <snapshot>`
   takes a pre-rollback snapshot before replacing the store (byte-identical
   restore, snapshots pruned to the newest 20) (AU-75).
@@ -28,6 +30,13 @@ All notable changes to this project are documented here. The format follows
   attempts; `Retry-After` honoured up to 60s, otherwise exponential backoff
   2s/4s/8s/16s capped at 30s, abortable via `signal`) on both `generate()` and
   `generateStream()`. Non-429 4xx/5xx errors still fail immediately (`263f243`).
+
+### Changed
+
+- `--dream` now requires an explicit two-step invocation: propose with
+  `auriga --dream --log-file PATH|--log-dir DIR --out DIR`, then adopt with
+  `auriga --dream --apply DIR`. Calling `--dream` without `--out` or `--apply`
+  prints this usage and does not write to the memory store.
 
 ### Fixed
 
