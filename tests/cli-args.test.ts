@@ -132,6 +132,14 @@ describe("parseArgs", () => {
     expect(args.goal).toBe("do it");
   });
 
+  it("parses --fallback-models as a comma-separated chain", () => {
+    const args = parseArgs(["-p", "--fallback-models", "backup, backup2", "do it"]);
+    expect(args.fallbackModels).toEqual(["backup", "backup2"]);
+    expect(args.goal).toBe("do it");
+    expect(parseArgs(["-p", "--fallback-models", " "]).usageError).toMatch(/--fallback-models requires/);
+    expect(parseArgs(["-p", "--fallback-models"]).usageError).toMatch(/--fallback-models requires/);
+  });
+
   it("parses --mock as an explicit opt-in", () => {
     expect(parseArgs(["-p", "--mock", "goal"]).mock).toBe(true);
     expect(parseArgs(["-p", "goal"]).mock).toBeUndefined();
