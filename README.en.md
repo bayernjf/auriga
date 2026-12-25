@@ -123,6 +123,25 @@ are counted explicitly. The index skips generated/hidden directories and
 symlinks, and read/parse failures degrade to no map rather than failing a run.
 It is off by default and composes after AGENTS.md, memory, and host instructions.
 
+Read-only planning and checkpoints are also available:
+
+```bash
+auriga -p --plan "inspect the auth flow and propose changes"
+auriga plan list
+auriga plan approve <id>
+auriga plan execute <id>
+auriga checkpoint create
+auriga checkpoint restore <id> --out /tmp/auriga-restore
+```
+
+`--plan` (or `/plan` in the interactive UI) allows only D0 tools and the
+structured `update_plan` tool. Writes and shell commands are rejected until a
+human approves the plan. Each executed step owns a session log; completed steps
+are skipped and interrupted steps resume without repeating settled effects.
+Checkpoint restore prints added/modified/deleted paths and only writes to a new
+or empty directory outside the live workspace. ACP accepts `--plan` at startup,
+but approval currently uses the CLI.
+
 ## Documentation
 
 The full documentation is in Chinese:

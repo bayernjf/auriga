@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows
   summary with hard token/symbol ceilings (`--repo-map-tokens`,
   `--repo-map-symbols`), explicit omission counts, and best-effort fallback for
   unreadable or unsupported files (AU-85).
+- Read-only plan mode (`--plan`, `/plan`) with structured `update_plan` drafts,
+  human approval, per-step status, and resumable `auriga plan execute` runs.
+  Completed steps are skipped and settled tool effects are not repeated after
+  an interruption (AU-84).
+- Workspace checkpoints (`auriga checkpoint create|list|show|restore`) store
+  file hashes, modes and optional plan state. Restore prints a diff and only
+  writes to a new or empty directory outside the live workspace (AU-84).
 
 ### Fixed
 

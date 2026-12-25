@@ -11,7 +11,7 @@
 ## 状态
 
 - 版本：`0.5.0`（GitHub tag `v0.5.0` 与 GitHub Release 均已发布；npm 当前 `latest` 仍为 `0.4.0`，`0.5.0` 的 npm 发布待有效发布 token）；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1 命令行基线、H2 ACP server、H3（会话、注入、多轮）、H4（上下文与技能）与 H5 hooks 已完成；下一步 H6 登记与上游。`0.5.0` 带来执行可靠性加固（进程树清理、有界输出、eval 超时、sandbox fail-closed）、`--improve` 可配置预算与真实 eval 基线、`auriga trace` / `sessions verify` 会话哈希链，以及 `auriga history` / `auriga regression` 回归历史。
-- 验证：`npm run typecheck`、`npm test`（115 文件 / 1094 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
+- 验证：`npm run typecheck`、`npm test`（118 文件 / 1114 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样，当前主线是让 `--improve` 跑在真实仓库集上，见 handoff §迭代路线图 P0）。
 - 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm `latest`（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，npm 发布待有效发布 token。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
@@ -117,6 +117,10 @@ npm run build
 | `/cost` | 本终端累计的 token |
 | `/status` | 模型 / 工作区 / 危险等级 / 会话 id / token / 本会话 always 放行的工具 |
 | `/danger <0-3>` | 改当前的危险等级上限，下一次调用即生效 |
+| `/plan` | 进入只读计划模式；模型只能读取、搜索并更新计划草案 |
+| `/approve` | 批准当前草案并退出计划模式；执行用 `auriga plan execute <id>` |
+| `/plan-status` | 查看当前计划与步骤状态 |
+| `/checkpoint` | 给当前工作区与计划状态创建 checkpoint |
 | `/exit` | 退出（`/quit` 同义） |
 
 **审批**：默认 D1 下，`run_shell`（D3）不再直接拒绝，而是问一次：
@@ -146,11 +150,22 @@ npm run build
 - 会话：每次运行默认落一份会话到 `~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl`。`--session-id <uuid>` 指定新会话的 id（与 `--log-file`、`--resume`、`--continue` 互斥）；`--resume <uuid>` 按 id 续接并带上新 goal，`--continue` 续接本目录最近一次会话（两者都要给 goal）；不带 id 的 `--resume` 仍是从 `--log-file` 恢复未完成的工具调用。
 - 工作区上下文（自动，无需 flag）：`AGENTS.md` 从 git 根逐级收到 cwd（近的在后、优先级高），最前面是 `~/.auriga/AGENTS.md`；不在 git 仓库里时只取 cwd 这一级；总量上限 32 KB，超出时丢掉最早的文件并在文本里点名。
 - Repo map（可选）：`--repo-map` 在每轮模型请求前注入按当前目标排序的仓库符号摘要；支持 TypeScript/JavaScript、Python、Go、Rust、Java/Kotlin/C# 与 C/C++ 的常见声明。`--repo-map-tokens <n>` 控制总 token 上限（默认 2048），`--repo-map-symbols <n>` 控制符号数上限（默认 250）；超出时明确写出省略数量。索引跳过 `node_modules`、构建产物、隐藏目录与符号链接，读取失败只降级、不阻断运行。关闭时不改变原有上下文；开启后顺序固定为 base prompt → AGENTS.md → memory index → host appendix → repo map → 工具/技能清单，历史压缩仍只作用于消息历史。
+- 计划模式（可选）：`--plan` 或交互式 `/plan` 进入只读计划模式，只放行 D0 工具与 `update_plan`，写文件和 shell 在执行前被拒绝。计划保存在 `.auriga/plans/<id>.json`，包含目标、步骤、风险、验证命令与允许修改路径；人审后执行：
+
+  ```bash
+  auriga -p --plan "先分析认证流程，再给修改方案"
+  auriga plan list
+  auriga plan approve <id>
+  auriga plan execute <id>
+  ```
+
+  每个步骤使用独立会话，已完成步骤跳过；中断的 `running` 步骤会续接同一会话，已 settle 的副作用不会重复。`auriga plan execute` 开始前和每个步骤完成后自动创建 checkpoint。
+- checkpoint：`auriga checkpoint create|list|show <id>` 管理工作区快照，`auriga checkpoint restore <id> --out <dir>` 先展示 added/modified/deleted 差异，再恢复到工作区外的新建或空目录。它不会覆盖 live workspace；非空目录、工作区子目录和指向工作区的符号链接都会被拒绝。快照跳过依赖/构建目录、隐藏目录、符号链接、大于 8 MiB 的文件与潜在凭据文件，并保存文件 mode 与可选计划状态。
 - 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。
 - `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
 - `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
-- `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。
+- `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。启动时加 `--plan` 可让每个 ACP 会话从只读计划模式开始；ACP 暂无原生审批方法，批准计划仍使用 CLI `auriga plan approve <id>`。
 
 客户端系统提示：`session/new` / `load` / `resume` 可带 `systemPrompt: { mode: "append", content: [{ type: "text", text }] }`，与 `--append-system-prompt` 走同一入口（客户端的排在 flag 之后）；握手只声明 append 模式，`override`、非文本块与空内容回 `-32602` 且不创建会话。
 
@@ -203,6 +218,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 - **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。例外：`--eval` / `--improve` 的子进程在一次性 worktree 里默认 D3。
 - **没有 OS 沙箱**：D0–D3 是进程内权限门，`run_shell` 仍以你的用户权限执行。不要在不信任的仓库或提示词上放开 D3。
 - **会话落盘**：`~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 保存完整对话与工具输出（可能包含代码片段）；不需要时直接删除对应文件。
+- **计划与 checkpoint**：`.auriga/plans/` 与 `.auriga/checkpoints/` 位于工作区内但已被 Git 忽略；checkpoint 会复制工作区文件，可能包含源码。潜在凭据文件会被跳过，但仍应像对待会话日志一样保护该目录。
 - **模型密钥**：`~/.auriga/model.json` 是明文，建议 `chmod 600`；不要把密钥写进仓库或 `AGENTS.md`。
 - **无遥测**：当前不采集任何遥测。
 - **平台**：只在 macOS / Linux 验证过，Windows 未验证。
