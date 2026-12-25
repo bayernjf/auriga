@@ -108,6 +108,20 @@ describe("parseArgs", () => {
     expect(parseArgs(["--improve-budget-tokens"]).usageError).toContain("requires a value");
   });
 
+  it("parses --backend and rejects conflicting sandbox modes", () => {
+    const sandbox = parseArgs(["-p", "--backend", "sandbox", "go"]);
+    expect(sandbox.backend).toBe("sandbox");
+    expect(sandbox.usageError).toBeUndefined();
+    expect(parseArgs(["--backend", "local", "go"]).backend).toBe("local");
+    expect(parseArgs(["--backend", "ssh", "go"]).usageError).toContain("--backend");
+    expect(parseArgs(["--backend"]).usageError).toContain("--backend requires");
+    expect(parseArgs(["--backend", "local", "--sandbox", "workspace", "go"]).usageError).toContain("conflicts");
+    expect(parseArgs(["--backend", "sandbox", "--sandbox", "off", "go"]).usageError).toContain("conflicts");
+    const legacy = parseArgs(["--sandbox", "workspace", "go"]);
+    expect(legacy.backend).toBeUndefined();
+    expect(legacy.sandbox).toBe("workspace");
+  });
+
   it("parses repo map flags and rejects invalid budgets", () => {
     const args = parseArgs(["--repo-map", "--repo-map-tokens", "1500", "--repo-map-symbols", "80", "goal"]);
     expect(args.repoMap).toEqual({ maxTokens: 1500, maxSymbols: 80 });
