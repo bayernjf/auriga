@@ -300,6 +300,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           model: session.runtime.model,
           registry: session.runtime.registry,
           executor: session.runtime.executor,
+          backend: session.runtime.backend,
           config: { ...session.runtime.config, maxTurns: turnsBefore + options.maxTurns },
           sessionId: session.id,
           planSessionId: session.id,

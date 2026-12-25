@@ -1,6 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 import { readZip } from "../zip.js";
 
 /**
@@ -220,6 +220,7 @@ export const readXlsxTool: Tool = {
 
     const abs = resolveWithinCwd(ctx.cwd, args.path);
     if (!abs) return fail(`path outside cwd: ${args.path}`);
+    const backend = backendForContext(ctx);
 
     const hasHeader = args.hasHeader === undefined ? true : args.hasHeader;
     if (typeof hasHeader !== "boolean") return fail("hasHeader must be a boolean");
@@ -229,7 +230,7 @@ export const readXlsxTool: Tool = {
     const limit = Math.min(Math.floor(rawLimit), MAX_LIMIT);
 
     try {
-      const info = await stat(abs);
+      const info = await backend.stat(abs);
       if (!info.isFile()) return fail(`not a file: ${args.path}`);
       if (info.size > MAX_FILE_BYTES) {
         return fail(`file too large: ${String(info.size)} bytes (max ${String(MAX_FILE_BYTES)})`);
@@ -240,7 +241,7 @@ export const readXlsxTool: Tool = {
 
     let entries: Map<string, Buffer>;
     try {
-      entries = readZip(await readFile(abs));
+      entries = readZip(await backend.read(abs, { encoding: "buffer" }));
     } catch (e) {
       return fail(`unreadable xlsx: ${(e as Error).message}`);
     }

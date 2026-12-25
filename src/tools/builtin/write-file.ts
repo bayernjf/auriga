@@ -1,7 +1,6 @@
-import { writeFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 export const writeFileTool: Tool = {
   name: "write_file",
@@ -25,8 +24,7 @@ export const writeFileTool: Tool = {
       return { ok: false, output: "", truncated: false, error: `path outside cwd: ${path}` };
     }
     try {
-      await mkdir(dirname(abs), { recursive: true });
-      await writeFile(abs, content, "utf8");
+      await backendForContext(ctx).write(abs, content);
       return { ok: true, output: `wrote ${Buffer.byteLength(content)} bytes to ${path}`, truncated: false };
     } catch (e) {
       return { ok: false, output: "", truncated: false, error: (e as Error).message };

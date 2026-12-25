@@ -1,7 +1,7 @@
-import { readFile, stat } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { pptxParagraphs, slideIndex } from "../ooxml.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 import { readZip } from "../zip.js";
 
 /**
@@ -56,13 +56,14 @@ export const readPptxTool: Tool = {
 
     const abs = resolveWithinCwd(ctx.cwd, args.path);
     if (!abs) return fail(`path outside cwd: ${args.path}`);
+    const backend = backendForContext(ctx);
 
     const rawLimit = typeof args.limit === "number" ? args.limit : MAX_SLIDES;
     if (!Number.isFinite(rawLimit) || rawLimit <= 0) return fail("limit must be a positive number");
     const limit = Math.min(Math.floor(rawLimit), MAX_SLIDES);
 
     try {
-      const info = await stat(abs);
+      const info = await backend.stat(abs);
       if (!info.isFile()) return fail(`not a file: ${args.path}`);
       if (info.size > MAX_FILE_BYTES) {
         return fail(`file too large: ${String(info.size)} bytes (max ${String(MAX_FILE_BYTES)})`);
@@ -73,7 +74,7 @@ export const readPptxTool: Tool = {
 
     let entries: Map<string, Buffer>;
     try {
-      entries = readZip(await readFile(abs));
+      entries = readZip(await backend.read(abs, { encoding: "buffer" }));
     } catch (e) {
       return fail(`unreadable pptx: ${(e as Error).message}`);
     }

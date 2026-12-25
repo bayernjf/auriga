@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncCtor } from "node:sqlite";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 /**
  * Read-only SQLite query tool — the auriga port of agent-world's `database`
@@ -80,6 +81,10 @@ export const querySqliteTool: Tool = {
 
     const abs = resolveWithinCwd(ctx.cwd, args.path);
     if (!abs) return fail(`path outside cwd: ${args.path}`);
+    const backend = backendForContext(ctx);
+    if (!backend.capabilities.localFiles) {
+      return fail(`query_sqlite requires a local backend; backend "${backend.id}" cannot open host SQLite files`);
+    }
 
     const parsed = singleStatement(args.sql);
     if ("error" in parsed) return fail(parsed.error);

@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 /** Occurrences of `old` in `text`, counted without building a regex from it. */
 export function countOccurrences(text: string, old: string): number {
@@ -65,9 +65,10 @@ export const editFileTool: Tool = {
     if (!abs) {
       return { ok: false, output: "", truncated: false, error: `path outside cwd: ${path}` };
     }
+    const backend = backendForContext(ctx);
     let content: string;
     try {
-      content = await readFile(abs, "utf8");
+      content = await backend.read(abs, { encoding: "utf8" });
     } catch (e) {
       return { ok: false, output: "", truncated: false, error: (e as Error).message };
     }
@@ -90,7 +91,7 @@ export const editFileTool: Tool = {
           new_string +
           content.slice(content.indexOf(old_string) + old_string.length);
     try {
-      await writeFile(abs, next, "utf8");
+      await backend.write(abs, next);
     } catch (e) {
       return { ok: false, output: "", truncated: false, error: (e as Error).message };
     }

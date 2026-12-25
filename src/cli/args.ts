@@ -75,6 +75,8 @@ export interface CliArgs {
   contextWindow?: number;
   /** `--no-budget`: disable the pre-request token budget. */
   noBudget?: boolean;
+  /** `--backend`: execution backend (local default; sandbox wraps run_shell/scripts). */
+  backend?: "local" | "sandbox";
   /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS). */
   sandbox?: "off" | "workspace";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
@@ -181,6 +183,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--output-format",
   "--permission-mode",
   "--context-window",
+  "--backend",
   "--sandbox",
   "--since",
   "--project",
@@ -254,6 +257,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let at: number | undefined;
   let contextWindow: number | undefined;
   let noBudget = false;
+  let backendChoice: "local" | "sandbox" | undefined;
   let sandboxMode: "off" | "workspace" | undefined;
   let sandboxNetwork = false;
   let resume = false;
@@ -398,6 +402,12 @@ export function parseArgs(argv: string[]): CliArgs {
         at = parsed;
       }
     }
+    else if (a === "--backend") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--backend requires a value: local | sandbox";
+      else if (value === "local" || value === "sandbox") backendChoice = value;
+      else usageError ??= `--backend: unknown value "${value}" (expected local | sandbox)`;
+    }
     else if (a === "--sandbox") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
@@ -467,6 +477,12 @@ export function parseArgs(argv: string[]): CliArgs {
   }
   // Bypassing confirmations always means D3, whatever --danger-level said.
   if (skipPermissions || permissionMode === "bypassPermissions") dangerLevel = 3;
+  if (backendChoice === "sandbox" && sandboxMode === "off") {
+    usageError ??= "--backend sandbox conflicts with --sandbox off";
+  }
+  if (backendChoice === "local" && sandboxMode === "workspace") {
+    usageError ??= "--backend local conflicts with --sandbox workspace";
+  }
 
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
@@ -505,6 +521,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (at !== undefined) args.at = at;
   if (contextWindow !== undefined) args.contextWindow = contextWindow;
   if (noBudget) args.noBudget = true;
+  if (backendChoice !== undefined) args.backend = backendChoice;
   if (sandboxMode !== undefined) args.sandbox = sandboxMode;
   if (sandboxNetwork) args.sandboxNetwork = true;
   if (resume) args.resume = true;

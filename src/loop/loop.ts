@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import type { Message, Termination, TokenUsage, ToolCall, ToolContext, ToolResult } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import type { ContextAssembler, Session, SessionConfig } from "../session.js";
@@ -20,7 +19,7 @@ import {
   type BudgetAction,
 } from "../context/budget.js";
 import { ModelSummarizer } from "../model/summarizer.js";
-import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
+import { backendForContext, type ExecutionBackend } from "../execution/index.js";
 import type { DiagnosticsProvider } from "../lsp/types.js";
 
 function appendModelAudit(log: EventLog, model: ModelAdapter): void {
@@ -67,6 +66,8 @@ export interface LoopDeps {
   getPlanMode?: () => boolean;
   /** Session id used by plan tooling. */
   planSessionId?: string;
+  /** Execution backend (AU-91); defaults to a local backend for config.cwd. */
+  backend?: ExecutionBackend;
 }
 
 /** Start a new session: record the goal, then drive the loop. */
@@ -79,9 +80,17 @@ export async function runAgentLoop(goal: string, deps: LoopDeps): Promise<Termin
 /** Resume an interrupted session: reconcile unsettled effects, then drive on. */
 export async function resumeAgentLoop(deps: LoopDeps, goal?: string): Promise<Termination> {
   const log = deps.log ?? new InMemoryEventLog();
-  const ctx: ToolContext = deps.signal
-    ? { cwd: deps.config.cwd, signal: deps.signal }
-    : { cwd: deps.config.cwd };
+  const backend =
+    deps.backend ??
+    backendForContext({
+      cwd: deps.config.cwd,
+      ...(deps.config.sandbox !== undefined ? { sandbox: deps.config.sandbox } : {}),
+    });
+  const ctx: ToolContext = {
+    cwd: deps.config.cwd,
+    backend,
+    ...(deps.signal ? { signal: deps.signal } : {}),
+  };
   await reconcilePending(log, deps, ctx);
   // A resumed session may also carry a new goal (H3-2): the unfinished tool
   // calls settle first, then the new request joins the same conversation.
@@ -105,44 +114,25 @@ async function reconcilePending(log: EventLog, deps: LoopDeps, ctx: ToolContext)
   }
 }
 
-/** Run the verify command in the workspace and capture its outcome (never throws). */
-async function runVerifyCommand(command: string, cwd: string, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, { shell: true, cwd, detached: process.platform !== "win32" });
-    const stdout = new BoundedTextBuffer();
-    const stderr = new BoundedTextBuffer();
-    let settled = false;
-    const stopTree = () => {
-      terminateProcessTree(child, "SIGTERM");
-      setTimeout(() => terminateProcessTree(child, "SIGKILL"), 250);
-    };
-    const finish = (exitCode: number | null) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
-        resolve({ stdout: stdout.toString(), stderr: stderr.toString(), exitCode });
-      }
-    };
-    const abort = () => {
-      stopTree();
-      finish(null);
-    };
-    signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(() => {
-      stopTree();
-      finish(null);
-    }, 30_000);
-    if (signal?.aborted) abort();
-    child.stdout.on("data", (d: Buffer) => {
-      stdout.append(d.toString());
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      stderr.append(d.toString());
-    });
-    child.on("error", () => finish(null));
-    child.on("close", (code) => finish(code));
+/** Run the verify command through the session backend (never throws). */
+async function runVerifyCommand(
+  command: string,
+  cwd: string,
+  backend: ExecutionBackend,
+  signal?: AbortSignal,
+): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+  const result = await backend.exec({
+    command,
+    cwd,
+    timeoutMs: 30_000,
+    label: "command",
+    ...(signal !== undefined ? { signal } : {}),
   });
+  return {
+    stdout: result.stdout,
+    stderr: result.stderr,
+    exitCode: result.timedOut || result.aborted || result.cancelled ? null : result.exitCode,
+  };
 }
 
 /** Size in the unit that keeps the number readable: 812 B, 176.4 KB, 1.2 MB. */
@@ -162,9 +152,16 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     permissionMode: deps.getPlanMode?.() ? "plan" : "default",
   };
   const detector = new RepeatLoopDetector(deps.loopThreshold ?? 3);
+  const backend =
+    deps.backend ??
+    backendForContext({
+      cwd: deps.config.cwd,
+      ...(deps.config.sandbox !== undefined ? { sandbox: deps.config.sandbox } : {}),
+    });
   const ctx: ToolContext = {
     cwd: deps.config.cwd,
     sessionId,
+    backend,
     ...(deps.config.sandbox ? { sandbox: deps.config.sandbox } : {}),
     ...(deps.signal ? { signal: deps.signal } : {}),
   };
@@ -446,7 +443,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
         }
       }
       if (deps.verifyCommand) {
-        const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, deps.signal);
+        const v = await runVerifyCommand(deps.verifyCommand, ctx.cwd, ctx.backend ?? backend, deps.signal);
         log.append({ type: "verify", command: deps.verifyCommand, stdout: v.stdout, stderr: v.stderr, exitCode: v.exitCode });
       }
     }

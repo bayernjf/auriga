@@ -78,6 +78,7 @@ import { loadHookSettings } from "./host/hooks/settings.js";
 import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
+import { resolveBackendKind } from "./execution/index.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
@@ -168,7 +169,9 @@ Context and improvement:
   --plan                   Draft a structured plan in read-only mode
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
-  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off)
+  --backend <kind>         Execution backend: local | sandbox (default: local)
+  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
+                           --backend sandbox is equivalent to --sandbox workspace)
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
@@ -958,7 +961,15 @@ function resolveImproveBudget(args: CliArgs): ImprovementBudget {
  * per-case timeout can kill a runaway run and a repo case works in a real git
  * worktree. Each side gets its own system prompt through `--prompt-file`.
  */
+function argsBackendKind(args: CliArgs): "local" | "sandbox" {
+  return resolveBackendKind({
+    ...(args.backend !== undefined ? { backend: args.backend } : {}),
+    ...(args.sandbox !== undefined ? { sandbox: args.sandbox } : {}),
+  });
+}
+
 async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
+  const backendKind = argsBackendKind(args);
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -1053,6 +1064,8 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
       ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
+      backend: backendKind,
+      ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
       // would resolve inside the case's workspace instead of here.
       extraArgv: ["--prompt-file", resolve(promptPath)],
@@ -1272,6 +1285,7 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
  * its own workspace, so a per-case timeout can actually kill the run.
  */
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
+  const backendKind = argsBackendKind(args);
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1298,6 +1312,8 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
+    backend: backendKind,
+    ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
   };
   const suite = {
     setPath,
@@ -1360,6 +1376,7 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 
 /** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+  const backendKind = argsBackendKind(args);
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1381,6 +1398,8 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(args.fallbackModels !== undefined ? { fallbackModels: args.fallbackModels } : {}),
     ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
     ...(args.noBudget ? { noBudget: true } : {}),
+    backend: backendKind,
+    ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
   };
   try {
     const set = loadMemoryAbSet(setDir);
@@ -1845,6 +1864,7 @@ async function main(): Promise<void> {
   const interactivePermission: Permission = isPrint ? basePermission : new InteractivePermission(basePermission);
   // Plan mode is the outermost gate: an interactive "allow" cannot bypass it.
   const sessionPermission: Permission = new PlanPermission(interactivePermission, () => planController.mode === "plan");
+  const backendKind = argsBackendKind(args);
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
@@ -1861,7 +1881,8 @@ async function main(): Promise<void> {
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
-    ...(args.sandbox === "workspace"
+    backend: backendKind,
+    ...(backendKind === "sandbox"
       ? { sandbox: { mode: "workspace" as const, allowNetwork: args.sandboxNetwork === true } }
       : {}),
     ...(hostHooks ? { hostHooks } : {}),
@@ -1878,6 +1899,7 @@ async function main(): Promise<void> {
       model: runtime.model,
       registry: runtime.registry,
       executor: runtime.executor,
+      backend: runtime.backend,
       config,
       hooks: runtime.hooks,
       getPlanMode: () => planController.mode === "plan",

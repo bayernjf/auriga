@@ -2,6 +2,7 @@
 
 import type { ContractSpec } from "./tools/contract.js";
 import type { SandboxOptions } from "./tools/sandbox.js";
+import type { ExecutionBackend } from "./execution/types.js";
 
 export type Role = "system" | "user" | "assistant" | "tool";
 
@@ -68,6 +69,8 @@ export interface ToolContext {
   planSessionId?: string;
   /** Opt-in workspace sandbox for run_shell (design 16 §4). */
   sandbox?: SandboxOptions;
+  /** Execution backend for tools (AU-91); defaults to a local backend for cwd. */
+  backend?: ExecutionBackend;
 }
 
 /**

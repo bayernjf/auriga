@@ -1,6 +1,6 @@
-import { readdir } from "node:fs/promises";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 export const readDirTool: Tool = {
   name: "read_dir",
@@ -26,8 +26,8 @@ export const readDirTool: Tool = {
       return { ok: false, output: "", truncated: false, error: `path outside cwd: ${path}` };
     }
     try {
-      const entries = await readdir(abs);
-      return { ok: true, output: entries.sort().join("\n"), truncated: false };
+      const entries = await backendForContext(ctx).readDir(abs);
+      return { ok: true, output: entries.map((entry) => entry.name).sort().join("\n"), truncated: false };
     } catch (e) {
       return { ok: false, output: "", truncated: false, error: (e as Error).message };
     }

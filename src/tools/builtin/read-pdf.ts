@@ -1,7 +1,7 @@
-import { readFile, stat } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { backendForContext } from "../../execution/index.js";
 
 /**
  * PDF text extractor — the auriga port of agent-world's `fileParse` node for
@@ -292,13 +292,14 @@ export const readPdfTool: Tool = {
 
     const abs = resolveWithinCwd(ctx.cwd, args.path);
     if (!abs) return fail(`path outside cwd: ${args.path}`);
+    const backend = backendForContext(ctx);
 
     const rawMax = typeof args.maxLines === "number" ? args.maxLines : DEFAULT_MAX_LINES;
     if (!Number.isFinite(rawMax) || rawMax <= 0) return fail("maxLines must be a positive number");
     const maxLines = Math.min(Math.floor(rawMax), MAX_MAX_LINES);
 
     try {
-      const info = await stat(abs);
+      const info = await backend.stat(abs);
       if (!info.isFile()) return fail(`not a file: ${args.path}`);
       if (info.size > MAX_FILE_BYTES) {
         return fail(`file too large: ${String(info.size)} bytes (max ${String(MAX_FILE_BYTES)})`);
@@ -309,7 +310,7 @@ export const readPdfTool: Tool = {
 
     let buffer: Buffer;
     try {
-      buffer = await readFile(abs);
+      buffer = await backend.read(abs, { encoding: "buffer" });
     } catch (e) {
       return fail((e as Error).message);
     }

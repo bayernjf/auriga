@@ -19,6 +19,7 @@ import type { DangerLevel, Permission } from "../types.js";
 import type { Hook, Plugin } from "../plugin/types.js";
 import type { HostHooks } from "./hooks/types.js";
 import type { SandboxOptions } from "../tools/sandbox.js";
+import { createExecutionBackend, type ConfiguredBackendKind, type ExecutionBackend } from "../execution/index.js";
 
 export interface RegistryOptions {
   skills?: Skill[];
@@ -78,6 +79,8 @@ export interface RuntimeOptions extends RegistryOptions {
   contextWindowTokens?: number;
   /** Opt-in workspace sandbox for run_shell (`--sandbox workspace`). */
   sandbox?: SandboxOptions;
+  /** Execution backend selector (AU-91): local (default) or sandbox. */
+  backend?: ConfiguredBackendKind;
   /** Host lifecycle hooks (settings.json); passed to the tool executor. */
   hostHooks?: HostHooks;
 }
@@ -93,6 +96,8 @@ export interface Runtime {
   hooks: Hook[];
   /** Host lifecycle hooks, shared with the executor. */
   hostHooks?: HostHooks;
+  /** Execution backend built for this session. */
+  backend: ExecutionBackend;
 }
 
 /**
@@ -101,12 +106,22 @@ export interface Runtime {
  * only assembles the deps it already takes.
  */
 export function buildRuntime(options: RuntimeOptions): Runtime {
+  const backend = createExecutionBackend({
+    workspaceRoot: options.cwd,
+    ...(options.backend !== undefined ? { backend: options.backend } : {}),
+    ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
+  });
+  const effectiveSandbox =
+    options.sandbox ??
+    (backend.capabilities.kind === "sandbox"
+      ? { mode: "workspace" as const, allowNetwork: backend.capabilities.network === "allowed" }
+      : undefined);
   const config: SessionConfig = {
     cwd: options.cwd,
     maxTurns: options.maxTurns,
     maxOutputTokens: options.maxOutputTokens,
     ...(options.contextWindowTokens !== undefined ? { contextWindowTokens: options.contextWindowTokens } : {}),
-    ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
+    ...(effectiveSandbox !== undefined ? { sandbox: effectiveSandbox } : {}),
   };
   const { registry, hooks } = assembleRegistry({
     ...(options.skills ? { skills: options.skills } : {}),
@@ -148,6 +163,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
     assembler,
     model: options.model,
     hooks,
+    backend,
     ...(options.hostHooks ? { hostHooks: options.hostHooks } : {}),
   };
 }

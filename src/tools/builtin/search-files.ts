@@ -1,7 +1,7 @@
-import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { Tool, ToolContext, ToolResult } from "../../types.js";
 import { resolveWithinCwd } from "../path.js";
+import { LocalBackend, backendForContext, type ExecutionBackend } from "../../execution/index.js";
 
 /**
  * Directories that are never walked. They hold dependencies or build output, so
@@ -43,6 +43,8 @@ export interface SearchRequest {
   ignoreCase: boolean;
   limit: number;
   signal?: AbortSignal;
+  /** Backend used for reads; defaults to a LocalBackend rooted at `base`. */
+  backend?: ExecutionBackend;
 }
 
 function matcherFor(request: Pick<SearchRequest, "pattern" | "regex" | "ignoreCase">): (line: string) => boolean {
@@ -67,20 +69,19 @@ function matcherFor(request: Pick<SearchRequest, "pattern" | "regex" | "ignoreCa
  * matches in the same order. Symlinks are not followed: a link can point outside
  * the working directory, which is exactly what the path guard exists to stop.
  */
-async function* walk(dir: string, signal?: AbortSignal): AsyncGenerator<string> {
+async function* walk(dir: string, backend: ExecutionBackend, signal?: AbortSignal): AsyncGenerator<string> {
   let entries;
   try {
-    entries = await readdir(dir, { withFileTypes: true });
+    entries = (await backend.readDir(dir)).sort((a, b) => a.name.localeCompare(b.name));
   } catch {
     return;
   }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     if (signal?.aborted) return;
     const abs = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name)) continue;
-      yield* walk(abs, signal);
+      yield* walk(abs, backend, signal);
     } else if (entry.isFile()) {
       yield abs;
     }
@@ -95,12 +96,13 @@ function clip(line: string): string {
 async function searchFile(
   file: string,
   request: SearchRequest,
+  backend: ExecutionBackend,
   match: (line: string) => boolean,
   hits: SearchHit[],
 ): Promise<boolean> {
-  const info = await stat(file);
+  const info = await backend.stat(file);
   if (info.size > MAX_FILE_BYTES) return false;
-  const buffer = await readFile(file);
+  const buffer = await backend.read(file, { encoding: "buffer" });
   // A NUL byte in the first block is the cheap binary test; decoding a binary
   // file would produce matches on noise.
   if (buffer.subarray(0, 8192).includes(0)) return false;
@@ -117,15 +119,16 @@ async function searchFile(
 export async function searchFiles(request: SearchRequest): Promise<{ hits: SearchHit[]; truncated: boolean }> {
   const match = matcherFor(request);
   const hits: SearchHit[] = [];
-  const info = await stat(request.root);
+  const backend = request.backend ?? new LocalBackend({ workspaceRoot: request.base });
+  const info = await backend.stat(request.root);
   if (info.isFile()) {
-    const truncated = await searchFile(request.root, request, match, hits);
+    const truncated = await searchFile(request.root, request, backend, match, hits);
     return { hits, truncated };
   }
   let truncated = false;
-  for await (const file of walk(request.root, request.signal)) {
+  for await (const file of walk(request.root, backend, request.signal)) {
     if (request.signal?.aborted) break;
-    if (await searchFile(file, request, match, hits)) {
+    if (await searchFile(file, request, backend, match, hits)) {
       truncated = true;
       break;
     }
@@ -186,6 +189,7 @@ export const searchFilesTool: Tool = {
       const { hits, truncated } = await searchFiles({
         root: abs,
         base: ctx.cwd,
+        backend: backendForContext(ctx),
         pattern,
         regex: regex ?? false,
         ignoreCase: ignore_case ?? false,
