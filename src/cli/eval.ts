@@ -563,6 +563,8 @@ export interface EvalCommandOptions {
   repo?: string;
   linkDirs?: string[];
   caseTimeoutMs?: number;
+  /** Explicit override for all case timeouts (takes precedence over case.timeoutMs). */
+  caseTimeoutOverrideMs?: number;
   retries?: number;
   /** Samples per case (default 1). */
   runs?: number;
@@ -582,6 +584,7 @@ export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSum
       ? { repo: { path: repoPath, ...(options.linkDirs ? { linkDirs: options.linkDirs } : {}) } }
       : {}),
     caseTimeoutMs,
+    ...(options.caseTimeoutOverrideMs !== undefined ? { caseTimeoutOverrideMs: options.caseTimeoutOverrideMs } : {}),
     ...(options.retries !== undefined ? { retries: options.retries } : {}),
     ...(options.runs !== undefined ? { runs: options.runs } : {}),
     ...(options.onProgress !== undefined

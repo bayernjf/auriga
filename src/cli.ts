@@ -196,7 +196,7 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
   --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
   --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
-  --eval-timeout <ms>      Per-case wall-clock cap (default: 600000)
+  --eval-timeout <ms>      Per-case wall-clock cap; overrides case.json timeout when set (default: 600000)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
@@ -1003,7 +1003,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   const budget = resolveImproveBudget(args);
   const samples = args.evalRuns ?? 1;
   const suiteCaseTimeoutMs = resolveEvalCaseTimeout(args.evalTimeout);
-  const worstCaseMs = cases.reduce((sum, c) => sum + (c.timeoutMs ?? suiteCaseTimeoutMs), 0) * samples;
+  const worstCaseMs = cases.reduce((sum, c) => sum + (args.evalTimeout ?? c.timeoutMs ?? suiteCaseTimeoutMs), 0) * samples;
   const planProblems = reviewBudgetPlan(budget, {
     runs: cases.length * samples,
     childMaxTurns: args.maxTurns,
@@ -1079,6 +1079,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ? { repo: { path: args.evalRepo ?? process.cwd(), ...(args.evalLinkDirs ? { linkDirs: args.evalLinkDirs } : {}) } }
       : {}),
     caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
+    ...(args.evalTimeout !== undefined ? { caseTimeoutOverrideMs: args.evalTimeout } : {}),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onResult: (r) =>
@@ -1321,6 +1322,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.evalRepo !== undefined ? { repo: args.evalRepo } : {}),
     ...(args.evalLinkDirs !== undefined ? { linkDirs: args.evalLinkDirs } : {}),
     caseTimeoutMs: resolveEvalCaseTimeout(args.evalTimeout),
+    ...(args.evalTimeout !== undefined ? { caseTimeoutOverrideMs: args.evalTimeout } : {}),
     ...(args.evalRetries !== undefined ? { retries: args.evalRetries } : {}),
     ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
     onProgress: (line: string) => process.stderr.write(`${line}\n`),
