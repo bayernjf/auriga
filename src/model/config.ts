@@ -22,6 +22,8 @@ export interface ModelHubSource {
   requestTimeoutMs?: number;
   /** Optional deadline in ms until the first response activity arrives. */
   firstResponseTimeoutMs?: number;
+  /** Optional max silence in ms between streaming response chunks. */
+  streamIdleTimeoutMs?: number;
   /** Ordered fallback aliases/models tried after transient failures (AU-90). */
   fallbackModels?: string[];
   /** Context window of the model; lets a host report `usage_update`. */
@@ -37,6 +39,8 @@ export interface ModelDirectSource {
   requestTimeoutMs?: number;
   /** Optional deadline in ms until the first response activity arrives. */
   firstResponseTimeoutMs?: number;
+  /** Optional max silence in ms between streaming response chunks. */
+  streamIdleTimeoutMs?: number;
   /** Ordered fallback model codes on the same endpoint/key (AU-90). */
   fallbackModels?: string[];
   /** Context window of the model; lets a host report `usage_update`. */
@@ -52,6 +56,7 @@ const HUB_KEYS = new Set([
   "model",
   "requestTimeoutMs",
   "firstResponseTimeoutMs",
+  "streamIdleTimeoutMs",
   "fallbackModels",
   "contextWindowTokens",
 ]);
@@ -61,6 +66,7 @@ const DIRECT_KEYS = new Set([
   "model",
   "requestTimeoutMs",
   "firstResponseTimeoutMs",
+  "streamIdleTimeoutMs",
   "fallbackModels",
   "contextWindowTokens",
 ]);
@@ -94,6 +100,16 @@ function readFirstResponseTimeoutMs(data: Record<string, unknown>, where: string
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
     throw new Error(`${where}.firstResponseTimeoutMs: expected a positive integer`);
+  }
+  return value;
+}
+
+/** Optional `streamIdleTimeoutMs`: absent, or a positive integer number of ms. */
+function readStreamIdleTimeoutMs(data: Record<string, unknown>, where: string): number | undefined {
+  const value = data.streamIdleTimeoutMs;
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${where}.streamIdleTimeoutMs: expected a positive integer`);
   }
   return value;
 }
@@ -155,6 +171,8 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     if (timeout !== undefined) source.requestTimeoutMs = timeout;
     const firstTimeout = readFirstResponseTimeoutMs(data, where);
     if (firstTimeout !== undefined) source.firstResponseTimeoutMs = firstTimeout;
+    const idleTimeout = readStreamIdleTimeoutMs(data, where);
+    if (idleTimeout !== undefined) source.streamIdleTimeoutMs = idleTimeout;
     const fallbacks = readFallbackModels(data, where);
     if (fallbacks !== undefined) source.fallbackModels = fallbacks;
     const window = readContextWindowTokens(data, where);
@@ -173,6 +191,7 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
     }
     const timeout = readRequestTimeoutMs(data, where);
     const firstTimeout = readFirstResponseTimeoutMs(data, where);
+    const idleTimeout = readStreamIdleTimeoutMs(data, where);
     const fallbacks = readFallbackModels(data, where);
     const window = readContextWindowTokens(data, where);
     return {
@@ -182,6 +201,7 @@ export function parseModelConfig(text: string, where = "model config"): ModelSou
       model: data.model,
       ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
       ...(firstTimeout !== undefined ? { firstResponseTimeoutMs: firstTimeout } : {}),
+      ...(idleTimeout !== undefined ? { streamIdleTimeoutMs: idleTimeout } : {}),
       ...(fallbacks !== undefined ? { fallbackModels: fallbacks } : {}),
       ...(window !== undefined ? { contextWindowTokens: window } : {}),
     };

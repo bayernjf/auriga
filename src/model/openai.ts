@@ -41,6 +41,13 @@ export interface OpenAIConfig {
    * Absent means the overall deadline is the only bound.
    */
   firstResponseTimeoutMs?: number;
+  /**
+   * Optional streaming inactivity deadline: reset on every response chunk and
+   * abort when the gap exceeds this value. Catches a stream that went silent
+   * after partial output; once output exists retry/fallback is intentionally
+   * not attempted, but the turn fails fast instead of hanging to requestTimeoutMs.
+   */
+  streamIdleTimeoutMs?: number;
 }
 
 /**
@@ -155,6 +162,7 @@ function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
 interface AttemptWatch {
   signal?: AbortSignal;
   markFirstResponse: () => void;
+  noteActivity: () => void;
   cleanup: () => void;
   wrapFailure: (error: unknown, caller?: AbortSignal) => unknown;
 }
@@ -229,7 +237,7 @@ export class OpenAIAdapter implements ModelAdapter {
     this.usage = undefined;
     let attempts = 0;
     for (;;) {
-      const watch = this.attemptWatch(signal);
+      const watch = this.attemptWatch(signal, this.config.streamIdleTimeoutMs);
       let partialOutput = false;
       try {
         let res = await this.fetchImpl(
@@ -275,6 +283,7 @@ export class OpenAIAdapter implements ModelAdapter {
             );
           }
           if (chunk.done) break;
+          watch.noteActivity();
           buffer += decoder.decode(chunk.value, { stream: true });
           let idx = buffer.indexOf("\n\n");
           while (idx >= 0) {
@@ -364,7 +373,7 @@ export class OpenAIAdapter implements ModelAdapter {
    * streaming output arrives (or a complete non-streaming response is parsed),
    * so a long but healthy stream is still bounded only by the overall timeout.
    */
-  private attemptWatch(caller?: AbortSignal): AttemptWatch {
+  private attemptWatch(caller?: AbortSignal, streamIdleMs?: number): AttemptWatch {
     const overallMs = this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const overall = overallMs > 0 ? AbortSignal.timeout(overallMs) : undefined;
     const firstMs = this.config.firstResponseTimeoutMs;
@@ -378,24 +387,49 @@ export class OpenAIAdapter implements ModelAdapter {
         firstController?.abort(new Error("first response timeout"));
       }, firstMs);
     }
+    let idleExpired = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const idleController =
+      streamIdleMs !== undefined && streamIdleMs > 0 ? new AbortController() : undefined;
+    const armIdle = (): void => {
+      if (!idleController || streamIdleMs === undefined) return;
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleExpired = true;
+        idleController.abort(new Error("stream idle timeout"));
+      }, streamIdleMs);
+    };
+    armIdle();
     const signals: AbortSignal[] = [];
     if (caller) signals.push(caller);
     if (overall) signals.push(overall);
     if (firstController) signals.push(firstController.signal);
+    if (idleController) signals.push(idleController.signal);
     const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
     const clear = (): void => {
       if (firstTimer !== undefined) {
         clearTimeout(firstTimer);
         firstTimer = undefined;
       }
+      if (idleTimer !== undefined) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
     };
     return {
       ...(signal !== undefined ? { signal } : {}),
-      markFirstResponse: clear,
+      markFirstResponse: () => {
+        if (firstTimer !== undefined) {
+          clearTimeout(firstTimer);
+          firstTimer = undefined;
+        }
+      },
+      noteActivity: armIdle,
       cleanup: clear,
       wrapFailure: (error, callerSignal) => {
         if (callerSignal?.aborted) return error;
         if (firstExpired && firstMs !== undefined) return new ModelTimeoutError(firstMs, error, "first_response");
+        if (idleExpired && streamIdleMs !== undefined) return new ModelTimeoutError(streamIdleMs, error, "stream_idle");
         if (overall?.aborted) return new ModelTimeoutError(overallMs, error);
         return error;
       },
