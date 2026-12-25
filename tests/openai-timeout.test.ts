@@ -159,6 +159,18 @@ describe("OpenAIAdapter request deadline", () => {
     expect(events[0]?.reason).toContain("model first response timed out after 15ms");
   });
 
+  it("aborts a stalled stream at the idle deadline after partial output", async () => {
+    const adapter = new OpenAIAdapter(
+      { ...config, requestTimeoutMs: 600_000, streamIdleTimeoutMs: 30 },
+      stallingStreamFetch(),
+    );
+    const deltas: string[] = [];
+    const error = await failure(adapter.generateStream(messages, tools, (t) => deltas.push(t)));
+    expect(error.message).toBe("model stream idle timed out after 30ms");
+    expect((error as ModelTimeoutError).phase).toBe("stream_idle");
+    expect(deltas).toEqual(["partial"]);
+  });
+
   it("can switch the deadline off", async () => {
     const seen: Signal[] = [];
     const adapter = new OpenAIAdapter({ ...config, requestTimeoutMs: 0 }, answeringFetch((signal) => seen.push(signal)));
@@ -229,5 +241,42 @@ describe("ModelKitAdapter request deadline", () => {
     );
     const error = await failure(adapter.generate(messages, tools));
     expect(error.message).toBe("model first response timed out after 15ms");
+  });
+
+  it("carries the configured stream idle deadline to the upstream chat request", async () => {
+    const model = {
+      assignment_id: "asn_1",
+      model: "ark-code-latest",
+      alias: "code",
+      role: "primary",
+      modalities: ["text"],
+      protocol: "openai-compatible",
+      base_url: "https://ark.example.com/api/v3",
+      api_key: "upstream-key",
+      endpoints: { chat: "/chat/completions" },
+    };
+    const fetchImpl = ((url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith("/pub/v1/models")) {
+        const body = JSON.stringify({ models: [model] });
+        return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
+      }
+      return (stallingStreamFetch() as unknown as LooseFetch)(url, init);
+    }) as typeof fetch;
+
+    const adapter = new ModelKitAdapter(
+      {
+        hubUrl: "http://hub",
+        hubToken: "tok",
+        requestTimeoutMs: 600_000,
+        streamIdleTimeoutMs: 30,
+        cachePath: freshCachePath(),
+        fetchImpl,
+      },
+      fetchImpl,
+    );
+    const deltas: string[] = [];
+    const error = await failure(adapter.generateStream(messages, tools, (t) => deltas.push(t)));
+    expect(error.message).toBe("model stream idle timed out after 30ms");
+    expect(deltas).toEqual(["partial"]);
   });
 });

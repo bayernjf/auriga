@@ -104,6 +104,28 @@ describe("parseModelConfig", () => {
     }
   });
 
+  it("accepts an optional streamIdleTimeoutMs in both shapes", () => {
+    const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", streamIdleTimeoutMs: 30_000 }));
+    expect(hub.kind === "hub" ? hub.streamIdleTimeoutMs : undefined).toBe(30_000);
+    const direct = parseModelConfig(
+      JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", streamIdleTimeoutMs: 45_000 }),
+    );
+    expect(direct.kind === "openai" ? direct.streamIdleTimeoutMs : undefined).toBe(45_000);
+  });
+
+  it("leaves streamIdleTimeoutMs absent when it is not configured", () => {
+    expect(parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t" }))).not.toHaveProperty(
+      "streamIdleTimeoutMs",
+    );
+  });
+
+  it("rejects a streamIdleTimeoutMs that is not a positive integer", () => {
+    for (const bad of [0, -1, 1.5, "1000"]) {
+      const text = JSON.stringify({ hubUrl: "http://hub", hubToken: "t", streamIdleTimeoutMs: bad });
+      expect(() => parseModelConfig(text)).toThrow(/streamIdleTimeoutMs: expected a positive integer/);
+    }
+  });
+
   it("accepts an optional contextWindowTokens in both shapes", () => {
     const hub = parseModelConfig(JSON.stringify({ hubUrl: "http://hub", hubToken: "t", contextWindowTokens: 128_000 }));
     expect(hub.kind === "hub" ? hub.contextWindowTokens : undefined).toBe(128_000);
