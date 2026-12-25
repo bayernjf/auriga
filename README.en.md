@@ -27,6 +27,10 @@ long-term goal of an auditable self-improvement loop.
   alias `agnes-flash` upstream is unreachable from this machine; the direct
   `agnes-3.0-flash` endpoint works but is slow/intermittent. See
   `docs/iteration/2026-12-25-real-eval-v080.md`.
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-97 (eval timeout
+  override, first-response/stream-idle model timeouts, independent fallback
+  endpoints, `http_fetch` backend network policy) are recorded under
+  `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -98,14 +102,24 @@ Any OpenAI-compatible endpoint works; `baseUrl` must include `/v1`. Run
 `auriga doctor` first. Without a model configuration, `-p` refuses to fall back
 to the scripted demo and exits 2; `--mock` is only for the demo.
 
+Optional timeout fields in the hub/direct config: `requestTimeoutMs` (per-attempt
+cap, default 600000ms, `0` disables), `firstResponseTimeoutMs` (deadline before
+the first streaming delta or complete non-streaming response), and
+`streamIdleTimeoutMs` (maximum silence between streaming chunks; a stall after
+partial output fails fast with phase `stream_idle`, without retry/fallback).
+
 Optional `fallbackModels` (or `--fallback-models a,b,...`) configures an ordered
-fallback chain. Transient failures (408, 429, 5xx, connection errors, timeouts,
-streams interrupted before any output) switch models; 400/401/403/404 and
-caller aborts fail fast. Retries are bounded (429 keeps its five-attempt budget;
-other transient errors get three attempts), and session logs record `model_switch`
-events with reason and failed-attempt usage plus the final `model` on `model_call`
-and `usage` events. A stream that drops after partial output or ends without
-`finish_reason`/`[DONE]` fails explicitly instead of returning half a reply.
+fallback chain. Entries may be strings (same provider/endpoint) or objects
+`{ model, baseUrl?, apiKey?, requestTimeoutMs?, firstResponseTimeoutMs?,
+streamIdleTimeoutMs? }`; providing paired `baseUrl`/`apiKey` creates an
+independent direct fallback target that can cross providers. Transient failures
+(408, 429, 5xx, connection errors, timeouts, streams interrupted before any
+output) switch models; 400/401/403/404 and caller aborts fail fast. Retries are
+bounded (429 keeps its five-attempt budget; other transient errors get three
+attempts), and session logs record `model_switch` events with reason and
+failed-attempt usage plus the final `model` on `model_call` and `usage` events.
+A stream that drops after partial output or ends without `finish_reason`/`[DONE]`
+fails explicitly instead of returning half a reply.
 
 ## Usage
 
@@ -125,8 +139,12 @@ Security defaults:
 - Shell execution and writes outside the workspace require an explicit
   `--danger-level 3` or `--dangerously-skip-permissions`.
 - `auriga acp` starts at **D0** and asks the ACP client before D1+ tools.
-- There is no OS sandbox. D0–D3 are in-process gates. Do not run D3 on
-  untrusted repositories or prompts.
+- D0–D3 are in-process gates. Optional `--backend sandbox` (macOS
+  `sandbox-exec`) confines shell writes to the workspace and denies child
+  network access by default (`--sandbox-network` re-enables it); other
+  platforms fail closed. `http_fetch` also honors the backend's `network` and
+  `available` capabilities, refusing denied/unavailable backends before opening
+  a socket. Do not run D3 on untrusted repositories or prompts.
 
 Session history tools: `auriga sessions verify` checks log hash chains; `auriga sessions search <query...>` matches AND keywords and supports `--project`, `--since`, and `--failure` (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`), reporting `session:line`; `auriga sessions tree` shows the fork forest with integrity labels and the current branch; `auriga sessions fork <session> --at <line>` creates an independently hash-chained branch through that 1-based source line without modifying the original log. Resuming a fork keeps existing pending-effect semantics, so settled tool effects are never repeated.
 
