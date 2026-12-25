@@ -15,7 +15,7 @@ import {
   listHubModels,
   type ModelKitConfig,
 } from "./model/kit.js";
-import { resolveModel, type ModelResolution } from "./model/config.js";
+import { resolveModel, type FallbackModelSpec, type ModelResolution } from "./model/config.js";
 import { usageDimensionsFromEnv } from "./model/usage-dimensions.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
@@ -316,16 +316,38 @@ function modelSource(args: CliArgs): ModelResolution {
 }
 
 /** One concrete adapter for a hub or direct source; no fallback wrapper yet. */
+interface AdapterOverrides {
+  baseUrl?: string;
+  apiKey?: string;
+  requestTimeoutMs?: number;
+  firstResponseTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
+}
+
 function singleAdapterFor(
   resolved: Exclude<ModelResolution, { kind: "mock" }>,
   model?: string,
+  overrides: AdapterOverrides = {},
 ): ModelAdapter {
+  const requestTimeoutMs = overrides.requestTimeoutMs ?? resolved.requestTimeoutMs;
+  const firstResponseTimeoutMs = overrides.firstResponseTimeoutMs ?? resolved.firstResponseTimeoutMs;
+  const streamIdleTimeoutMs = overrides.streamIdleTimeoutMs ?? resolved.streamIdleTimeoutMs;
+  if (overrides.baseUrl !== undefined && overrides.apiKey !== undefined) {
+    return new OpenAIAdapter({
+      baseUrl: overrides.baseUrl,
+      apiKey: overrides.apiKey,
+      model: model ?? (resolved.kind === "openai" ? resolved.model : ""),
+      ...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),
+      ...(firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs } : {}),
+      ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
+    });
+  }
   if (resolved.kind === "hub") {
     const kitConfig: ModelKitConfig = { hubUrl: resolved.hubUrl, hubToken: resolved.hubToken };
     if (model !== undefined) kitConfig.model = model;
-    if (resolved.requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = resolved.requestTimeoutMs;
-    if (resolved.firstResponseTimeoutMs !== undefined) kitConfig.firstResponseTimeoutMs = resolved.firstResponseTimeoutMs;
-    if (resolved.streamIdleTimeoutMs !== undefined) kitConfig.streamIdleTimeoutMs = resolved.streamIdleTimeoutMs;
+    if (requestTimeoutMs !== undefined) kitConfig.requestTimeoutMs = requestTimeoutMs;
+    if (firstResponseTimeoutMs !== undefined) kitConfig.firstResponseTimeoutMs = firstResponseTimeoutMs;
+    if (streamIdleTimeoutMs !== undefined) kitConfig.streamIdleTimeoutMs = streamIdleTimeoutMs;
     const feature = process.env.AURIGA_USAGE_FEATURE?.trim();
     if (feature) kitConfig.feature = feature;
     // Same entry style as the feature label: one env var per field, read once
@@ -347,14 +369,13 @@ function singleAdapterFor(
     return new ModelKitAdapter(kitConfig);
   }
 
-  const timeout = resolved.requestTimeoutMs;
   return new OpenAIAdapter({
-    baseUrl: resolved.baseUrl,
-    apiKey: resolved.apiKey,
+    baseUrl: overrides.baseUrl ?? resolved.baseUrl,
+    apiKey: overrides.apiKey ?? resolved.apiKey,
     model: model ?? resolved.model,
-    ...(timeout !== undefined ? { requestTimeoutMs: timeout } : {}),
-    ...(resolved.firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs: resolved.firstResponseTimeoutMs } : {}),
-    ...(resolved.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: resolved.streamIdleTimeoutMs } : {}),
+    ...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),
+    ...(firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs } : {}),
+    ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
   });
 }
 
@@ -362,7 +383,21 @@ function singleAdapterFor(
 function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
   if (resolved.kind === "mock") return new MockAdapter(demoScript());
   const primaryModel = value ?? resolved.model;
-  const fallbacks = [...new Set(resolved.fallbackModels ?? [])].filter((model) => model !== primaryModel);
+  const fallbacks: FallbackModelSpec[] = [];
+  const seen = new Set<string>();
+  for (const spec of resolved.fallbackModels ?? []) {
+    const key = typeof spec === "string" ? `s:${spec}` : `o:${JSON.stringify(spec)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (typeof spec === "string") {
+      if (spec === primaryModel) continue;
+      fallbacks.push(spec);
+    } else if (spec.baseUrl === undefined && spec.apiKey === undefined && spec.model === primaryModel) {
+      continue;
+    } else {
+      fallbacks.push(spec);
+    }
+  }
   if (fallbacks.length === 0) return singleAdapterFor(resolved, primaryModel);
   return new FallbackModelAdapter({
     targets: [
@@ -370,9 +405,18 @@ function adapterFor(resolved: ModelResolution, value?: string): ModelAdapter {
         label: primaryModel ?? "primary",
         create: () => singleAdapterFor(resolved, primaryModel),
       },
-      ...fallbacks.map((model) => ({
-        label: model,
-        create: () => singleAdapterFor(resolved, model),
+      ...fallbacks.map((spec) => ({
+        label: typeof spec === "string" ? spec : spec.model,
+        create: () =>
+          typeof spec === "string"
+            ? singleAdapterFor(resolved, spec)
+            : singleAdapterFor(resolved, spec.model, {
+                ...(spec.baseUrl !== undefined ? { baseUrl: spec.baseUrl } : {}),
+                ...(spec.apiKey !== undefined ? { apiKey: spec.apiKey } : {}),
+                ...(spec.requestTimeoutMs !== undefined ? { requestTimeoutMs: spec.requestTimeoutMs } : {}),
+                ...(spec.firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs: spec.firstResponseTimeoutMs } : {}),
+                ...(spec.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: spec.streamIdleTimeoutMs } : {}),
+              }),
       })),
     ],
   });

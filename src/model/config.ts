@@ -25,7 +25,7 @@ export interface ModelHubSource {
   /** Optional max silence in ms between streaming response chunks. */
   streamIdleTimeoutMs?: number;
   /** Ordered fallback aliases/models tried after transient failures (AU-90). */
-  fallbackModels?: string[];
+  fallbackModels?: FallbackModelSpec[];
   /** Context window of the model; lets a host report `usage_update`. */
   contextWindowTokens?: number;
 }
@@ -41,11 +41,23 @@ export interface ModelDirectSource {
   firstResponseTimeoutMs?: number;
   /** Optional max silence in ms between streaming response chunks. */
   streamIdleTimeoutMs?: number;
-  /** Ordered fallback model codes on the same endpoint/key (AU-90). */
-  fallbackModels?: string[];
+  /** Ordered fallback model codes or direct endpoint targets (AU-90/AU-96). */
+  fallbackModels?: FallbackModelSpec[];
   /** Context window of the model; lets a host report `usage_update`. */
   contextWindowTokens?: number;
 }
+
+export interface FallbackModelConfig {
+  model: string;
+  /** Optional direct endpoint override; baseUrl and apiKey must be paired. */
+  baseUrl?: string;
+  apiKey?: string;
+  requestTimeoutMs?: number;
+  firstResponseTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
+}
+
+export type FallbackModelSpec = string | FallbackModelConfig;
 
 export type ModelSource = ModelHubSource | ModelDirectSource;
 export type ModelResolution = ModelSource | { kind: "mock" };
@@ -114,20 +126,78 @@ function readStreamIdleTimeoutMs(data: Record<string, unknown>, where: string): 
   return value;
 }
 
-/** Optional `fallbackModels`: ordered list of non-empty model names/aliases. */
-function readFallbackModels(data: Record<string, unknown>, where: string): string[] | undefined {
+const FALLBACK_KEYS = new Set([
+  "model",
+  "baseUrl",
+  "apiKey",
+  "requestTimeoutMs",
+  "firstResponseTimeoutMs",
+  "streamIdleTimeoutMs",
+]);
+
+function parseFallbackObject(value: unknown, where: string): FallbackModelConfig {
+  if (!isRecord(value)) throw new Error(`${where}: expected a non-empty string or fallback object`);
+  const extra = unknownKeys(value, FALLBACK_KEYS);
+  if (extra.length > 0) throw new Error(`${where}: unknown keys for fallback object: ${extra.join(", ")}`);
+  if (typeof value.model !== "string" || value.model.trim() === "") {
+    throw new Error(`${where}.model: expected a non-empty string`);
+  }
+  const hasBaseUrl = value.baseUrl !== undefined;
+  const hasApiKey = value.apiKey !== undefined;
+  if (hasBaseUrl !== hasApiKey) {
+    throw new Error(`${where}: baseUrl and apiKey must be provided together`);
+  }
+  let baseUrl: string | undefined;
+  let apiKey: string | undefined;
+  if (hasBaseUrl && hasApiKey) {
+    if (typeof value.baseUrl !== "string" || value.baseUrl.trim() === "") {
+      throw new Error(`${where}.baseUrl: expected a non-empty string`);
+    }
+    if (typeof value.apiKey !== "string" || value.apiKey.trim() === "") {
+      throw new Error(`${where}.apiKey: expected a non-empty string`);
+    }
+    baseUrl = value.baseUrl;
+    apiKey = value.apiKey;
+  }
+  const requestTimeoutMs = readRequestTimeoutMs(value, where);
+  const firstResponseTimeoutMs = readFirstResponseTimeoutMs(value, where);
+  const streamIdleTimeoutMs = readStreamIdleTimeoutMs(value, where);
+  return {
+    model: value.model.trim(),
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
+    ...(apiKey !== undefined ? { apiKey } : {}),
+    ...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),
+    ...(firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs } : {}),
+    ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
+  };
+}
+
+/** Optional `fallbackModels`: ordered list of model names/aliases or fallback objects. */
+function readFallbackModels(data: Record<string, unknown>, where: string): FallbackModelSpec[] | undefined {
   const value = data.fallbackModels;
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim() === "")) {
-    throw new Error(`${where}.fallbackModels: expected an array of non-empty strings`);
+  if (!Array.isArray(value)) {
+    throw new Error(`${where}.fallbackModels: expected an array of non-empty strings or fallback objects`);
   }
   const seen = new Set<string>();
-  const models: string[] = [];
-  for (const item of value as string[]) {
-    const model = item.trim();
-    if (seen.has(model)) continue;
-    seen.add(model);
-    models.push(model);
+  const models: FallbackModelSpec[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const raw = value[i] as unknown;
+    const itemWhere = `${where}.fallbackModels[${i}]`;
+    let item: FallbackModelSpec;
+    if (typeof raw === "string") {
+      const model = raw.trim();
+      if (model === "") throw new Error(`${itemWhere}: expected a non-empty string or fallback object`);
+      item = model;
+    } else if (isRecord(raw)) {
+      item = parseFallbackObject(raw, itemWhere);
+    } else {
+      throw new Error(`${itemWhere}: expected a non-empty string or fallback object`);
+    }
+    const key = typeof item === "string" ? `s:${item}` : `o:${JSON.stringify(item)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    models.push(item);
   }
   return models;
 }
