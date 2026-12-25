@@ -162,10 +162,67 @@ describe("parseModelConfig", () => {
     );
   });
 
+  it("accepts fallback objects with an independent endpoint and timeout overrides", () => {
+    const parsed = parseModelConfig(
+      JSON.stringify({
+        baseUrl: "https://primary.example/v1",
+        apiKey: "primary-key",
+        model: "primary",
+        fallbackModels: [
+          {
+            model: " backup ",
+            baseUrl: "https://backup.example/v1",
+            apiKey: "backup-key",
+            requestTimeoutMs: 120000,
+            firstResponseTimeoutMs: 30000,
+            streamIdleTimeoutMs: 30000,
+          },
+          {
+            model: "backup",
+            baseUrl: "https://backup.example/v1",
+            apiKey: "backup-key",
+            requestTimeoutMs: 120000,
+            firstResponseTimeoutMs: 30000,
+            streamIdleTimeoutMs: 30000,
+          },
+          "same-endpoint",
+          { model: "same-endpoint-with-timeout", firstResponseTimeoutMs: 15000 },
+        ],
+      }),
+    );
+    expect(parsed.kind === "openai" ? parsed.fallbackModels : undefined).toEqual([
+      {
+        model: "backup",
+        baseUrl: "https://backup.example/v1",
+        apiKey: "backup-key",
+        requestTimeoutMs: 120000,
+        firstResponseTimeoutMs: 30000,
+        streamIdleTimeoutMs: 30000,
+      },
+      "same-endpoint",
+      { model: "same-endpoint-with-timeout", firstResponseTimeoutMs: 15000 },
+    ]);
+  });
+
   it("rejects malformed fallbackModels", () => {
     for (const bad of ["backup", [""], ["ok", 1], [null]]) {
       const text = JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", fallbackModels: bad });
-      expect(() => parseModelConfig(text)).toThrow(/fallbackModels: expected an array of non-empty strings/);
+      expect(() => parseModelConfig(text)).toThrow(/fallbackModels/);
+    }
+  });
+
+  it("validates fallback object fields fail closed", () => {
+    const badObjects: Array<[unknown, RegExp]> = [
+      [{}, /fallbackModels\[0\]\.model/],
+      [{ model: "x", baseUrl: "https://b" }, /baseUrl and apiKey must be provided together/],
+      [{ model: "x", apiKey: "k" }, /baseUrl and apiKey must be provided together/],
+      [{ model: "x", baseUrl: "", apiKey: "k" }, /fallbackModels\[0\]\.baseUrl/],
+      [{ model: "x", unknown: true }, /unknown keys for fallback object/],
+      [{ model: "x", firstResponseTimeoutMs: 0 }, /fallbackModels\[0\]\.firstResponseTimeoutMs/],
+    ];
+    for (const [item, pattern] of badObjects) {
+      const text = JSON.stringify({ baseUrl: "https://x", apiKey: "k", model: "m", fallbackModels: [item] });
+      expect(() => parseModelConfig(text)).toThrow(pattern);
     }
   });
 });
