@@ -116,6 +116,17 @@ Session logs are stored under `~/.auriga/sessions/` and may contain source code.
 Model credentials are stored in plain text in `~/.auriga/model.json`. Auriga
 does not collect telemetry.
 
+Skill 2.0 packages: `SKILL.md` frontmatter may declare `version`, `source`
+and `permissions` (for example `permissions: shell`); skill directories support
+`scripts/`, `references/` and `assets/` resource resolution, and `read_skill`
+accepts an optional `path` for reading resources (traversal, absolute paths and
+symlink escapes are refused). `run_skill_script` is a D3 tool that runs skill
+scripts only when the skill declares `permissions: shell`, and always goes
+through the unified executor's D0-D3 permission gate, approval hooks and
+workspace sandbox. Interactive sessions support `/skill:<name> [input]` explicit
+invocation plus `/skill` listing with hot reload; old `SKILL.md` files remain
+compatible.
+
 Optional repository context: `--repo-map` injects a symbol summary ranked for
 the current goal before each model request. Use `--repo-map-tokens <n>` (default
 2048) and `--repo-map-symbols <n>` (default 250) to cap its size; omitted symbols

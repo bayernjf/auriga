@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Skill 2.0 packages (AU-88): `SKILL.md` frontmatter accepts optional
+  `version`, `source` and `permissions`; `scripts/`, `references/` and
+  `assets/` are resolved with canonical path checks (no traversal, absolute
+  paths or symlink escapes); `read_skill` can read a resource via `path`; the
+  new D3 `run_skill_script` tool runs skill scripts only when the skill declares
+  `permissions: shell`, and always goes through the unified executor, D0-D3
+  permission gate, approval hooks and workspace sandbox. Interactive sessions
+  support `/skill:name [input]` explicit invocation and `/skill` listing with
+  hot reload; old `SKILL.md` files keep working unchanged.
 - Opt-in post-edit LSP diagnostics (`--lsp`, `--lsp-config <path>`): after a
   successful `write_file` or `edit_file`, a minimal LSP client asks the configured
   server (TypeScript/JavaScript built in; other languages via config) for

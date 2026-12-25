@@ -163,6 +163,7 @@ npm run build
   每个步骤使用独立会话，已完成步骤跳过；中断的 `running` 步骤会续接同一会话，已 settle 的副作用不会重复。`auriga plan execute` 开始前和每个步骤完成后自动创建 checkpoint。
 - checkpoint：`auriga checkpoint create|list|show <id>` 管理工作区快照，`auriga checkpoint restore <id> --out <dir>` 先展示 added/modified/deleted 差异，再恢复到工作区外的新建或空目录。它不会覆盖 live workspace；非空目录、工作区子目录和指向工作区的符号链接都会被拒绝。快照跳过依赖/构建目录、隐藏目录、符号链接、大于 8 MiB 的文件与潜在凭据文件，并保存文件 mode 与可选计划状态。
 - 技能发现（自动）：`<git 根>/.agents/skills/*/SKILL.md` 与 `~/.agents/skills/*/SKILL.md` 与 `--skills` 合并；同名时显式指定的优先，其次项目级，最后用户级；加载失败的技能只报一条 stderr，不影响其他。
+- Skill 2.0 能力包：`SKILL.md` frontmatter 可声明 `version`、`source` 与 `permissions`（例如 `permissions: shell`）；技能目录支持 `scripts/`、`references/`、`assets/` 资源解析，`read_skill` 传 `path` 可读取资源（拒绝 `..`、绝对路径与符号链接逃逸）。`run_skill_script` 是 D3 工具，只有声明 `permissions: shell` 的技能脚本可执行，并且必须经过统一 executor 的 D0–D3 权限门、审批与 workspace sandbox。交互式支持 `/skill:<name> [input]` 显式调用、`/skill` 列出并热重载技能定义；旧 `SKILL.md` 保持兼容。
 - `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
 - `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
