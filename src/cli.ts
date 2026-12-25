@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
 import { Readable, Writable } from "node:stream";
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { resumeAgentLoop, runAgentLoop, type LoopDeps } from "./loop/loop.js";
 import { MockAdapter } from "./model/mock.js";
 import { OpenAIAdapter } from "./model/openai.js";
@@ -50,7 +50,9 @@ import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
 import type { Skill } from "./skill/types.js";
 import { SemanticMemoryStore } from "./memory/semantic-store.js";
 import { renderMemoryIndex } from "./memory/index-render.js";
-import { runDream, runDreamBatch, type DreamReviewer } from "./memory/dream.js";
+import { applyDream, proposeDream, type DreamReviewer } from "./memory/dream.js";
+import { listSnapshots, rollbackToSnapshot } from "./memory/versions.js";
+import { formatMemoryAbReport, formatMemoryAbSummary, loadMemoryAbSet, runMemoryAb } from "./eval/memory-ab.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -88,7 +90,8 @@ function helpText(): string {
 Usage:
   auriga [options] "<goal>"
   auriga --improve --log-file <failed-run.jsonl> [options]
-  auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> [options]
+  auriga --dream --log-file <run.jsonl> | --log-dir <runs-dir> --out <dir> [options]
+  auriga --dream --apply <dir> [options]
   auriga --eval <set.json> [--eval-repo <repo>] [options]
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
@@ -141,8 +144,12 @@ Context and improvement:
                            (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve
   --strategy <path>        Strategy JSON for --improve
-  --dream                  Review run logs into semantic memory
-  --log-dir <dir>          Batch logs for --dream
+  --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
+  --dream                  Review run logs into semantic memory (propose → adopt)
+  --log-dir <dir>          Batch logs for --dream --out
+  --out <dir>              Write Dream proposals (proposal.jsonl + diff.md), no store write
+  --apply <dir>            Adopt a proposal directory (snapshot, gate, merge)
+  --memory-rollback <snap> Replace the memory store with a snapshot (path or filename)
 
 Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
@@ -153,6 +160,7 @@ Eval (runs each case against a real model, reports pass rate + cost):
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
   --eval-out <path>        Also write the JSON report to a file
   --eval-compare <path>    Judge the run against a saved report (verdict, per-case deltas)
+  --eval-memory-ab <dir>   Run a memory A/B set (with vs without memory, misuse rate)
 
 Help:
   -h, --help               Show this help
@@ -175,7 +183,8 @@ Examples:
   auriga -p --json "summarize the failing tests"
   auriga --improve --log-file .auriga/runs/failed.jsonl
   auriga --improve --log-file failed.jsonl --eval-set evals/hard.json --eval-repo . --eval-runs 3
-  auriga --dream --log-dir .auriga/runs --danger-level 1
+  auriga --dream --log-dir .auriga/runs --out .auriga/dream-2026-12-08
+  auriga --dream --apply .auriga/dream-2026-12-08
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
   auriga --eval evals/hard.json --eval-out .auriga/baseline.json
@@ -221,6 +230,10 @@ function demoScript(): Message[] {
 }
 
 function modelSource(args: CliArgs): ModelResolution {
+  // `--mock` explicitly asks for the scripted demo ("Explicitly run the scripted
+  // demo without a model"): it must not silently fall through to a real
+  // ~/.auriga/model.json or env credential and spend real tokens.
+  if (args.mock) return { kind: "mock" };
   const resolved = resolveModel(args.modelConfig !== undefined ? { explicitPath: args.modelConfig } : {});
   if (args.model === undefined) return resolved;
   // Rewriting the model of a scripted demo would only lie about which model
@@ -820,6 +833,8 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+      ...(args.noBudget ? { noBudget: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
       // would resolve inside the case's workspace instead of here.
       extraArgv: ["--prompt-file", resolve(promptPath)],
@@ -901,36 +916,133 @@ async function runDreamCommand(args: CliArgs, model: ModelAdapter, usingMock: bo
     process.exitCode = 2;
     return;
   }
+
+  // Adopt a proposal directory (design 14 §7): snapshot → gate → merge.
+  if (args.apply) {
+    if (args.out) {
+      process.stderr.write("--dream cannot take both --out and --apply; they are two separate steps.\n");
+      process.exitCode = 2;
+      return;
+    }
+    const memoryFile = args.memoryFile ?? DEFAULT_MEMORY_FILE;
+    const store = SemanticMemoryStore.load(memoryFile);
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const reviewer: DreamReviewer = async (proposal) => {
+      let text = `\n[memory] (${proposal.type}${proposal.confidence ? `, ${proposal.confidence}` : ""}) ${proposal.content}\n`;
+      for (const id of proposal.supersedes) {
+        const old = store.memories.find((m) => m.id === id);
+        text += `  supersedes [${id}] ${old ? old.content : "(unknown id)"}\n`;
+      }
+      text += `  sources: ${proposal.sources.map((s) => `${basename(s.logPath)}#${s.eventIndex}`).join(", ")}\nKeep? [y/N] `;
+      const answer = await new Promise<string>((resolve) => rl.question(text, (a) => resolve(a)));
+      return answer.trim().toLowerCase() === "y" || answer.trim().toLowerCase() === "yes";
+    };
+    try {
+      const result = await applyDream({ proposalDir: args.apply, store, reviewer });
+      process.stdout.write(
+        `\n[dream] apply snapshot=${result.snapshotPath} proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} skipped=${result.skippedAlreadyKnown} → ${memoryFile}\n`,
+      );
+    } finally {
+      rl.close();
+    }
+    return;
+  }
+
+  // Propose (the only write is to --out, never the store).
+  if (!args.out) {
+    process.stderr.write(
+      "--dream now works in two steps:\n" +
+        "  1) propose: auriga --dream --log-file PATH|--log-dir DIR --out DIR\n" +
+        "  2) adopt:   auriga --dream --apply DIR\n" +
+        "Docs: docs/design/14-agent-memory.md §7\n",
+    );
+    process.exitCode = 2;
+    return;
+  }
   if (!args.logFile && !args.logDir) {
     process.stderr.write(
-      "--dream requires --log-file PATH or --log-dir DIR (completed session logs).\n" +
-        "Example: auriga --dream --log-dir .auriga/runs --memory-file .auriga/memory.jsonl\n" +
-        "Docs: docs/iteration/2026-12-01.md\n",
+      "--dream --out requires --log-file PATH or --log-dir DIR (completed session logs).\n" +
+        "Example: auriga --dream --log-dir .auriga/runs --out .auriga/dream-2026-12-08\n",
     );
     process.exitCode = 2;
     return;
   }
 
-  const memoryFile = args.memoryFile ?? ".auriga/memory.jsonl";
+  const memoryFile = args.memoryFile ?? DEFAULT_MEMORY_FILE;
   const store = SemanticMemoryStore.load(memoryFile);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const reviewer: DreamReviewer = async (memory) => {
-    const answer = await new Promise<string>((resolve) => rl.question(`\n[memory] ${memory}\nKeep? [y/N] `, (a) => resolve(a)));
-    const t = answer.trim().toLowerCase();
-    return t === "y" || t === "yes";
-  };
+  const result = await proposeDream({
+    model,
+    outDir: args.out,
+    store,
+    ...(args.logDir ? { logDir: args.logDir } : { logFile: args.logFile! }),
+  });
+  process.stdout.write(
+    `\n[dream] proposed=${result.proposals.length} droppedNoSources=${result.droppedNoSources}\n` +
+      `  proposal: ${result.proposalFile}\n  diff: ${result.diffFile}\n` +
+      `  review the diff, then: auriga --dream --apply ${args.out}\n`,
+  );
+}
 
-  try {
-    if (args.logDir) {
-      const result = await runDreamBatch({ logDir: args.logDir, model, store, reviewer });
-      process.stdout.write(`\n[dream] files=${result.files} proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
-    } else {
-      const result = await runDream({ logFile: args.logFile!, model, store, reviewer });
-      process.stdout.write(`\n[dream] proposed=${result.proposed} approved=${result.approved} rejected=${result.rejected} → ${memoryFile}\n`);
-    }
-  } finally {
-    rl.close();
+/** `--memory-rollback <snapshot>`: replace the store with a snapshot (design 14 §8). */
+async function runMemoryRollbackCommand(args: CliArgs): Promise<void> {
+  const memoryFile = args.memoryFile ?? DEFAULT_MEMORY_FILE;
+  const store = SemanticMemoryStore.load(memoryFile);
+  const snapshots = listSnapshots(store);
+  if (snapshots.length === 0) {
+    process.stderr.write(`[memory-rollback] no snapshots under ${join(dirname(store.path), "versions")}\n`);
+    process.exitCode = 1;
+    return;
   }
+
+  const input = args.memoryRollback!;
+  const target =
+    existsSync(input) ? input : snapshots.find((s) => basename(s) === input);
+  if (!target) {
+    process.stderr.write(`[memory-rollback] snapshot not found: ${input}\n`);
+    process.stderr.write("Available snapshots:\n" + snapshots.map((s) => `  ${basename(s)}`).join("\n") + "\n");
+    process.exitCode = 1;
+    return;
+  }
+
+  const result = rollbackToSnapshot(store, target);
+  process.stdout.write(
+    `[memory-rollback] restored ${result.restored} entries from ${basename(target)} → ${memoryFile}\n` +
+      `[memory-rollback] pre-rollback snapshot kept at ${result.preRollbackPath}\n`,
+  );
+}
+
+/** `--strategy-rollback <version>`: restore a strategy file to an earlier version. */
+async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
+  const path = args.strategy;
+  if (!path) {
+    process.stderr.write("--strategy-rollback requires --strategy <path>: the strategy file to roll back\n");
+    process.exitCode = 2;
+    return;
+  }
+  const version = Number(args.strategyRollback);
+  if (!Number.isInteger(version) || version < 1) {
+    process.stderr.write(`--strategy-rollback requires a positive integer version (got "${args.strategyRollback}")\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const strategy = loadStrategyFile(path);
+  const target = strategy.history().find((v) => v.version === version);
+  if (!target) {
+    process.stderr.write(`[strategy-rollback] version ${version} not found in ${path}\n`);
+    process.stderr.write(
+      "Available versions:\n" +
+        strategy
+          .history()
+          .map((v) => `  v${v.version} (${v.appliedAt})${v.proposalId ? ` proposal=${v.proposalId}` : ""}`)
+          .join("\n") +
+        "\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const restored = strategy.rollback(version);
+  saveStrategyFile(path, strategy);
+  process.stdout.write(`[strategy-rollback] restored ${path} to v${version} as v${restored}\n`);
 }
 
 /**
@@ -958,6 +1070,8 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+    ...(args.noBudget ? { noBudget: true } : {}),
   };
   const suite = {
     setPath,
@@ -984,6 +1098,47 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean): Promise<void> 
     if (args.evalOut) writeEvalReport(args.evalOut, outcome.report);
   } catch (err) {
     process.stderr.write(`[eval] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+  }
+}
+
+/** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
+async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
+  if (usingMock) {
+    process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const setDir = args.evalMemoryAb!;
+  const logDir = args.logDir ?? join(args.cwd ?? process.cwd(), ".auriga", "memory-ab-logs");
+  const base = {
+    cliEntry: fileURLToPath(new URL("./cli.js", import.meta.url)),
+    logDir,
+    maxTurns: args.maxTurns,
+    // Memory A/B tasks only write inside the workspace (D1), never run tests.
+    dangerLevel: resolveDangerLevel(args.dangerLevel ?? 1),
+    ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+    ...(args.compress !== undefined ? { compress: args.compress } : {}),
+    ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+    ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
+    ...(args.noBudget ? { noBudget: true } : {}),
+  };
+  try {
+    const set = loadMemoryAbSet(setDir);
+    const modelArgv = args.model !== undefined ? ["--model", args.model] : [];
+    const runWith = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--memory-file", set.seedMemoryFile] });
+    const runWithout = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--no-memory"] });
+    const report = await runMemoryAb(set, runWith, runWithout, {
+      ...(args.evalRuns !== undefined ? { runs: args.evalRuns } : {}),
+      caseTimeoutMs: args.evalTimeout ?? 120_000,
+      onProgress: (line) => process.stderr.write(`${line}\n`),
+    });
+    const text = formatMemoryAbReport(report);
+    process.stderr.write(formatMemoryAbSummary(report));
+    process.stdout.write(text);
+    if (args.evalOut) writeEvalReport(args.evalOut, text);
+  } catch (err) {
+    process.stderr.write(`[memory-ab] ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;
   }
 }
@@ -1255,6 +1410,14 @@ async function main(): Promise<void> {
     await runStatsCommand(args);
     return;
   }
+  if (args.memoryRollback !== undefined) {
+    await runMemoryRollbackCommand(args);
+    return;
+  }
+  if (args.strategyRollback !== undefined) {
+    await runStrategyRollbackCommand(args);
+    return;
+  }
   // With nothing to do, a terminal is a session waiting for its first goal;
   // anything else (a pipe, --print, an editor) still gets the usage text,
   // because there is no one there to type.
@@ -1264,7 +1427,7 @@ async function main(): Promise<void> {
     !args.nonInteractive &&
     !args.json &&
     args.outputFormat !== "json";
-  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !inputStreamJson && !waitsForGoal) {
+  if (!args.goal && !args.resume && !args.improve && !args.dream && !args.eval && !args.evalMemoryAb && !inputStreamJson && !waitsForGoal) {
     printHelp(true);
     process.exitCode = 2;
     return;
@@ -1307,6 +1470,11 @@ async function main(): Promise<void> {
   } catch (err) {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n${modelSetupHint()}\n`);
     process.exitCode = 2;
+    return;
+  }
+
+  if (args.evalMemoryAb) {
+    await runMemoryAbCommand(args, usingMock);
     return;
   }
 

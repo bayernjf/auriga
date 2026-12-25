@@ -46,6 +46,7 @@
 | [`iteration/2026-12-06-auth-login.md`](iteration/2026-12-06-auth-login.md) | 统一身份 auriga 侧 P0：`auriga auth login` 的 loopback + PKCE 流程、0600 identity 文件、验证与未做项（改 `src/cli/auth.ts` 或接 usage `user_id` 之前读） |
 | [`iteration/2026-12-07-usage-hooks.md`](iteration/2026-12-07-usage-hooks.md) | usage 上报完整性、H5 hooks、`auriga update` 与 Registry 模板：真实 hub 记账证据、六类 hook 事件的裁决语义、Apache-2.0 与贡献者 CLA、eval 现状（改 usage / hooks / 发布登记 / 贡献政策之前读） |
 | [`iteration/2026-12-24-hardening-round.md`](iteration/2026-12-24-hardening-round.md) | 核心加固四批落地（S0–S3）：token 预算、`auriga stats`、记忆 P1、沙箱、真实任务 eval 的提交、实现偏差、三向验证与未做项（审计本轮改动之前读） |
+| [`iteration/2026-12-25-memory-ab-baseline.md`](iteration/2026-12-25-memory-ab-baseline.md) | 记忆 A/B 评估基线（AU-76）：`evals/memory-ab/` 12 任务 with/without 双跑、种子记忆与陷阱设计、误用率样本级口径与真实模型基线数字 |
 
 ## 子目录
 
@@ -53,7 +54,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 17 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 22 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 23 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

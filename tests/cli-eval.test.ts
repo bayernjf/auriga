@@ -63,6 +63,23 @@ describe("evalChildArgv", () => {
     expect(argv[argv.length - 1]).toBe("go");
   });
 
+  it("forwards the pre-request budget flags when configured", () => {
+    const argv = evalChildArgv(
+      { ...base, contextWindow: 128000, noBudget: true },
+      "go",
+      "/ws",
+      "/logs/x.jsonl",
+    );
+    expect(argv[argv.indexOf("--context-window") + 1]).toBe("128000");
+    expect(argv).toContain("--no-budget");
+  });
+
+  it("omits budget flags by default", () => {
+    const argv = evalChildArgv(base, "go", "/ws", "/logs/x.jsonl");
+    expect(argv).not.toContain("--context-window");
+    expect(argv).not.toContain("--no-budget");
+  });
+
   it("separates the goal so a goal starting with a dash stays a goal", () => {
     const argv = evalChildArgv(base, "--fix the bug", "/ws", "/logs/x.jsonl");
     expect(argv[argv.length - 2]).toBe("--");

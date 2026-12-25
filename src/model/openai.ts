@@ -127,6 +127,45 @@ function protocolFailure(detail: string): ModelRequestError {
   return new ModelRequestError(200, detail);
 }
 
+/**
+ * Rate limiting is the one upstream rejection worth waiting out here: a free or
+ * shared endpoint that throttles per minute recovers on its own. 5xx is left to
+ * fail fast so callers keep their "report the real status, zero tokens" contract.
+ */
+function isRateLimited(status: number): boolean {
+  return status === 429;
+}
+
+/** Backoff for a transient failure: honour `Retry-After`, else exponential 2s→4s→8s→16s. */
+function backoffMs(res: Response, attempt: number): number {
+  const retryAfter = res.headers.get("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 60_000);
+  }
+  return Math.min(2_000 * 2 ** attempt, 30_000);
+}
+
+/** Sleep, but reject early when the caller's signal fires. */
+function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error("aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(signal?.reason ?? new Error("aborted"));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export class OpenAIAdapter implements ModelAdapter {
   private config: OpenAIConfig;
   private fetchImpl: typeof fetch;
@@ -148,7 +187,11 @@ export class OpenAIAdapter implements ModelAdapter {
     const deadline = this.deadline(signal);
     this.usage = undefined;
     try {
-      const res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, false, deadline.signal));
+      const res = await this.fetchWithRetry(
+        this.chatUrl(),
+        this.requestInit(messages, tools, false, deadline.signal),
+        deadline.signal,
+      );
       if (!res.ok) throw httpFailure(res.status, await res.text());
       const data = (await res.json()) as { choices?: OpenAIChoice[]; usage?: unknown };
       const usage = parseUsage(data.usage);
@@ -176,9 +219,10 @@ export class OpenAIAdapter implements ModelAdapter {
     const deadline = this.deadline(signal);
     this.usage = undefined;
     try {
-      let res = await this.fetchImpl(
+      let res = await this.fetchWithRetry(
         this.chatUrl(),
         this.requestInit(messages, tools, true, deadline.signal, this.streamUsage),
+        deadline.signal,
       );
       if (!res.ok) {
         const detail = await res.text();
@@ -186,7 +230,11 @@ export class OpenAIAdapter implements ModelAdapter {
         // that does not know `stream_options` still answers without it.
         if (this.streamUsage && res.status === 400 && /stream_options|include_usage/i.test(detail)) {
           this.streamUsage = false;
-          res = await this.fetchImpl(this.chatUrl(), this.requestInit(messages, tools, true, deadline.signal, false));
+          res = await this.fetchWithRetry(
+            this.chatUrl(),
+            this.requestInit(messages, tools, true, deadline.signal, false),
+            deadline.signal,
+          );
           if (!res.ok) throw httpFailure(res.status, await res.text());
         } else {
           throw httpFailure(res.status, detail);
@@ -257,6 +305,22 @@ export class OpenAIAdapter implements ModelAdapter {
 
   private chatUrl(): string {
     return `${this.config.baseUrl}${this.config.chatPath ?? "/chat/completions"}`;
+  }
+
+  /**
+   * Fetch with a bounded retry on 429 rate limiting. A free or shared endpoint
+   * that throttles is not a reason to fail a turn: wait out the window and try
+   * again, up to a few times, so a run can crawl through a burst of 429s
+   * instead of dying on the first one.
+   */
+  private async fetchWithRetry(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+    const maxAttempts = 5;
+    let res = await this.fetchImpl(url, init);
+    for (let attempt = 0; attempt < maxAttempts - 1 && isRateLimited(res.status); attempt++) {
+      await sleepMs(backoffMs(res, attempt), signal);
+      res = await this.fetchImpl(url, init);
+    }
+    return res;
   }
 
   private requestInit(

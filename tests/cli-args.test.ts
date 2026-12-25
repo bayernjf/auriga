@@ -36,6 +36,40 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).version).toBe(false);
   });
 
+  it("parses --dream --out and --apply as separate value flags", () => {
+    const out = parseArgs(["--dream", "--log-dir", ".auriga/runs", "--out", ".auriga/dream-1"]);
+    expect(out.dream).toBe(true);
+    expect(out.logDir).toBe(".auriga/runs");
+    expect(out.out).toBe(".auriga/dream-1");
+    expect(out.apply).toBeUndefined();
+
+    const apply = parseArgs(["--dream", "--apply", ".auriga/dream-1"]);
+    expect(apply.apply).toBe(".auriga/dream-1");
+    expect(apply.out).toBeUndefined();
+  });
+
+  it("keeps --out and --apply out of the goal", () => {
+    const args = parseArgs(["--dream", "--out", "dir", "--apply", "dir"]);
+    expect(args.goal).toBe("");
+    expect(args.out).toBe("dir");
+    expect(args.apply).toBe("dir");
+  });
+
+  it("parses --memory-rollback and requires a value", () => {
+    expect(parseArgs(["--memory-rollback", "snap.jsonl"]).memoryRollback).toBe("snap.jsonl");
+    expect(parseArgs(["--memory-rollback"]).usageError).toContain("requires a value");
+  });
+
+  it("parses --strategy-rollback and requires a value", () => {
+    expect(parseArgs(["--strategy", "s.json", "--strategy-rollback", "2"]).strategyRollback).toBe("2");
+    expect(parseArgs(["--strategy-rollback"]).usageError).toContain("requires a value");
+  });
+
+  it("parses --eval-memory-ab as a value flag", () => {
+    expect(parseArgs(["--eval-memory-ab", "evals/memory-ab"]).evalMemoryAb).toBe("evals/memory-ab");
+    expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();
+  });
+
   it("parses --model-config and keeps it out of the goal", () => {
     const args = parseArgs(["-p", "--model-config", "/tmp/model.json", "do it"]);
     expect(args.modelConfig).toBe("/tmp/model.json");
