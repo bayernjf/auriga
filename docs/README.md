@@ -51,6 +51,7 @@
 | [`iteration/2026-12-25-release-v0.4.0.md`](iteration/2026-12-25-release-v0.4.0.md) | v0.4.0 发布记录：PR #41 / merge commit / tag、GitHub Release 与 npm `latest` 资产 sha256 一致性、npm 冒烟证据及凭证排障记录 |
 | [`iteration/2026-12-25-au-83.md`](iteration/2026-12-25-au-83.md) | AU-83 执行可靠性加固：进程树清理、有界输出、eval 默认超时与 workspace sandbox fail-closed 的实现、测试与限制 |
 | [`iteration/2026-12-25-au-92.md`](iteration/2026-12-25-au-92.md) | AU-92 可配置预算与真实 eval 基线：`--improve-budget-*`、token 上限与开始前预检、失败分类、`evals/real` 六例真实模型基线（0/6）与限制 |
+| [`iteration/2026-12-25-au-87.md`](iteration/2026-12-25-au-87.md) | AU-87 `auriga trace` 与持续回归：日志 sha-256 哈希链与 `sessions verify`、trace 首问题定位、`--eval-history` / `history` 噪声感知趋势、`regression` 与固定回归集、验收对照与限制 |
 
 ## 子目录
 
@@ -58,7 +59,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 26 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 27 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
