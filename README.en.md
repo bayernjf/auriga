@@ -9,8 +9,8 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.4.0: GitHub tag `v0.4.0` and GitHub Release (npm `latest` is still
-  `0.3.0`; publishing `0.4.0` to npm awaits a valid publish token). 0.4.0 brings
+- Version 0.4.0: merged to `main` via PR #41, tagged `v0.4.0`, and published on
+  2026-12-25 to both GitHub Releases and npm `latest`. 0.4.0 brings
   the memory P2–P4 close-out (Dream 2.0 propose/adopt, `--memory-rollback`
   snapshots, `--eval-memory-ab` A/B baseline), `--strategy-rollback`, and
   OpenAI adapter 429 backoff retry. 0.3.0 was released on 2026-12-24; 0.2.0 was
@@ -29,15 +29,16 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.3.0` as `latest` for now; the `0.4.0` GitHub Release tarball
-(`bayjf-auriga-0.4.0.tgz`) and source are available.
+npm serves `0.4.0` as `latest`; the `0.4.0` GitHub Release tarball
+(`bayjf-auriga-0.4.0.tgz`, byte-identical to the npm tarball) and source are
+available.
 
-From npm (`latest` is `0.3.0`):
+From npm (`0.4.0`):
 
 ```bash
-npm i -g @bayjf/auriga@0.3.0
+npm i -g @bayjf/auriga@0.4.0
 # or
-npx @bayjf/auriga@0.3.0 --version
+npx @bayjf/auriga@0.4.0 --version
 ```
 
 From the `0.4.0` GitHub Release tarball:
