@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
 ### Added
 
 - `run_shell` accepts an optional `timeoutMs` (1–600000ms, default 30000ms).
