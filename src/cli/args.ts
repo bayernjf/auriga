@@ -112,8 +112,8 @@ const OUTPUT_FORMATS: readonly OutputFormat[] = ["text", "json", "stream-json"];
 export type InputFormat = "text" | "stream-json";
 const INPUT_FORMATS: readonly InputFormat[] = ["text", "stream-json"];
 
-export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats";
-const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats"];
+export type Subcommand = "doctor" | "acp" | "update" | "auth" | "stats" | "trace" | "sessions";
+const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "stats", "trace", "sessions"];
 
 /** Flags that consume the next token, so a value is never mistaken for a subcommand. */
 const VALUE_FLAGS: ReadonlySet<string> = new Set([

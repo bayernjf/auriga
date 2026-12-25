@@ -55,6 +55,8 @@ import { renderMemoryIndex } from "./memory/index-render.js";
 import { applyDream, proposeDream, type DreamReviewer } from "./memory/dream.js";
 import { listSnapshots, rollbackToSnapshot } from "./memory/versions.js";
 import { formatMemoryAbReport, formatMemoryAbSummary, loadMemoryAbSet, runMemoryAb } from "./eval/memory-ab.js";
+import { runTraceCommand } from "./cli/trace.js";
+import { runSessionsCommand } from "./cli/sessions.js";
 
 /** Workspace-relative default for the semantic memory store (design 14 §5.1). */
 const DEFAULT_MEMORY_FILE = ".auriga/memory.jsonl";
@@ -98,6 +100,8 @@ Usage:
   auriga doctor [--model-config <path>]
   auriga auth login [--model-config <path>]
   auriga stats [--since 7d] [--json] [--cwd <dir>]
+  auriga trace <session-id | last | path> [--json]
+  auriga sessions verify [<session-id | last | path>] [--json]
   auriga update
 
 Run:
@@ -180,6 +184,13 @@ Stats:
   --since <window>         Only sessions newer than 7d / 24h / 30m / YYYY-MM-DD
   --json                   Machine-readable StatsReport (version 1)
 
+Trace and log integrity:
+  trace <session>          Timeline of one session (id, "last", or a log file)
+                           with the first problem of the run called out
+  trace --json             TraceReport (version 1) for tools and scripts
+  sessions verify [<t>]    Recompute session log hash chains; one target, or all
+                           stored sessions; exits 1 when a log was cut or edited
+
 Auth:
   auth login               Browser login through model-hub (loopback + PKCE);
                            writes ~/.auriga/identity.json (0600)
@@ -194,6 +205,8 @@ Examples:
   auriga --eval evals/auriga-hard.json --eval-repo . --eval-link node_modules \
     --eval-timeout 1800000 --eval-retries 1
   auriga --eval evals/hard.json --eval-out .auriga/baseline.json
+  auriga trace last
+  auriga sessions verify
   auriga --eval evals/hard.json --eval-compare .auriga/baseline.json
   auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json
 
@@ -235,6 +248,13 @@ function demoScript(): Message[] {
   ];
 }
 
+/** Which model answered, with no credential in it: a baseline is only reproducible next to this. */
+function modelDescriptor(resolved: ModelResolution): { kind: string; model?: string; endpoint?: string } {
+  if (resolved.kind === "mock") return { kind: "mock" };
+  const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
+  return { kind: resolved.kind, ...(resolved.model !== undefined ? { model: resolved.model } : {}), endpoint };
+}
+
 function modelSource(args: CliArgs): ModelResolution {
   // `--mock` explicitly asks for the scripted demo ("Explicitly run the scripted
   // demo without a model"): it must not silently fall through to a real
@@ -248,13 +268,6 @@ function modelSource(args: CliArgs): ModelResolution {
     throw new Error("--model needs a real model configuration");
   }
   return { ...resolved, model: args.model };
-}
-
-/** Which model answered, with no credential in it: a baseline is only reproducible next to this. */
-function modelDescriptor(resolved: ModelResolution): { kind: string; model?: string; endpoint?: string } {
-  if (resolved.kind === "mock") return { kind: "mock" };
-  const endpoint = resolved.kind === "hub" ? resolved.hubUrl : resolved.baseUrl;
-  return { kind: resolved.kind, ...(resolved.model !== undefined ? { model: resolved.model } : {}), endpoint };
 }
 
 /** One adapter for one session; `value` overrides the configured model. */
@@ -1468,6 +1481,14 @@ async function main(): Promise<void> {
   }
   if (args.command === "stats") {
     await runStatsCommand(args);
+    return;
+  }
+  if (args.command === "trace") {
+    await runTraceCommand(args);
+    return;
+  }
+  if (args.command === "sessions") {
+    await runSessionsCommand(args);
     return;
   }
   if (args.memoryRollback !== undefined) {
