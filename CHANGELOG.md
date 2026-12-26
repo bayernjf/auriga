@@ -8,6 +8,47 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Pipeline rollback CLI (AU-116): `--pipeline-rollback <version>` restores the
+  `--pipeline-file` selection to an earlier version as a fresh version
+  (missing file/unknown version exit 1 with version list, invalid version
+  exits 2), completing the rollback path alongside `--strategy-rollback`.
+- Pipeline proposals and versioned pipeline selection (AU-115):
+  `ImprovementKind` gains `"pipeline"` with `pipelineModule`, approved
+  pipeline proposals append a `VersionedPipeline` version persisted to
+  `--pipeline-file` (default `.auriga/pipeline.json`); `--improve` auto-loads
+  the selected module, CLI validates it before saving, and pipeline
+  proposals skip A/B eval.
+- CLI dynamic pipeline loading (AU-114): `--improve-pipeline <path>` loads a
+  custom JS module exporting an `ImprovementPipeline` (default object, default
+  factory, named `pipeline`, or `createPipeline`) and passes it to `--improve`,
+  exiting 2 before any model budget when the module is missing or invalid.
+- LLM strategy proposal generator (AU-113): `ModelStrategyProposalGenerator`
+  asks the model for a complete validated `ImprovementStrategy` JSON and turns
+  it into a `kind: "strategy"` proposal (falling back to the current strategy
+  when the reply is unusable); new `--improve-proposal prompt|strategy` flag
+  selects it for `--improve` (default `prompt`).
+- ACP sessions now accept Streamable HTTP MCP servers (AU-112): `session/new`,
+  `session/load` and `session/resume` accept `mcpServers` entries with
+  `type: "http"` and `headers: [{name, value}]`, reusing the AU-110 HTTP
+  transport; legacy `type: "sse"` is rejected with `-32602`.
+- Interactive slash completion improvements (AU-111): typing a lone `/` on a
+  TTY now shows the command menu immediately (same native list as Tab, guarded
+  on readline's internal hook); `/model <TAB>` completes model aliases from
+  the cached catalog and `/skill <TAB>` completes skill names, alongside the
+  existing `/skill:<TAB>` and `@` path completion.
+- MCP protocol completion (AU-110): `initialize` now negotiates the protocol
+  version and refuses unsupported or missing versions; servers advertising
+  `resources` / `prompts` capabilities get read-only discovery/read tools
+  (`list_resources`, `read_resource`, `list_prompts`, `get_prompt`); and
+  `--mcp-config` accepts Streamable HTTP servers (`url` / `headers`) alongside
+  stdio, with JSON/SSE responses, session-id replay, timeout and header
+  credential redaction.
+- Sandbox policy observability (AU-109): `auriga doctor` now reports the
+  workspace sandbox backend (`sandbox-exec` on macOS, `bubblewrap` on Linux,
+  read-isolation support, or a warning + reason when unavailable);
+  `--eval` / `--improve` / `--eval-memory-ab` now print why the default fell
+  back to `local`; new `--sandbox strict` demands sandbox + read isolation and
+  exits 2 instead of falling back when the host has no wrapper.
 - CI now installs `bubblewrap` on `ubuntu-latest` and asserts it is available,
   so Linux workspace/read-isolation sandbox and hidden-test grading tests run
   in the Node 22/24 matrix instead of skipping (AU-108).
@@ -94,6 +135,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Isolated sandbox HOME cleanup (AU-117): retry transient recursive-delete
+  failures (such as Node compile-cache ENOTEMPTY races) and make cleanup
+  best effort so it never masks the tool result or crashes the CLI.
 - `http_fetch` now honors the execution backend's `available` and `network`
   capabilities, refusing unavailable backends and network-denied sandboxes
   before opening a socket (AU-97).

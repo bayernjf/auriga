@@ -8,6 +8,7 @@ import type { CostPolicy } from "../eval/verdict.js";
 import type { ImprovementBudget } from "../improvement/budget.js";
 import { DefaultImprovementPipeline, type ImprovementPipeline, type ImprovementSuiteOptions } from "../improvement/pipeline.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
+import type { VersionedPipeline } from "../improvement/versioned-pipeline.js";
 import type { VersionedStrategy } from "../improvement/versioned-strategy.js";
 import { FileEventLog } from "../log/file-event-log.js";
 
@@ -33,6 +34,8 @@ export interface ImproveOptions {
   budget: ImprovementBudget;
   /** Flow to run; defaults to the built-in propose → eval → review pipeline. */
   pipeline?: ImprovementPipeline;
+  /** Versioned pipeline selection; mutated when a kind="pipeline" proposal is approved. */
+  pipelineSelection?: VersionedPipeline;
   /** Cost tolerance for the A/B verdict; defaults to DEFAULT_COST_POLICY. */
   costPolicy?: CostPolicy;
   /** Suite options for both A/B sides (repo workspace, timeout, retries, sampling). */
@@ -77,6 +80,7 @@ export async function runImprove(options: ImproveOptions): Promise<ImproveResult
     budget: options.budget,
     prompt: options.prompt,
     ...(options.strategy !== undefined ? { strategy: options.strategy } : {}),
+    ...(options.pipelineSelection !== undefined ? { pipelineSelection: options.pipelineSelection } : {}),
     ...(options.costPolicy !== undefined ? { costPolicy: options.costPolicy } : {}),
     ...(options.suite !== undefined ? { suite: options.suite } : {}),
   });

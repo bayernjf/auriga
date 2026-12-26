@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../src/cli/args.js";
-import { SandboxBackend } from "../src/execution/sandbox.js";
+import { SandboxBackend, cleanupSandboxHome } from "../src/execution/sandbox.js";
 import { runShellTool } from "../src/tools/builtin/run-shell.js";
 import {
   SANDBOX_EXEC,
@@ -12,6 +12,7 @@ import {
   escapeSchemeString,
   findBwrapPath,
   sandboxAvailable,
+  sandboxBackendInfo,
   sandboxUnavailableError,
   wrapShellCommand,
 } from "../src/tools/sandbox.js";
@@ -24,6 +25,24 @@ function makeDir(prefix = "auriga-sandbox-"): string {
 }
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("sandbox home cleanup", () => {
+  it("retries transient failures and swallows cleanup errors", () => {
+    const calls: Array<{ path: string; options: unknown }> = [];
+    expect(() =>
+      cleanupSandboxHome("/tmp/auriga-sandbox-home-test", (path, options) => {
+        calls.push({ path, options });
+        throw Object.assign(new Error("directory not empty"), { code: "ENOTEMPTY" });
+      }),
+    ).not.toThrow();
+    expect(calls).toEqual([
+      {
+        path: "/tmp/auriga-sandbox-home-test",
+        options: { recursive: true, force: true, maxRetries: 5, retryDelay: 50 },
+      },
+    ]);
+  });
 });
 
 describe("sandbox profile", () => {
@@ -146,6 +165,29 @@ describe("sandbox profile", () => {
     expect(sandboxAvailable("linux")).toBe(findBwrapPath() !== undefined);
     expect(sandboxAvailable("win32")).toBe(false);
     expect(sandboxAvailable("darwin")).toBe(existsSync(SANDBOX_EXEC));
+  });
+
+  it("describes the sandbox backend for doctor and eval fallback reporting", () => {
+    const present = sandboxBackendInfo("linux", process.execPath);
+    expect(present).toMatchObject({
+      platform: "linux",
+      wrapper: "bubblewrap",
+      available: true,
+      wrapperPath: process.execPath,
+      readIsolationSupported: true,
+    });
+    expect(present.reason).toBeUndefined();
+
+    const missing = sandboxBackendInfo("linux", "/nonexistent/bwrap-for-test");
+    expect(missing.available).toBe(false);
+    expect(missing.readIsolationSupported).toBe(false);
+    expect(missing.reason).toContain("bubblewrap (bwrap) was not found");
+
+    expect(sandboxBackendInfo("win32")).toMatchObject({
+      wrapper: "unsupported",
+      available: false,
+      readIsolationSupported: false,
+    });
   });
 
   it("fails closed with an explicit message on unavailable platforms", () => {

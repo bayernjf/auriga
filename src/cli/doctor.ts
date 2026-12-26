@@ -3,6 +3,7 @@ import { accessSync, constants, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { defaultModelConfigPath, loadModelConfigFile, resolveModel } from "../model/config.js";
+import { sandboxBackendInfo, type SandboxBackendInfo } from "../tools/sandbox.js";
 
 /**
  * `auriga doctor` — check the things a host needs before it drives auriga.
@@ -30,6 +31,10 @@ export interface DoctorOptions {
   nodeVersion?: string;
   /** `engines.node` from package.json, e.g. `>=22.0.0`. */
   engines?: string;
+  /** Platform for the sandbox check; defaults to process.platform. */
+  platform?: NodeJS.Platform;
+  /** Override the bubblewrap path for the sandbox check (Linux). */
+  bwrapPath?: string | null;
 }
 
 export interface DoctorReport {
@@ -125,12 +130,35 @@ function sessionDirCheck(opts: DoctorOptions): DoctorCheck {
   }
 }
 
+/** Human-readable sandbox backend status for `doctor`. */
+function describeSandbox(info: SandboxBackendInfo): string {
+  if (!info.available) {
+    const reason = info.reason ?? "no workspace sandbox wrapper is available";
+    return `${info.platform}: unavailable (${reason})`;
+  }
+  const path = info.wrapperPath !== undefined ? ` at ${info.wrapperPath}` : "";
+  return `${info.platform}: ${info.wrapper}${path}; read isolation supported`;
+}
+
+/**
+ * Report the host's workspace sandbox (sandbox-exec on macOS, bubblewrap on
+ * Linux). The sandbox is opt-in — `local` remains the default — so an absent
+ * wrapper is a warning, not a failure: eval/improve still run, but fall back
+ * to the unsandboxed local backend.
+ */
+function sandboxCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "sandbox";
+  const platform = opts.platform ?? process.platform;
+  const info = sandboxBackendInfo(platform, opts.bwrapPath);
+  return { status: info.available ? "ok" : "warn", label, detail: describeSandbox(info) };
+}
+
 /**
  * Run every check. The MCP config, settings.json and hooks checks arrive with
  * H3 and H5, when the flags and files they inspect exist.
  */
 export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
-  const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts)];
+  const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts), sandboxCheck(opts)];
   return { checks, exitCode: checks.some((c) => c.status === "fail") ? 1 : 0 };
 }
 

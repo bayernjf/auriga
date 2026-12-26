@@ -1,0 +1,142 @@
+import type { JsonRpcId, McpIncoming, McpRequest, McpResponse } from "./types.js";
+import type { McpTransport } from "./stdio.js";
+
+/**
+ * Streamable HTTP transport for MCP (2025-03-26): every JSON-RPC message is a
+ * POST to one endpoint, answered with either `application/json` (a single
+ * message) or `text/event-stream` (one or more messages). The session id is
+ * carried in the `Mcp-Session-Id` header once the server hands one out.
+ *
+ * The URL is user configuration (like a model base URL), so it is trusted and
+ * not routed through the SSRF guard that protects model- or agent-supplied
+ * fetch targets.
+ */
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+export interface StreamableHttpOptions {
+  timeoutMs?: number;
+}
+
+export class StreamableHttpMcpTransport implements McpTransport {
+  private url: string;
+  private headers: Record<string, string>;
+  private timeoutMs: number;
+  private sessionId?: string;
+  private nextId = 1;
+  private readonly activeControllers = new Set<AbortController>();
+
+  constructor(url: string, headers: Record<string, string> = {}, options: StreamableHttpOptions = {}) {
+    this.url = url;
+    this.headers = headers;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  async start(): Promise<void> {
+    let parsed: URL;
+    try {
+      parsed = new URL(this.url);
+    } catch {
+      throw new Error(`MCP http url is not a valid URL: ${this.url}`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`MCP http url must be http(s): ${this.url}`);
+    }
+  }
+
+  async request(method: string, params?: unknown): Promise<unknown> {
+    const id: JsonRpcId = this.nextId++;
+    const req: McpRequest = {
+      jsonrpc: "2.0",
+      id,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    };
+    const message = await this.post(JSON.stringify(req), id);
+    if (!message) throw new Error(`MCP HTTP request "${method}" got no response`);
+    if (message.error) throw new Error(message.error.message);
+    return message.result;
+  }
+
+  notify(method: string, params?: unknown): Promise<void> {
+    const msg = { jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) };
+    return this.post(JSON.stringify(msg), undefined).then(() => undefined);
+  }
+
+  async close(): Promise<void> {
+    for (const controller of this.activeControllers) controller.abort();
+    this.activeControllers.clear();
+  }
+
+  /** POST one JSON-RPC message; `expectId` correlating to a response is optional for notifications. */
+  private async post(body: string, expectId: JsonRpcId | undefined): Promise<McpResponse | undefined> {
+    const controller = new AbortController();
+    this.activeControllers.add(controller);
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
+    try {
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(this.sessionId !== undefined ? { "mcp-session-id": this.sessionId } : {}),
+        ...this.headers,
+      };
+      const res = await fetch(this.url, { method: "POST", headers, body, signal: controller.signal });
+
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) this.sessionId = sid;
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(`MCP HTTP request failed with status ${String(res.status)}: ${truncate(text)}`);
+      }
+
+      const raw = await res.text();
+      if (expectId === undefined) return undefined; // a notification has no response to correlate
+
+      const contentType = res.headers.get("content-type") ?? "";
+      const messages = contentType.includes("text/event-stream") ? parseSse(raw) : [parseJson(raw)];
+      const match = messages.find((m): m is McpResponse => "id" in m && m.id === expectId);
+      if (!match) throw new Error(`MCP HTTP response missing a result for id ${String(expectId)}`);
+      return match;
+    } finally {
+      clearTimeout(timer);
+      this.activeControllers.delete(controller);
+    }
+  }
+}
+
+function parseJson(raw: string): McpIncoming {
+  const trimmed = raw.trim();
+  if (trimmed === "") throw new Error("MCP HTTP response had an empty body");
+  return JSON.parse(trimmed) as McpIncoming;
+}
+
+/**
+ * Parse an SSE body into its JSON-RPC messages. Each `data:` line is one
+ * message; an event's multiple `data:` lines are joined with a newline per the
+ * SSE spec, though MCP sends one message per line in practice.
+ */
+function parseSse(raw: string): McpIncoming[] {
+  const messages: McpIncoming[] = [];
+  const normalized = raw.replace(/\r\n?/g, "\n");
+  for (const event of normalized.split(/\n{2,}/)) {
+    const dataLines: string[] = [];
+    for (const line of event.split("\n")) {
+      if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ ?/, ""));
+    }
+    if (dataLines.length === 0) continue;
+    const data = dataLines.join("\n").trim();
+    if (data === "") continue;
+    try {
+      messages.push(JSON.parse(data) as McpIncoming);
+    } catch {
+      // A malformed event is skipped; a missing id for a request still fails clearly.
+    }
+  }
+  return messages;
+}
+
+function truncate(text: string): string {
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}

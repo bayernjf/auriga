@@ -34,6 +34,25 @@ export interface McpServerInfo {
   version: string;
 }
 
+/**
+ * Capabilities a server advertises in initialize. Only the keys that gate
+ * auriga's client behaviour are typed; the rest pass through untouched.
+ */
+export interface McpServerCapabilities {
+  tools?: unknown;
+  resources?: unknown;
+  prompts?: unknown;
+  [key: string]: unknown;
+}
+
+/** The full initialize result, which is what version negotiation keys off. */
+export interface McpInitializeResult {
+  protocolVersion: string;
+  capabilities: McpServerCapabilities;
+  serverInfo: McpServerInfo;
+  instructions?: string;
+}
+
 /** A tool as advertised by tools/list; inputSchema is a JSON Schema (ADR-0006). */
 export interface McpTool {
   name: string;
@@ -50,4 +69,45 @@ export interface McpContentItem {
 export interface McpCallToolResult {
   content: McpContentItem[];
   isError?: boolean;
+}
+
+/** A resource as advertised by resources/list. */
+export interface McpResource {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** One entry in a resources/read result: text, or a base64 blob. */
+export interface McpResourceContent {
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+/** One argument a prompt declares; prompts/get accepts it by name. */
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+/** A prompt template as advertised by prompts/list. */
+export interface McpPrompt {
+  name: string;
+  description?: string;
+  arguments?: McpPromptArgument[];
+}
+
+/** One rendered message in a prompts/get result. */
+export interface McpPromptMessage {
+  role: "user" | "assistant";
+  content: unknown;
+}
+
+export interface McpGetPromptResult {
+  description?: string;
+  messages: McpPromptMessage[];
 }

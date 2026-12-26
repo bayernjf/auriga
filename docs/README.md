@@ -78,6 +78,16 @@
 | [`iteration/2026-12-26-au-106.md`](iteration/2026-12-26-au-106.md) | AU-106 隐藏测试判分沙箱化：合成 HOME/TMPDIR 与最小环境、macOS `sandbox-exec` 默认拒绝读、`allowLoopbackNetwork` 仅放行 localhost、外部网络仍拒绝与残留边界 |
 | [`iteration/2026-12-26-au-107.md`](iteration/2026-12-26-au-107.md) | AU-107 Linux bubblewrap 沙箱后端：只读根 + 私有 tmpfs、空根读隔离绑定、`--share-net` 与 loopback 预置、隐藏测试/eval 同路径沙箱化、Linux 容器 bubblewrap 0.8.0 实测与边界 |
 | [`iteration/2026-12-26-au-108.md`](iteration/2026-12-26-au-108.md) | AU-108 CI 强制 Linux bubblewrap 沙箱回归：ubuntu-latest 安装 bubblewrap、CI Linux 可用性断言、Node 22/24 矩阵实测 |
+| [`iteration/2026-12-27-au-109.md`](iteration/2026-12-27-au-109.md) | AU-109 沙箱策略可观测化：doctor sandbox 检查、eval 家族回落原因提示、`--sandbox strict` 严格模式与测试 |
+| [`iteration/2026-12-27-au-110.md`](iteration/2026-12-27-au-110.md) | AU-110 MCP 协议补全：initialize 版本协商、resources/prompts 只读工具、Streamable HTTP transport、测试与边界 |
+| [`iteration/2026-12-27-au-111.md`](iteration/2026-12-27-au-111.md) | AU-111 交互模式 `/` 补全增强：输入 `/` 自动命令菜单、`/model <TAB>` 与 `/skill <TAB>` 参数补全、模型缓存与边界 |
+| [`iteration/2026-12-27-au-112.md`](iteration/2026-12-27-au-112.md) | AU-112 ACP 接入 Streamable HTTP MCP server：`mcpServers` `type:http` + headers 折叠、SSE 拒绝、单测与边界 |
+| [`iteration/2026-12-27-au-113.md`](iteration/2026-12-27-au-113.md) | AU-113 LLM 策略提案生成器：完整 strategy JSON 校验与回落、`--improve-proposal prompt\|strategy`、单测与边界 |
+| [`iteration/2026-12-27-au-114.md`](iteration/2026-12-27-au-114.md) | AU-114 CLI 动态加载改进 pipeline：`--improve-pipeline` JS 模块形态与校验、失败退出 2、单测与边界 |
+| [`iteration/2026-12-27-au-115.md`](iteration/2026-12-27-au-115.md) | AU-115 改流程 proposal + 版本化 pipeline 选择：`kind:pipeline` + `pipelineModule`、`VersionedPipeline`/store、CLI `--pipeline-file`、审批/跳过 A/B、边界 |
+| [`iteration/2026-12-27-au-116.md`](iteration/2026-12-27-au-116.md) | AU-116 pipeline 选择回滚 CLI：`--pipeline-rollback` 追加恢复版本、未知版本列历史、退出码与边界 |
+| [`iteration/2026-12-27-real-eval-repomap-ab.md`](iteration/2026-12-27-real-eval-repomap-ab.md) | 2026-12-27 真实 eval（直连 agnes-cn）六例 3/6 与 repo-map 两任务真实 A/B 结果、归因与后续 |
+| [`iteration/2026-12-27-au-117.md`](iteration/2026-12-27-au-117.md) | AU-117 合成 HOME 清理兜底：`cleanupSandboxHome` 重试与 best effort 吞错、单测与验证门 |
 
 ## 子目录
 
@@ -85,7 +95,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 53 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 63 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

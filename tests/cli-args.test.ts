@@ -75,6 +75,28 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();
   });
 
+  it("parses --pipeline-rollback and requires a value", () => {
+    expect(parseArgs(["--pipeline-file", "p.json", "--pipeline-rollback", "2"]).pipelineRollback).toBe("2");
+    expect(parseArgs(["--pipeline-rollback"]).usageError).toContain("--pipeline-rollback requires a value");
+  });
+
+  it("parses --improve-proposal and rejects unknown generators", () => {
+    expect(parseArgs(["--improve-proposal", "strategy", "--improve"]).improveProposal).toBe("strategy");
+    expect(parseArgs(["--improve-proposal", "prompt", "--improve"]).improveProposal).toBe("prompt");
+    expect(parseArgs(["--improve-proposal", "other", "--improve"]).usageError).toContain("improve-proposal");
+    expect(parseArgs(["--improve-proposal"]).usageError).toContain("improve-proposal");
+  });
+
+  it("parses --improve-pipeline and requires a module path", () => {
+    expect(parseArgs(["--improve-pipeline", "./p.mjs", "--improve"]).improvePipeline).toBe("./p.mjs");
+    expect(parseArgs(["--improve-pipeline"]).usageError).toContain("--improve-pipeline requires a value");
+  });
+
+  it("defaults and parses --pipeline-file", () => {
+    expect(parseArgs(["--improve"]).pipelineFile).toBe(".auriga/pipeline.json");
+    expect(parseArgs(["--pipeline-file", "/tmp/pipe.json", "--improve"]).pipelineFile).toBe("/tmp/pipe.json");
+  });
+
   it("parses the --improve-budget-* flags", () => {
     const args = parseArgs([
       "--improve",
@@ -120,6 +142,11 @@ describe("parseArgs", () => {
     const legacy = parseArgs(["--sandbox", "workspace", "go"]);
     expect(legacy.backend).toBeUndefined();
     expect(legacy.sandbox).toBe("workspace");
+    const strict = parseArgs(["--sandbox", "strict", "go"]);
+    expect(strict.sandbox).toBe("strict");
+    expect(strict.usageError).toBeUndefined();
+    expect(parseArgs(["--backend", "local", "--sandbox", "strict", "go"]).usageError).toContain("conflicts");
+    expect(parseArgs(["--sandbox", "strict", "--sandbox-read-isolation", "go"]).usageError).toBeUndefined();
   });
 
   it("parses repo map flags and rejects invalid budgets", () => {

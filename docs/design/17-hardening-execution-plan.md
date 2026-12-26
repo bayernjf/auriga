@@ -237,6 +237,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 
 **实现注记（2026-12-26，AU-108）**：GitHub Actions `ubuntu-latest` 在测试前安装 `bubblewrap` 并打印 `bwrap --version`；`tests/sandbox.test.ts` 新增 `CI sandbox availability`，在 `CI=true && linux` 断言 `sandboxAvailable("linux")` 为真，确保 Linux workspace/读隔离/隐藏测试沙箱集成测试在 Node 22/24 矩阵实际运行而非静默跳过（run 51948574099 全绿）。详见 `docs/iteration/2026-12-26-au-108.md`。
 
+**实现注记（2026-12-27，AU-109）**：新增 `sandboxBackendInfo()` 统一描述主机沙箱（wrapper/available/wrapperPath/readIsolationSupported/reason）；`auriga doctor` 增加 `sandbox` 检查（可用 ok，缺失 warn+原因）；`evalBackendChoice()` 在默认回落 local 时返回 `fallbackReason`，`--eval`/`--improve`/`--eval-memory-ab` 向 stderr 输出回落原因；新增 `--sandbox strict`（workspace sandbox + 读隔离，缺 wrapper 时退出 2，不回落 local；普通会话同样拒绝启动 sandbox）。详见 `docs/iteration/2026-12-27-au-109.md`。
+
 **实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
 
 **实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。

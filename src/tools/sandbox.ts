@@ -48,12 +48,8 @@ export function sandboxAvailable(platform: NodeJS.Platform = process.platform, b
   return false;
 }
 
-/** A workspace sandbox request must never silently become an unsandboxed run. */
-export function sandboxUnavailableError(
-  platform: NodeJS.Platform = process.platform,
-  bwrapPath?: string | null,
-): string | undefined {
-  if (sandboxAvailable(platform, bwrapPath)) return undefined;
+/** Platform-specific message for a host without a workspace sandbox wrapper. */
+export function sandboxUnavailableReason(platform: NodeJS.Platform = process.platform): string {
   if (platform === "darwin") {
     return `workspace sandbox is unavailable: ${SANDBOX_EXEC} was not found; use --sandbox off to explicitly run without isolation`;
   }
@@ -61,6 +57,56 @@ export function sandboxUnavailableError(
     return "workspace sandbox is unavailable: bubblewrap (bwrap) was not found; install bubblewrap or use --sandbox off to explicitly run without isolation";
   }
   return `workspace sandbox is not supported on ${platform}; use --sandbox off to explicitly run without isolation`;
+}
+
+/** A workspace sandbox request must never silently become an unsandboxed run. */
+export function sandboxUnavailableError(
+  platform: NodeJS.Platform = process.platform,
+  bwrapPath?: string | null,
+): string | undefined {
+  if (sandboxAvailable(platform, bwrapPath)) return undefined;
+  return sandboxUnavailableReason(platform);
+}
+
+/** Structured view of the host's workspace sandbox, shared by `doctor` and eval fallback reporting. */
+export interface SandboxBackendInfo {
+  platform: NodeJS.Platform;
+  /** The wrapper the platform would use, or `unsupported` when none applies. */
+  wrapper: "sandbox-exec" | "bubblewrap" | "unsupported";
+  available: boolean;
+  /** Absolute wrapper path when available. */
+  wrapperPath?: string;
+  /** Whether the available wrapper can enforce host read isolation. */
+  readIsolationSupported: boolean;
+  /** Human-readable reason when unavailable; undefined when available. */
+  reason?: string;
+}
+
+export function sandboxBackendInfo(
+  platform: NodeJS.Platform = process.platform,
+  bwrapPath?: string | null,
+): SandboxBackendInfo {
+  const available = sandboxAvailable(platform, bwrapPath);
+  const wrapper: SandboxBackendInfo["wrapper"] =
+    platform === "darwin" ? "sandbox-exec" : platform === "linux" ? "bubblewrap" : "unsupported";
+  if (available) {
+    const wrapperPath =
+      platform === "darwin" ? SANDBOX_EXEC : bwrapPath === null ? undefined : (bwrapPath ?? findBwrapPath());
+    return {
+      platform,
+      wrapper: wrapper as "sandbox-exec" | "bubblewrap",
+      available: true,
+      ...(wrapperPath !== undefined ? { wrapperPath } : {}),
+      readIsolationSupported: true,
+    };
+  }
+  return {
+    platform,
+    wrapper,
+    available: false,
+    readIsolationSupported: false,
+    reason: sandboxUnavailableError(platform, bwrapPath) ?? "workspace sandbox is unavailable",
+  };
 }
 
 /** Escape a string literal for an SBPL filter. */

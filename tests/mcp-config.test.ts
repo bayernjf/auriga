@@ -34,13 +34,39 @@ describe("parseMcpConfig", () => {
     ]);
   });
 
-  it("refuses a server that names another transport", () => {
-    expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "http", url: "https://x" } } }))).toThrow(
-      /only stdio MCP servers are supported/,
+  it("reads a Streamable HTTP server with headers", () => {
+    const entries = parseMcpConfig(
+      JSON.stringify({
+        mcpServers: {
+          web: { type: "http", url: "https://example.com/mcp", headers: { Authorization: "Bearer tok" } },
+        },
+      }),
     );
+    expect(entries).toEqual([
+      { name: "web", url: "https://example.com/mcp", headers: { Authorization: "Bearer tok" } },
+    ]);
+  });
+
+  it("accepts a bare url as Streamable HTTP", () => {
+    const entries = parseMcpConfig(
+      JSON.stringify({ mcpServers: { web: { url: "https://example.com/mcp" } } }),
+    );
+    expect(entries).toEqual([{ name: "web", url: "https://example.com/mcp" }]);
+  });
+
+  it("refuses an unsupported transport type", () => {
+    expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "sse", url: "https://x" } } }))).toThrow(
+      /unsupported type "sse"/,
+    );
+  });
+
+  it("refuses a server that mixes command and url", () => {
     expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { command: "s", url: "https://x" } } }))).toThrow(
-      /only stdio MCP servers are supported/,
+      /cannot mix "command" and "url"/,
     );
+    expect(() =>
+      parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "http", url: "https://x", command: "s" } } })),
+    ).toThrow(/cannot mix "command" and "url"/);
   });
 
   it("refuses a server name outside the allowed charset", () => {
@@ -59,6 +85,10 @@ describe("parseMcpConfig", () => {
     );
     expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { command: "s", env: { A: 1 } } } }))).toThrow(
       /non-string "env"/,
+    );
+    expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "http" } } }))).toThrow(/needs an "url"/);
+    expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { url: "https://x", headers: { A: 1 } } } }))).toThrow(
+      /non-string "headers"/,
     );
   });
 });

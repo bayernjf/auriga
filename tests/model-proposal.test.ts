@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { classifyFailure } from "../src/analysis/failure.js";
-import { ModelProposalGenerator, parseProposalJson } from "../src/analysis/model-proposal.js";
+import {
+  ModelProposalGenerator,
+  ModelStrategyProposalGenerator,
+  parseProposalJson,
+  parseStrategyProposalJson,
+} from "../src/analysis/model-proposal.js";
 import type { ProposalGenerator } from "../src/analysis/improvement.js";
 import type { Approval } from "../src/approval/gate.js";
 import { runSelfOptimization, type SelfOptimizationDeps } from "../src/improvement/loop.js";
@@ -58,6 +63,67 @@ describe("ModelProposalGenerator", () => {
     const p = await gen.generate(failure());
     expect(p.kind).toBe("system_prompt");
     expect(p.patch).toContain("available tool list");
+  });
+});
+
+describe("parseStrategyProposalJson", () => {
+  it("parses a full strategy proposal and validates directives", () => {
+    const text = JSON.stringify({
+      summary: "tighten tool grounding",
+      strategy: {
+        name: "v2",
+        directives: {
+          tool_missing: { summary: "tool grounding", patch: "Use only listed tools." },
+        },
+      },
+    });
+    expect(parseStrategyProposalJson(`\`\`\`json\n${text}\n\`\`\``)).toEqual({
+      summary: "tighten tool grounding",
+      strategy: {
+        name: "v2",
+        directives: { tool_missing: { summary: "tool grounding", patch: "Use only listed tools." } },
+      },
+    });
+  });
+
+  it("rejects bad JSON, unknown categories and empty directives", () => {
+    expect(parseStrategyProposalJson("no idea")).toBeUndefined();
+    expect(parseStrategyProposalJson('{"summary":"s","strategy":{"name":"v2","directives":{"nope":{"summary":"s","patch":"p"}}}}')).toBeUndefined();
+    expect(parseStrategyProposalJson('{"summary":"s","strategy":{"name":"v2","directives":{}}}')).toBeUndefined();
+    expect(parseStrategyProposalJson('{"summary":"s"}')).toBeUndefined();
+  });
+});
+
+describe("ModelStrategyProposalGenerator", () => {
+  it("turns a model strategy reply into a strategy proposal", async () => {
+    const reply = JSON.stringify({
+      summary: "teach tool grounding",
+      strategy: {
+        name: "model-v2",
+        directives: { tool_missing: { summary: "ground tools", patch: "Check the tool list first." } },
+      },
+    });
+    const gen = new ModelStrategyProposalGenerator(modelReturning(reply));
+    const p = await gen.generate(failure());
+    expect(p).toMatchObject({
+      kind: "strategy",
+      summary: "teach tool grounding",
+      target: "strategy",
+      strategy: {
+        name: "model-v2",
+        directives: { tool_missing: { summary: "ground tools", patch: "Check the tool list first." } },
+      },
+      from: { category: "tool_missing" },
+    });
+  });
+
+  it("falls back to the current strategy when the model reply is unusable", async () => {
+    const current = { name: "current", directives: { unknown: { summary: "s", patch: "p" } } };
+    const gen = new ModelStrategyProposalGenerator(modelReturning("sorry, no idea"), current);
+    const p = await gen.generate(failure());
+    expect(p.kind).toBe("strategy");
+    expect(p.strategy).toEqual(current);
+    expect(p.summary).toContain("keep the current strategy");
   });
 });
 

@@ -1,6 +1,7 @@
 import type { ImprovementProposal } from "../analysis/improvement.js";
 import type { EvalDiff } from "../eval/runner.js";
 import type { VersionedPrompt } from "../improvement/versioned-prompt.js";
+import type { VersionedPipeline } from "../improvement/versioned-pipeline.js";
 import type { VersionedStrategy } from "../improvement/versioned-strategy.js";
 
 /**
@@ -35,6 +36,7 @@ export async function reviewAndApply(
   reviewer: Reviewer,
   prompt: VersionedPrompt,
   strategy?: VersionedStrategy,
+  pipeline?: VersionedPipeline,
   now: Date = new Date(),
 ): Promise<ReviewOutcome> {
   const approval = await reviewer(proposal, diff);
@@ -50,6 +52,17 @@ export async function reviewAndApply(
       throw new Error("cannot apply a strategy proposal without a versioned strategy");
     }
     const appliedVersion = strategy.apply(next, proposal.id, now);
+    return { proposal, approval, appliedVersion };
+  }
+  if (proposal.kind === "pipeline") {
+    const modulePath = proposal.pipelineModule;
+    if (!modulePath || modulePath.trim() === "") {
+      throw new Error("pipeline proposal is missing the pipeline module path");
+    }
+    if (!pipeline) {
+      throw new Error("cannot apply a pipeline proposal without a versioned pipeline selection");
+    }
+    const appliedVersion = pipeline.apply(modulePath, proposal.id, now);
     return { proposal, approval, appliedVersion };
   }
   const nextPrompt = `${prompt.current()}\n\n${proposal.patch}`;

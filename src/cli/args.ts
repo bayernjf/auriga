@@ -40,6 +40,8 @@ export interface CliArgs {
   /** `--session-id`: create the session under this UUID instead of a random one. */
   sessionId?: string;
   promptFile: string;
+  /** Versioned pipeline selection JSON (`--pipeline-file`, default .auriga/pipeline.json). */
+  pipelineFile: string;
   evalSet?: string;
   eval?: string;
   evalRepo?: string;
@@ -54,6 +56,10 @@ export interface CliArgs {
   /** `--eval-history <path>`: append this run to the regression history index (JSONL). */
   evalHistory?: string;
   strategy?: string;
+  /** `--improve-proposal`: which generator --improve uses (default prompt). */
+  improveProposal?: "prompt" | "strategy";
+  /** `--improve-pipeline <path>`: custom JS module implementing ImprovementPipeline. */
+  improvePipeline?: string;
   compress?: number;
   /** Opt-in repository symbol map; budget is enforced by the assembler. */
   repoMap?: RepoMapOptions;
@@ -77,8 +83,8 @@ export interface CliArgs {
   noBudget?: boolean;
   /** `--backend`: execution backend (local default; sandbox wraps run_shell/scripts). */
   backend?: "local" | "sandbox";
-  /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS, bubblewrap on Linux). */
-  sandbox?: "off" | "workspace";
+  /** `--sandbox`: off (default), workspace (sandbox-exec on macOS, bubblewrap on Linux), or strict (sandbox + read isolation, fail when no wrapper). */
+  sandbox?: "off" | "workspace" | "strict";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
   sandboxNetwork?: boolean;
   /** `--sandbox-read-isolation`: deny all host reads except the explicit allowlist inside the workspace sandbox. */
@@ -102,6 +108,8 @@ export interface CliArgs {
   memoryRollback?: string;
   /** `--strategy-rollback <version>`: restore a strategy file to an earlier version. */
   strategyRollback?: string;
+  /** `--pipeline-rollback <version>`: restore the pipeline selection file to an earlier version. */
+  pipelineRollback?: string;
   /** `--improve-budget-runs`: max eval runs per A/B side (default 20). */
   improveBudgetRuns?: number;
   /** `--improve-budget-turns`: max turns in a single run (default 50). */
@@ -157,7 +165,11 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-history",
   "--eval-memory-ab",
   "--strategy",
+  "--improve-proposal",
+  "--improve-pipeline",
+  "--pipeline-file",
   "--strategy-rollback",
+  "--pipeline-rollback",
   "--improve-budget-runs",
   "--improve-budget-turns",
   "--improve-budget-time",
@@ -236,6 +248,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let logFile: string | undefined;
   let sessionId: string | undefined;
   let promptFile = ".auriga/prompt.json";
+  let pipelineFile = ".auriga/pipeline.json";
   let evalSet: string | undefined;
   let evalPath: string | undefined;
   let evalRepo: string | undefined;
@@ -260,7 +273,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let contextWindow: number | undefined;
   let noBudget = false;
   let backendChoice: "local" | "sandbox" | undefined;
-  let sandboxMode: "off" | "workspace" | undefined;
+  let sandboxMode: "off" | "workspace" | "strict" | undefined;
   let sandboxNetwork = false;
   let sandboxReadIsolation = false;
   let resume = false;
@@ -277,6 +290,9 @@ export function parseArgs(argv: string[]): CliArgs {
   let apply: string | undefined;
   let memoryRollback: string | undefined;
   let strategyRollback: string | undefined;
+  let pipelineRollback: string | undefined;
+  let improveProposal: "prompt" | "strategy" | undefined;
+  let improvePipeline: string | undefined;
   let improveBudgetRuns: number | undefined;
   let improveBudgetTurns: number | undefined;
   let improveBudgetTime: number | undefined;
@@ -344,6 +360,17 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-memory-ab") evalMemoryAb = optionArgv[++i];
     else if (a === "--eval-history") evalHistory = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
+    else if (a === "--improve-proposal") {
+      const value = optionArgv[++i];
+      if (value === "prompt" || value === "strategy") improveProposal = value;
+      else usageError ??= `--improve-proposal: expected prompt | strategy${value !== undefined ? `, got "${value}"` : ""}`;
+    }
+    else if (a === "--improve-pipeline") {
+      const value = optionArgv[++i];
+      if (value === undefined || value.length === 0) usageError ??= "--improve-pipeline requires a value: a JS module path";
+      else improvePipeline = value;
+    }
+    else if (a === "--pipeline-file") pipelineFile = optionArgv[++i] ?? pipelineFile;
     else if (a === "--improve-budget-runs" || a === "--improve-budget-turns" || a === "--improve-budget-time" || a === "--improve-budget-tokens") {
       // A budget flag that is silently ignored would weaken the hard stop, so a
       // bad value is a usage error instead of a fallback to the default.
@@ -360,6 +387,11 @@ export function parseArgs(argv: string[]): CliArgs {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--strategy-rollback requires a value: a strategy version number";
       else strategyRollback = value;
+    }
+    else if (a === "--pipeline-rollback") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--pipeline-rollback requires a value: a pipeline version number";
+      else pipelineRollback = value;
     }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--repo-map") repoMap ??= {};
@@ -413,9 +445,9 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--sandbox") {
       const value = optionArgv[++i];
-      if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
-      else if (value === "off" || value === "workspace") sandboxMode = value;
-      else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace)`;
+      if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace | strict";
+      else if (value === "off" || value === "workspace" || value === "strict") sandboxMode = value;
+      else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace | strict)`;
     }
     else if (a === "--sandbox-network") sandboxNetwork = true;
     else if (a === "--sandbox-read-isolation") sandboxReadIsolation = true;
@@ -484,15 +516,15 @@ export function parseArgs(argv: string[]): CliArgs {
   if (backendChoice === "sandbox" && sandboxMode === "off") {
     usageError ??= "--backend sandbox conflicts with --sandbox off";
   }
-  if (backendChoice === "local" && sandboxMode === "workspace") {
-    usageError ??= "--backend local conflicts with --sandbox workspace";
+  if (backendChoice === "local" && (sandboxMode === "workspace" || sandboxMode === "strict")) {
+    usageError ??= `--backend local conflicts with --sandbox ${sandboxMode}`;
   }
-  const sandboxChosen = backendChoice === "sandbox" || sandboxMode === "workspace";
+  const sandboxChosen = backendChoice === "sandbox" || sandboxMode === "workspace" || sandboxMode === "strict";
   if (sandboxReadIsolation && !sandboxChosen) {
     usageError ??= "--sandbox-read-isolation requires the sandbox execution backend";
   }
 
-  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile, pipelineFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
   if (command !== undefined) args.command = command;
   if (outputFormat !== undefined) args.outputFormat = outputFormat;
@@ -513,7 +545,10 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalMemoryAb !== undefined) args.evalMemoryAb = evalMemoryAb;
   if (evalHistory !== undefined) args.evalHistory = evalHistory;
   if (strategy !== undefined) args.strategy = strategy;
+  if (improveProposal !== undefined) args.improveProposal = improveProposal;
+  if (improvePipeline !== undefined) args.improvePipeline = improvePipeline;
   if (strategyRollback !== undefined) args.strategyRollback = strategyRollback;
+  if (pipelineRollback !== undefined) args.pipelineRollback = pipelineRollback;
   if (improveBudgetRuns !== undefined) args.improveBudgetRuns = improveBudgetRuns;
   if (improveBudgetTurns !== undefined) args.improveBudgetTurns = improveBudgetTurns;
   if (improveBudgetTime !== undefined) args.improveBudgetTime = improveBudgetTime;

@@ -29,7 +29,7 @@ import type { EvalSummary, RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { loadRealEvalSet } from "./eval/real.js";
-import { ModelProposalGenerator } from "./analysis/model-proposal.js";
+import { ModelProposalGenerator, ModelStrategyProposalGenerator } from "./analysis/model-proposal.js";
 import { BudgetExceeded, reviewBudgetPlan, type ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
 import { loadPromptFile, savePromptFile, writePromptVariant } from "./improvement/prompt-store.js";
@@ -37,7 +37,9 @@ import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
-import type { ImprovementSuiteOptions } from "./improvement/pipeline.js";
+import type { ImprovementPipeline, ImprovementSuiteOptions } from "./improvement/pipeline.js";
+import { loadImprovementPipeline } from "./improvement/pipeline-loader.js";
+import { loadPipelineFile, savePipelineFile } from "./improvement/pipeline-store.js";
 import { buildEvalRun, evalBackendChoice, evalRunSettings, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
 import { SkillCatalog } from "./skill/catalog.js";
 import { renderSkillInvocation } from "./skill/invoke.js";
@@ -69,6 +71,7 @@ import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { resolveBackendKind } from "./execution/index.js";
+import { sandboxAvailable, sandboxUnavailableError } from "./tools/sandbox.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
@@ -82,7 +85,7 @@ import { renderDiff } from "./ui/diff.js";
 import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
 import { TerminalWriter } from "./ui/terminal.js";
 import { themeForStream } from "./ui/theme.js";
-import { completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
+import { completeCommandArg, completeSkillToken, completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
 import { atToken, completeAt } from "./ui/complete.js";
 import type { DangerLevel, Permission } from "./types.js";
 
@@ -160,9 +163,11 @@ Context and improvement:
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
   --backend <kind>         Execution backend: local | sandbox (default: local)
-  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
-                           sandbox-exec on macOS, bubblewrap on Linux; --backend sandbox
-                           is equivalent to --sandbox workspace)
+  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace | strict
+                           (default: off; sandbox-exec on macOS, bubblewrap on Linux;
+                           --backend sandbox is equivalent to --sandbox workspace;
+                           strict demands sandbox + read isolation and fails when no
+                           wrapper is available)
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
@@ -173,7 +178,11 @@ Context and improvement:
                            (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve (JSON set or real-eval directory)
   --strategy <path>        Strategy JSON for --improve
+  --improve-proposal <kind> Proposal generator for --improve: prompt | strategy (default: prompt)
+  --improve-pipeline <path> Custom improvement pipeline JS module (default export object/factory)
+  --pipeline-file <path>   Versioned pipeline selection JSON (default: .auriga/pipeline.json)
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
+  --pipeline-rollback <v>  Restore --pipeline-file to an earlier version (saves as a new version)
   --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
   --improve-budget-turns <n>   Max turns in one run (default: 50)
   --improve-budget-time <ms>   Max accumulated wall clock per side (default: 300000)
@@ -499,34 +508,87 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
   } catch {
     history = [];
   }
+  let currentModel = options.resolved.kind === "mock" ? "mock" : options.resolved.model ?? "default";
+  const catalog = modelCatalog(options.resolved);
+  let modelValues: string[] = [currentModel];
+  let modelLoadedAt = 0;
+  let modelRefresh: Promise<string[]> | undefined;
+  const rememberModels = (values: readonly string[]): void => {
+    modelValues = [...new Set(values.filter((value) => value.length > 0))];
+    modelLoadedAt = Date.now();
+  };
+  const refreshModels = (): Promise<string[]> => {
+    if (modelLoadedAt > 0 && Date.now() - modelLoadedAt < 30_000) return Promise.resolve(modelValues);
+    if (modelRefresh === undefined) {
+      modelRefresh = catalog
+        .load()
+        .then((list) => {
+          rememberModels(list.options.map((option) => option.value));
+          return modelValues;
+        })
+        .catch(() => modelValues)
+        .finally(() => {
+          modelRefresh = undefined;
+        });
+    }
+    return modelRefresh;
+  };
+  void refreshModels();
+
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: interactive,
     history,
     historySize: 200,
-    completer: (line: string): [string[], string] => {
+    completer: (line: string, callback: (err: Error | null, result: [string[], string]) => void): void => {
       const typed = line.trimStart();
-      // Only the command word itself is completed; arguments are free text.
-      if (typed.startsWith("/skill:") && !typed.includes(" ")) {
-        const prefix = typed.slice("/skill:".length);
-        const names = options.skills
-          .list()
-          .map((skill) => skill.name)
-          .filter((name) => name.startsWith(prefix))
-          .sort()
-          .map((name) => `/skill:${name}`);
-        return [names, typed];
+      const skillNames = options.skills.list().map((skill) => skill.name);
+      const skillToken = completeSkillToken(typed, skillNames);
+      if (skillToken) {
+        callback(null, [skillToken.hits, skillToken.replace]);
+        return;
       }
-      if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
+      if (typed.startsWith("/model ")) {
+        // Answer with the cached aliases now; a stale cache refreshes in the
+        // background so Tab never waits on a slow hub round trip.
+        const result = completeCommandArg(typed, "/model", modelValues);
+        void refreshModels();
+        callback(null, result ? [result.hits, result.replace] : [[], typed]);
+        return;
+      }
+      const skillArg = completeCommandArg(typed, "/skill", skillNames);
+      if (skillArg) {
+        callback(null, [skillArg.hits, skillArg.replace]);
+        return;
+      }
+      if (typed.startsWith("/") && !typed.includes(" ")) {
+        callback(null, [completeSlash(typed), typed]);
+        return;
+      }
       // `@` completes a workspace path wherever it appears in the goal.
       if (atToken(line) !== null) {
         const at = completeAt(line, cwd);
-        if (at) return [at.hits, at.replace];
+        if (at) {
+          callback(null, [at.hits, at.replace]);
+          return;
+        }
       }
-      return [[], line];
+      callback(null, [[], line]);
     },
   });
+  // Node readline only calls the completer on Tab (twice for a full list).
+  // Show the command menu as soon as the line becomes exactly "/" on a TTY,
+  // using the same internal hook Tab uses; guarded for Node versions without it.
+  const showSlashMenu = (): void => {
+    if (!interactive || rl.line !== "/" || rl.cursor !== 1) return;
+    const tabComplete = (rl as unknown as { _tabComplete?: (last: boolean) => void })._tabComplete;
+    if (typeof tabComplete === "function") tabComplete.call(rl, true);
+  };
+  const onSlashKeypress = (str: string | undefined): void => {
+    if (str === "/" && rl.line === "/" && rl.cursor === 1) setImmediate(showSlashMenu);
+  };
+  if (interactive) process.stdin.on("keypress", onSlashKeypress);
   if (options.usingMock) out.note("no model configured — running the scripted demo");
   out.note("type to steer mid-run · a line after completion is the next goal · /help · /exit to quit");
   out.note("end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
@@ -590,8 +652,6 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     }
   };
   let maxDanger = options.dangerLevel;
-  let currentModel = options.resolved.kind === "mock" ? "mock" : options.resolved.model ?? "default";
-  const catalog = modelCatalog(options.resolved);
   const totals = { prompt: 0, completion: 0, total: 0, goals: 0 };
   const tokens = (count: number) => count.toLocaleString("en-US");
 
@@ -630,6 +690,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
 
   const listModels = async () => {
     const list = await catalog.load();
+    rememberModels(list.options.map((option) => option.value));
     const width = Math.max(...list.options.map((option) => option.value.length));
     for (const option of list.options) {
       const mark = option.value === list.current ? style.cyan("*") : " ";
@@ -671,6 +732,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
         return;
       }
       const list = await catalog.load();
+      rememberModels(list.options.map((option) => option.value));
       if (!list.options.some((option) => option.value === alias)) {
         out.note(`no model "${alias}" in the catalog; use /model to list them`);
         showPrompt();
@@ -839,6 +901,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     handleInput(text);
   });
   rl.on("close", () => {
+    if (interactive) process.stdin.removeListener("keypress", onSlashKeypress);
     exiting = true;
     // Nobody is left to answer: a pending question becomes a refusal.
     if (pendingAsk) {
@@ -1008,10 +1071,37 @@ function argsBackendKind(args: CliArgs): "local" | "sandbox" {
   });
 }
 
+/**
+ * Resolve the eval-family backend and make the fallback observable: a
+ * `--sandbox strict` request that cannot be honoured stops with exit 2, and a
+ * silent default fallback to local writes the reason to stderr. Returns null
+ * when the caller must abort.
+ */
+function resolveEvalBackend(
+  args: CliArgs,
+  command: string,
+): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean } | null {
+  const { backend, sandboxReadIsolation, strictUnavailable, fallbackReason } = evalBackendChoice(args);
+  if (strictUnavailable !== undefined) {
+    process.stderr.write(`[${command}] ${strictUnavailable}\n`);
+    process.exitCode = 2;
+    return null;
+  }
+  if (fallbackReason !== undefined) {
+    process.stderr.write(`[${command}] sandbox unavailable, falling back to the local backend: ${fallbackReason}\n`);
+  }
+  return {
+    backend,
+    ...(sandboxReadIsolation === true ? { sandboxReadIsolation: true } : {}),
+  };
+}
+
 
 
 async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
-  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
+  const choice = resolveEvalBackend(args, "improve");
+  if (choice === null) return;
+  const { backend: backendKind, sandboxReadIsolation } = choice;
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -1031,6 +1121,27 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   // refuse before the first model call instead. Checked after the budget
   // review: a plan that cannot fit is worth reporting even without a terminal.
   const prompt = loadPromptFile(args.promptFile);
+  let pipelineSelection;
+  try {
+    pipelineSelection = loadPipelineFile(args.pipelineFile);
+  } catch (err) {
+    process.stderr.write(`[improve] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  // An explicit --improve-pipeline overrides the persisted selection for this
+  // run only; otherwise the latest approved kind="pipeline" proposal applies.
+  const activePipelinePath = args.improvePipeline ?? pipelineSelection.current();
+  let customPipeline: ImprovementPipeline | undefined;
+  if (activePipelinePath !== undefined) {
+    try {
+      customPipeline = await loadImprovementPipeline(activePipelinePath, args.cwd ?? process.cwd());
+    } catch (err) {
+      process.stderr.write(`[improve] ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
   // A real-eval directory needs the repo it checks out from; a JSON set does not.
   const isRealDir = args.evalSet !== undefined && existsSync(args.evalSet) && statSync(args.evalSet).isDirectory();
   const cases = args.evalSet === undefined
@@ -1146,12 +1257,17 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       logFile: args.logFile,
       prompt,
       strategy,
-      propose: new ModelProposalGenerator(model, strategy.current()),
+      propose:
+        args.improveProposal === "strategy"
+          ? new ModelStrategyProposalGenerator(model, strategy.current())
+          : new ModelProposalGenerator(model, strategy.current()),
       cases,
       makeRun,
       reviewer: interactiveReviewer(ask),
       budget,
       suite,
+      ...(customPipeline !== undefined ? { pipeline: customPipeline } : {}),
+      pipelineSelection,
     });
 
     if (!result.failure.failed) {
@@ -1161,7 +1277,22 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
 
     process.stdout.write(`\n[improve] proposal ${result.proposal?.id ?? ""} ${result.approved ? "approved" : "rejected"}\n`);
     if (result.approved) {
-      if (result.proposal?.kind === "strategy") {
+      if (result.proposal?.kind === "pipeline") {
+        const modulePath = result.proposal.pipelineModule;
+        try {
+          if (!modulePath) throw new Error("pipeline proposal is missing the pipeline module path");
+          await loadImprovementPipeline(modulePath, args.cwd ?? process.cwd());
+          savePipelineFile(args.pipelineFile, pipelineSelection);
+          process.stdout.write(
+            `[improve] applied pipeline version ${result.appliedVersion ?? "?"} → ${args.pipelineFile} (${modulePath})\n`,
+          );
+        } catch (err) {
+          process.stderr.write(
+            `[improve] pipeline proposal not persisted: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+          process.exitCode = 2;
+        }
+      } else if (result.proposal?.kind === "strategy") {
         if (args.strategy) saveStrategyFile(args.strategy, strategy);
         process.stdout.write(`[improve] applied strategy version ${result.appliedVersion ?? "?"} → ${args.strategy ?? "(in-memory)"}\n`);
       } else {
@@ -1324,12 +1455,60 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
   process.stdout.write(`[strategy-rollback] restored ${path} to v${version} as v${restored}\n`);
 }
 
+/** `--pipeline-rollback <version>`: restore the pipeline selection file to an earlier version. */
+async function runPipelineRollbackCommand(args: CliArgs): Promise<void> {
+  const path = args.pipelineFile;
+  if (!existsSync(path)) {
+    process.stderr.write(`[pipeline-rollback] pipeline file not found: ${path}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const version = Number(args.pipelineRollback);
+  if (!Number.isInteger(version) || version < 1) {
+    process.stderr.write(`--pipeline-rollback requires a positive integer version (got "${args.pipelineRollback}")\n`);
+    process.exitCode = 2;
+    return;
+  }
+  let pipeline;
+  try {
+    pipeline = loadPipelineFile(path);
+  } catch (err) {
+    process.stderr.write(`[pipeline-rollback] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const target = pipeline.history().find((v) => v.version === version);
+  if (!target) {
+    process.stderr.write(`[pipeline-rollback] version ${version} not found in ${path}\n`);
+    process.stderr.write(
+      "Available versions:\n" +
+        pipeline
+          .history()
+          .map(
+            (v) =>
+              `  v${v.version} (${v.appliedAt})${v.proposalId ? ` proposal=${v.proposalId}` : ""} ${v.modulePath ?? "(built-in)"}`,
+          )
+          .join("\n") +
+        "\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const restored = pipeline.rollback(version);
+  savePipelineFile(path, pipeline);
+  process.stdout.write(
+    `[pipeline-rollback] restored ${path} to v${version} as v${restored} (${target.modulePath ?? "built-in"})\n`,
+  );
+}
+
 /**
  * Run an eval set end to end. Each case runs as a child `auriga -p` process in
  * its own workspace, so a per-case timeout can actually kill the run.
  */
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
-  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
+  const choice = resolveEvalBackend(args, "eval");
+  if (choice === null) return;
+  const { backend: backendKind, sandboxReadIsolation } = choice;
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1422,7 +1601,9 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 
 /** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
-  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
+  const choice = resolveEvalBackend(args, "memory-ab");
+  if (choice === null) return;
+  const { backend: backendKind, sandboxReadIsolation } = choice;
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1793,6 +1974,10 @@ async function main(): Promise<void> {
     await runStrategyRollbackCommand(args);
     return;
   }
+  if (args.pipelineRollback !== undefined) {
+    await runPipelineRollbackCommand(args);
+    return;
+  }
   // With nothing to do, a terminal is a session waiting for its first goal;
   // anything else (a pipe, --print, an editor) still gets the usage text,
   // because there is no one there to type.
@@ -1912,6 +2097,13 @@ async function main(): Promise<void> {
   // Plan mode is the outermost gate: an interactive "allow" cannot bypass it.
   const sessionPermission: Permission = new PlanPermission(interactivePermission, () => planController.mode === "plan");
   const backendKind = argsBackendKind(args);
+  // `--sandbox strict` demands a real wrapper: refuse to start a normal session
+  // on a host that would otherwise run every shell unsandboxed.
+  if (args.sandbox === "strict" && !sandboxAvailable()) {
+    process.stderr.write(`[sandbox] ${sandboxUnavailableError() ?? "workspace sandbox is unavailable"}\n`);
+    process.exitCode = 2;
+    return;
+  }
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
@@ -1934,7 +2126,7 @@ async function main(): Promise<void> {
           sandbox: {
             mode: "workspace" as const,
             allowNetwork: args.sandboxNetwork === true,
-            ...(args.sandboxReadIsolation ? { isolateReads: true } : {}),
+            ...(args.sandboxReadIsolation || args.sandbox === "strict" ? { isolateReads: true } : {}),
           },
         }
       : {}),

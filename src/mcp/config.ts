@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import type { McpServerSpec } from "./load.js";
 
 /** A configuration problem the user can fix; the CLI turns it into exit 2. */
 export class McpConfigError extends Error {}
@@ -7,9 +6,21 @@ export class McpConfigError extends Error {}
 const SERVER_NAME = /^[A-Za-z0-9_-]+$/;
 
 /** One stdio MCP server, ready to load. */
-export interface McpServerEntry extends McpServerSpec {
+export interface McpStdioEntry {
+  name: string;
+  command: string;
   args: string[];
+  env?: Record<string, string>;
 }
+
+/** One Streamable HTTP MCP server, ready to load. */
+export interface McpHttpEntry {
+  name: string;
+  url: string;
+  headers?: Record<string, string>;
+}
+
+export type McpServerEntry = McpStdioEntry | McpHttpEntry;
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -26,14 +37,38 @@ export function assertMcpServerName(name: string): void {
 
 function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
   if (!isRecord(raw)) throw new McpConfigError(`${where}: server "${name}" must be an object`);
-  // Only stdio is supported. Naming another transport is a config error rather
-  // than a silent skip, so a user never believes a server is connected.
-  for (const key of ["type", "url", "headers"]) {
-    if (key in raw) {
-      throw new McpConfigError(
-        `${where}: server "${name}" uses "${key}"; only stdio MCP servers are supported`,
-      );
+  const type = raw.type;
+  if (type !== undefined && type !== "stdio" && type !== "http") {
+    throw new McpConfigError(
+      `${where}: server "${name}" has unsupported type "${String(type)}"; only "stdio" and "http" are supported`,
+    );
+  }
+  const hasUrl = raw.url !== undefined;
+  const hasCommand = raw.command !== undefined;
+  const isHttp = type === "http" || (type === undefined && hasUrl);
+
+  if (isHttp) {
+    // A server cannot be both stdio and HTTP; mixing the two shapes is a config
+    // mistake, not something to silently pick a winner from.
+    if (hasCommand) {
+      throw new McpConfigError(`${where}: server "${name}" cannot mix "command" and "url"`);
     }
+    if (!hasUrl || typeof raw.url !== "string" || raw.url.length === 0) {
+      throw new McpConfigError(`${where}: server "${name}" needs an "url"`);
+    }
+    const headers = raw.headers;
+    if (headers !== undefined && (!isRecord(headers) || Object.values(headers).some((value) => typeof value !== "string"))) {
+      throw new McpConfigError(`${where}: server "${name}" has a non-string "headers" value`);
+    }
+    return {
+      name,
+      url: raw.url,
+      ...(headers ? { headers: headers as Record<string, string> } : {}),
+    };
+  }
+
+  if (hasUrl) {
+    throw new McpConfigError(`${where}: server "${name}" cannot mix "command" and "url"`);
   }
   const command = raw.command;
   if (typeof command !== "string" || command.length === 0) {
@@ -55,7 +90,7 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
   };
 }
 
-/** Parse one `--mcp-config` document: `{ "mcpServers": { "<name>": { command, args, env } } }`. */
+/** Parse one `--mcp-config` document: `{ "mcpServers": { "<name>": { command, args, env } | { url, headers } } }`. */
 export function parseMcpConfig(text: string, where = "mcp config"): McpServerEntry[] {
   let data: unknown;
   try {

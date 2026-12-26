@@ -21,7 +21,7 @@ import type { Termination, TokenUsage } from "../types.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
 import type { ModelResolution } from "../model/config.js";
 import { resolveBackendKind } from "../execution/index.js";
-import { sandboxAvailable } from "../tools/sandbox.js";
+import { sandboxAvailable, sandboxUnavailableReason } from "../tools/sandbox.js";
 
 /** Safety net for eval cases that do not specify their own timeout. */
 export const DEFAULT_EVAL_CASE_TIMEOUT_MS = 600_000;
@@ -35,15 +35,39 @@ export function resolveEvalCaseTimeout(value: number | undefined): number {
  * platform with a workspace sandbox (sandbox-exec on macOS, bubblewrap on
  * Linux) they default to the workspace sandbox with host read isolation.
  * Explicit `--backend local` / `--sandbox off` stays the opt-out, and
- * platforms without a sandbox keep the legacy local backend.
+ * platforms without a sandbox keep the legacy local backend — but report why
+ * so the silent fallback is observable. `--sandbox strict` demands sandbox +
+ * read isolation and fails instead of falling back.
  */
+export interface EvalBackendChoice {
+  backend: "local" | "sandbox";
+  sandboxReadIsolation?: boolean;
+  /** Why the default silently fell back to local (no wrapper on this host). */
+  fallbackReason?: string;
+  /** Why `--sandbox strict` refused to run (set when the host lacks a wrapper). */
+  strictUnavailable?: string;
+}
+
 export function evalBackendChoice(
-  args: { backend?: "local" | "sandbox"; sandbox?: "off" | "workspace"; sandboxReadIsolation?: boolean },
+  args: { backend?: "local" | "sandbox"; sandbox?: "off" | "workspace" | "strict"; sandboxReadIsolation?: boolean },
   available: boolean = sandboxAvailable(),
-): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean } {
+  platform: NodeJS.Platform = process.platform,
+): EvalBackendChoice {
+  if (args.sandbox === "strict") {
+    if (!available) {
+      return {
+        backend: "sandbox",
+        sandboxReadIsolation: true,
+        strictUnavailable: sandboxUnavailableReason(platform),
+      };
+    }
+    return { backend: "sandbox", sandboxReadIsolation: true };
+  }
   const explicit = args.backend !== undefined || args.sandbox !== undefined;
   if (!explicit) {
-    if (!available) return { backend: "local" };
+    if (!available) {
+      return { backend: "local", fallbackReason: sandboxUnavailableReason(platform) };
+    }
     return { backend: "sandbox", sandboxReadIsolation: true };
   }
   const backend = resolveBackendKind({

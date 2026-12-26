@@ -1,31 +1,85 @@
-import type { McpCallToolResult, McpServerInfo, McpTool } from "./types.js";
+import type {
+  McpCallToolResult,
+  McpGetPromptResult,
+  McpInitializeResult,
+  McpPrompt,
+  McpPromptMessage,
+  McpResource,
+  McpResourceContent,
+  McpServerCapabilities,
+  McpTool,
+} from "./types.js";
 import type { McpTransport } from "./stdio.js";
 
-/** MCP protocol version pinned by this client (M1 fixed; negotiation deferred). */
-const PROTOCOL_VERSION = "2024-11-05";
+/** The protocol version this client offers to a server. */
+export const PROTOCOL_VERSION = "2024-11-05";
 
 /**
- * MCP client over a transport, covering the tools subset only:
- * initialize handshake, tools/list, tools/call.
+ * Versions this client can actually speak. A server that negotiates a version
+ * outside this set is refused, because continuing would mean guessing at a wire
+ * shape the client does not implement.
+ */
+export const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2024-11-05"]);
+
+/** initialize returned a protocol version this client cannot speak. */
+export class McpVersionError extends Error {
+  constructor(public readonly serverVersion: string) {
+    super(
+      `MCP server speaks protocol version "${serverVersion}", ` +
+        `but auriga only supports ${[...SUPPORTED_PROTOCOL_VERSIONS].join(", ")}`,
+    );
+    this.name = "McpVersionError";
+  }
+}
+
+/**
+ * MCP client over a transport, covering the tools subset (plus resources and
+ * prompts): initialize handshake with version negotiation, tools/list,
+ * tools/call, resources/list+read, prompts/list+get.
  */
 export class McpClient {
   private transport: McpTransport;
+  private _capabilities: McpServerCapabilities = {};
 
   constructor(transport: McpTransport) {
     this.transport = transport;
   }
 
-  async connect(): Promise<McpServerInfo> {
+  /** Capabilities the server advertised during initialize (empty before connect). */
+  get capabilities(): McpServerCapabilities {
+    return this._capabilities;
+  }
+
+  async connect(): Promise<McpInitializeResult> {
     await this.transport.start();
-    const result = await this.transport.request("initialize", {
+    const raw = await this.transport.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: "auriga", version: "0.1.0" },
     });
-    const info = (result as { serverInfo?: McpServerInfo } | undefined)?.serverInfo;
+    const result = raw as Partial<McpInitializeResult> | undefined;
+    const info = result?.serverInfo;
     if (!info) throw new Error("MCP initialize response missing serverInfo");
-    this.transport.notify("notifications/initialized");
-    return info;
+
+    // Version negotiation: the server answers with the version it will use. It
+    // must be one auriga implements, or the connection is meaningless (and any
+    // later parse would silently misinterpret the wire format).
+    const serverVersion = result?.protocolVersion;
+    if (typeof serverVersion !== "string" || serverVersion.length === 0) {
+      throw new Error("MCP initialize response missing protocolVersion");
+    }
+    if (!SUPPORTED_PROTOCOL_VERSIONS.has(serverVersion)) {
+      throw new McpVersionError(serverVersion);
+    }
+
+    this._capabilities = result?.capabilities ?? {};
+    await this.transport.notify("notifications/initialized");
+    return {
+      protocolVersion: serverVersion,
+      capabilities: this._capabilities,
+      serverInfo: info,
+      ...(result?.instructions !== undefined ? { instructions: result.instructions } : {}),
+    };
   }
 
   async listTools(): Promise<McpTool[]> {
@@ -38,6 +92,34 @@ export class McpClient {
   async callTool(name: string, args: unknown): Promise<McpCallToolResult> {
     const result = await this.transport.request("tools/call", { name, arguments: args });
     return result as McpCallToolResult;
+  }
+
+  async listResources(): Promise<McpResource[]> {
+    const result = await this.transport.request("resources/list");
+    const resources = (result as { resources?: McpResource[] } | undefined)?.resources;
+    if (!Array.isArray(resources)) throw new Error("MCP resources/list response missing resources array");
+    return resources;
+  }
+
+  async readResource(uri: string): Promise<McpResourceContent[]> {
+    const result = await this.transport.request("resources/read", { uri });
+    const contents = (result as { contents?: McpResourceContent[] } | undefined)?.contents;
+    if (!Array.isArray(contents)) throw new Error("MCP resources/read response missing contents array");
+    return contents;
+  }
+
+  async listPrompts(): Promise<McpPrompt[]> {
+    const result = await this.transport.request("prompts/list");
+    const prompts = (result as { prompts?: McpPrompt[] } | undefined)?.prompts;
+    if (!Array.isArray(prompts)) throw new Error("MCP prompts/list response missing prompts array");
+    return prompts;
+  }
+
+  async getPrompt(name: string, args?: unknown): Promise<McpGetPromptResult> {
+    const result = await this.transport.request("prompts/get", { name, ...(args !== undefined ? { arguments: args } : {}) });
+    const messages = (result as { messages?: McpPromptMessage[] } | undefined)?.messages;
+    if (!Array.isArray(messages)) throw new Error("MCP prompts/get response missing messages array");
+    return result as McpGetPromptResult;
   }
 
   async close(): Promise<void> {

@@ -377,7 +377,6 @@ describe("saved reports", () => {
 
   it("defaults eval runs to sandbox + host read isolation when available", () => {
     expect(evalBackendChoice({}, true)).toEqual({ backend: "sandbox", sandboxReadIsolation: true });
-    expect(evalBackendChoice({}, false)).toEqual({ backend: "local" });
     expect(evalBackendChoice({ backend: "local" }, true)).toEqual({ backend: "local" });
     expect(evalBackendChoice({ sandbox: "workspace" }, true)).toEqual({
       backend: "sandbox",
@@ -387,6 +386,22 @@ describe("saved reports", () => {
       backend: "sandbox",
       sandboxReadIsolation: true,
     });
+  });
+
+  it("reports why the default fell back to local when no sandbox is available", () => {
+    const choice = evalBackendChoice({}, false, "linux");
+    expect(choice.backend).toBe("local");
+    expect(choice.fallbackReason).toContain("bubblewrap");
+  });
+
+  it("--sandbox strict demands sandbox and refuses to fall back", () => {
+    expect(evalBackendChoice({ sandbox: "strict" }, true, "linux")).toEqual({
+      backend: "sandbox",
+      sandboxReadIsolation: true,
+    });
+    const refused = evalBackendChoice({ sandbox: "strict" }, false, "linux");
+    expect(refused.backend).toBe("sandbox");
+    expect(refused.strictUnavailable).toContain("bubblewrap");
   });
 
   it("fills in what a hand-written baseline leaves out and ignores other blocks", () => {

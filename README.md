@@ -11,8 +11,8 @@
 ## 状态
 
 - 版本：`0.8.0`（本批发布：GitHub tag `v0.8.0`、GitHub Release 与 npm `@bayjf/auriga@0.8.0` 均已发布，npm `latest = 0.8.0`；`0.5.0` 仍仅 GitHub 侧发布，npm 未发布）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
-- 验证：`npm run typecheck`、`npm test`（128 文件 / 1259 项，按平台跳过 2–3 项 sandbox 集成）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24，并在 `ubuntu-latest` 安装 `bubblewrap` 强制运行 Linux 沙箱集成测试。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
-- `dev` 未发布改动（等待下次发布）：AU-93～AU-108 已落地并写入 `CHANGELOG.md` 的 `[Unreleased]` 段——eval 超时显式覆盖、模型首响/流式空闲超时、fallback 独立端点与超时覆盖、`http_fetch` 遵守后端网络策略、real eval golden PASS 门禁与隐藏测试失败诊断、repo eval 隔离快照（排除 `evals/` 评测规格）、工作区依赖复制与子进程环境清理、eval 执行级宿主读隔离（默认拒绝宿主读，仅放行工作区/合成 HOME/Node 运行时/系统运行时目录与显式白名单）、判分前重刷可信依赖并拒绝符号链接注入、隐藏测试判分沙箱化（合成 HOME/TMPDIR、最小环境、仅放行 localhost 网络）、Linux `bubblewrap` 沙箱后端（默认只读根 + 私有 tmpfs、读隔离空根绑定、隐藏测试与 eval 同路径沙箱化），以及 CI 强制 Linux bubblewrap 沙箱回归（安装 `bubblewrap` + Linux 可用性断言）。
+- 验证：`npm run typecheck`、`npm test`（132 文件 / 1313 项，按平台跳过 3 项 sandbox 集成）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24，并在 `ubuntu-latest` 安装 `bubblewrap` 强制运行 Linux 沙箱集成测试。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
+- `dev` 未发布改动（等待下次发布）：AU-93～AU-116 已落地并写入 `CHANGELOG.md` 的 `[Unreleased]` 段——eval 超时显式覆盖、模型首响/流式空闲超时、fallback 独立端点与超时覆盖、`http_fetch` 遵守后端网络策略、real eval golden PASS 门禁与隐藏测试失败诊断、repo eval 隔离快照（排除 `evals/` 评测规格）、工作区依赖复制与子进程环境清理、eval 执行级宿主读隔离（默认拒绝宿主读，仅放行工作区/合成 HOME/Node 运行时/系统运行时目录与显式白名单）、判分前重刷可信依赖并拒绝符号链接注入、隐藏测试判分沙箱化（合成 HOME/TMPDIR、最小环境、仅放行 localhost 网络）、Linux `bubblewrap` 沙箱后端（默认只读根 + 私有 tmpfs、读隔离空根绑定、隐藏测试与 eval 同路径沙箱化），CI 强制 Linux bubblewrap 沙箱回归（安装 `bubblewrap` + Linux 可用性断言）、沙箱策略可观测化（`doctor` 沙箱检查、eval 回落原因提示、`--sandbox strict` 严格模式）、MCP 协议补全（版本协商、resources/prompts 只读工具、Streamable HTTP transport）、交互 `/` 补全增强（自动命令菜单、模型别名与 Skill 名补全）、ACP 接入 Streamable HTTP MCP server、LLM 策略提案生成器（`--improve-proposal strategy`）、CLI 动态加载改进 pipeline（`--improve-pipeline`）、改流程 proposal 与版本化 pipeline 选择（`--pipeline-file` / `--pipeline-rollback`）。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0；下一步是在模型端点稳定后复测真实 eval，并补 repo-map / LSP 真实任务 A/B 证据。
 - 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，但 npm 尚未发布（单独决定，不影响 `latest`）；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），并于 2026-12-26 发布到 npm（`@bayjf/auriga@0.8.0`，`latest = 0.8.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
@@ -103,7 +103,7 @@ npm run build
 - 模型输出按 Markdown 渲染（标题 / 列表 / 代码块 / 行内代码），半截的 `**` 不会错渲染。
 - 工具调用是一张卡片：`⏺ write_file(src/a.ts)` + 结果摘要 + 耗时；`write_file` 改已有文件时跟一段 gutter diff，`run_shell` 跟几行输出预览。
 - 等模型时有一个可被任何输出清掉的 spinner；轮末一行 `── completed · 2 turn(s) · 3.1s · 6,088 tokens`。
-- `@` 补全工作区路径（一次一层，目录优先，`.` 开头要自己打点）；`/` 补全命令。
+- `@` 补全工作区路径（一次一层，目录优先，`.` 开头要自己打点）；输入 `/` 自动展示命令菜单，Tab 补全命令；`/model <TAB>` 补全模型别名、`/skill <TAB>` / `/skill:<TAB>` 补全 Skill 名。
 - 一次运行中可以继续打字做 steering；一轮结束后输入的内容是下一个 goal。
 - 行尾 `\` 续行；`Ctrl+C` 第一次提示、第二次停当前轮，空闲时连按两次退出。
 
@@ -122,6 +122,7 @@ npm run build
 | `/approve` | 批准当前草案并退出计划模式；执行用 `auriga plan execute <id>` |
 | `/plan-status` | 查看当前计划与步骤状态 |
 | `/checkpoint` | 给当前工作区与计划状态创建 checkpoint |
+| `/skill [name] [input]` | 列出 Skill 或显式调用（`/skill:<name>` 同义）；名称可用 Tab 补全 |
 | `/exit` | 退出（`/quit` 同义） |
 
 **审批**：默认 D1 下，`run_shell`（D3）不再直接拒绝，而是问一次：
@@ -170,14 +171,14 @@ npm run build
 - `--append-system-prompt TEXT`：宿主要追加的指令，排在 auriga 自有指令与 `AGENTS.md` 之后、工具与技能清单之前。
 - `--model <alias|model>`：覆盖本次运行的模型（hub 形态给 alias 或模型代码，直连形态给模型名）；mock 模式下退出 2。ACP 会话里同一个值是会话的起始模型，之后可用 `session/set_config_option` 切换。
 - `--fallback-models <a,b,...>`：可选 fallback 模型链；主模型遇到临时失败（超时、连接错误、408、429、5xx、未产生输出的流中断）后按顺序切换，400/401/403/404 与调用方中止不切换。切换记录为 `model_switch` 事件（含原因与失败尝试 usage），`model_call` / `usage` 事件带最终 `model` 字段。
-- `--mcp-config a.json,b.json`：注入 stdio MCP server（同名 server 后文件覆盖）；出现 `type` / `url` / `headers` 即退出 2。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 会传给子进程，其值不出现在模型上下文、update 流与错误消息里。运行结束（含中断）时关闭子进程。
+- `--mcp-config a.json,b.json`：注入 MCP server（同名 server 后文件覆盖）。支持 stdio（`command` / `args` / `env`）与 Streamable HTTP（`url` / `headers`，或 `type: "http"`）；其他 `type`（如 `sse`）与 `command`/`url` 混用退出 2。`initialize` 协商协议版本（当前仅支持 `2024-11-05`，不兼容或缺失显式失败）；服务端声明 `resources` / `prompts` 能力时额外注册只读工具 `mcp__<server>__list_resources` / `read_resource` / `list_prompts` / `get_prompt`。工具以 `mcp__<server>__<tool>` 注册，不遮蔽内置工具；`env` 与 HTTP `headers` 的值不出现在模型上下文、update 流与错误消息里。HTTP transport 支持 JSON 与 SSE 响应、`Mcp-Session-Id` 回放与 30 秒超时；运行结束（含中断）时关闭子进程或在途请求。
 - `auriga acp`：以 stdio 服务 ACP v1——`initialize`、`session/new`、`session/prompt`、`session/cancel` 与 `session/update` 流；stdout 只写 ACP 消息，诊断走 stderr。默认 `--danger-level 0`（只读），D1 及以上的工具调用交给客户端的 `session/request_permission` 裁决（四个选项：本次允许 / 本会话总是允许 / 本次拒绝 / 本会话总是拒绝；任何非明确放行都按拒绝处理），`--danger-level 3` 或免确认开关时不问。握手声明 `authMethods: [model-config]`，`authenticate` 只能确认模型配置可用，不会替用户登录。会话方法：`session/list`（可按 `cwd` 过滤）、`session/load`（按事件顺序回放 `session/update` 后返回；未完成的工具调用以 `tool_error` 结案，不重跑）、`session/resume`（不回放）、`session/close`（取消并释放，幂等）、`session/delete`（关闭并删除文件，幂等）。握手声明 `loadSession: true` 与 `sessionCapabilities`（`list` / `resume` / `close` / `delete`）。启动时加 `--plan` 可让每个 ACP 会话从只读计划模式开始；ACP 暂无原生审批方法，批准计划仍使用 CLI `auriga plan approve <id>`。
 
 客户端系统提示：`session/new` / `load` / `resume` 可带 `systemPrompt: { mode: "append", content: [{ type: "text", text }] }`，与 `--append-system-prompt` 走同一入口（客户端的排在 flag 之后）；握手只声明 append 模式，`override`、非文本块与空内容回 `-32602` 且不创建会话。
 
-模型配置项：`session/new` / `load` / `resume` 的响应带 `configOptions` 里的模型下拉项（hub 可达时是 hub 目录，否则只有当前配置），`session/set_config_option` 切换后下一个 prompt 生效，每个会话有自己的适配器；未知 configId、非法值、不在选项里的值回 `-32602`。`session/new` 接受 `mcpServers`（stdio；`env` 是 `[{name, value}]` 数组，转成映射后传给子进程；带 `type` 回 `-32602`），请求里的同名 server 覆盖 `--mcp-config` 的基线。模型配置里配了 `contextWindowTokens` 才会发 `usage_update`（`used` / `size`）。
+模型配置项：`session/new` / `load` / `resume` 的响应带 `configOptions` 里的模型下拉项（hub 可达时是 hub 目录，否则只有当前配置），`session/set_config_option` 切换后下一个 prompt 生效，每个会话有自己的适配器；未知 configId、非法值、不在选项里的值回 `-32602`。`session/new` / `load` / `resume` 接受 `mcpServers`（stdio：`env` 是 `[{name, value}]` 数组；Streamable HTTP：`type: "http"`、`url`、`headers` 是 `[{name, value}]` 数组；两者都折叠成映射），请求里的同名 server 覆盖 `--mcp-config` 的基线；旧版 `type: "sse"` 与畸形项回 `-32602`。模型配置里配了 `contextWindowTokens` 才会发 `usage_update`（`used` / `size`）。
 
-prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool_call` / `tool_call_update` 上报，写文件带 diff，路径一律绝对；失败的运行回 JSON-RPC error 而不是 `stopReason`。没实现的能力一律不声明（图片 / 音频 / 内嵌上下文 prompt、HTTP / SSE 形态的 MCP server 等），客户端发来未声明的门控方法回 `-32601`。
+prompt 接受 `text` 与 `resource_link` 两种内容块；工具调用以 `tool_call` / `tool_call_update` 上报，写文件带 diff，路径一律绝对；失败的运行回 JSON-RPC error 而不是 `stopReason`。没实现的能力一律不声明（图片 / 音频 / 内嵌上下文 prompt、SSE 形态的 MCP server 等），客户端发来未声明的门控方法回 `-32601`。
 - `auriga doctor --acp`：另起一个 `auriga acp` 子进程完成握手，打印协议版本与声明的能力；握手失败时 `[fail]` 且退出 1。
 - `auriga update`：已占位，退出 2 并指向 H6。
 
@@ -230,7 +231,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 ## 安全与隐私
 
 - **默认危险等级 D1**：只能写当前工作区；执行 shell、写工作区外必须显式 `--danger-level 2` / `3` 或 `--dangerously-skip-permissions`。例外：`--eval` / `--improve` 的子进程在一次性 worktree 里默认 D3。
-- **权限与沙箱**：D0–D3 是进程内权限门；默认 D1 只能写当前工作区，执行 shell 需显式 D3。可选 `--backend sandbox`（macOS `sandbox-exec`，Linux `bubblewrap`）把 shell 写入限制在工作区，并默认禁止子进程网络（`--sandbox-network` 放开）；加 `--sandbox-read-isolation` 还会默认拒绝宿主读取，仅放行工作区、合成 HOME、Node 运行时、系统运行时目录与显式白名单（宿主 HOME、全局 `/tmp`、`/Volumes`、`/Users/Shared` 等不可读）；Linux 普通模式 `/tmp`/`/var/tmp` 为私有 tmpfs。eval/improve/memory-ab 在主机有 `sandbox-exec` 或 `bwrap` 时默认启用 sandbox + 读隔离；缺少 wrapper 时显式 sandbox 会 fail closed（eval 默认回落 local）。`http_fetch` 也遵守后端 `network` 能力：后端不允许网络或后端不可用时直接拒绝，不会绕过沙箱。不要在不信任的仓库或提示词上放开 D3。
+- **权限与沙箱**：D0–D3 是进程内权限门；默认 D1 只能写当前工作区，执行 shell 需显式 D3。可选 `--backend sandbox` / `--sandbox workspace`（macOS `sandbox-exec`，Linux `bubblewrap`）把 shell 写入限制在工作区，并默认禁止子进程网络（`--sandbox-network` 放开）；加 `--sandbox-read-isolation` 还会默认拒绝宿主读取，仅放行工作区、合成 HOME、Node 运行时、系统运行时目录与显式白名单（宿主 HOME、全局 `/tmp`、`/Volumes`、`/Users/Shared` 等不可读）；Linux 普通模式 `/tmp`/`/var/tmp` 为私有 tmpfs。eval/improve/memory-ab 在主机有 `sandbox-exec` 或 `bwrap` 时默认启用 sandbox + 读隔离；缺少 wrapper 时默认回落 local 并向 stderr 打印原因，也可用 `--sandbox strict` 要求 sandbox + 读隔离并在缺 wrapper 时直接退出 2；普通会话 `--sandbox strict` 同样拒绝回落。`auriga doctor` 的 `sandbox` 检查项会报告当前平台 wrapper 与读隔离支持情况（缺失为 warn）。`http_fetch` 也遵守后端 `network` 能力：后端不允许网络或后端不可用时直接拒绝，不会绕过沙箱。不要在不信任的仓库或提示词上放开 D3。
 - **会话落盘**：`~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl` 保存完整对话与工具输出（可能包含代码片段）；不需要时直接删除对应文件。
 - **计划与 checkpoint**：`.auriga/plans/` 与 `.auriga/checkpoints/` 位于工作区内但已被 Git 忽略；checkpoint 会复制工作区文件，可能包含源码。潜在凭据文件会被跳过，但仍应像对待会话日志一样保护该目录。
 - **模型密钥**：`~/.auriga/model.json` 是明文，建议 `chmod 600`；不要把密钥写进仓库或 `AGENTS.md`。
@@ -268,6 +269,8 @@ auriga --improve --log-file .auriga/runs/failed.jsonl \
 - A/B 走的就是 `--eval` 的子进程运行器：每个用例是一个 `auriga -p` 子进程，在自己的单提交 git 快照工作区里跑，超时会真的杀掉。`--eval-repo` / `--eval-link` / `--eval-timeout` / `--eval-retries` / `--eval-runs` 对 `--improve` 同样生效。
 - 两侧的系统提示各自写成一份变体文件，连同每个用例的事件日志一起落在 `--log-dir`（缺省 `.auriga/improve-logs`）：`.auriga/improve-logs/prompts/{baseline-1,candidate-2}.json`。判定之后还能读到当时到底跑的是哪份提示。
 - 进度走 stderr，每行带 `baseline` / `candidate` 标记；提案与判据打印在 stdout。
+- `--improve-proposal strategy` 让模型生成完整替换策略（JSON 校验失败时回落当前策略，人审可拒绝）；策略提案不做 A/B，直接走人审并按 `--strategy <path>` 版本化落盘（未给路径则仅内存生效）。不指定时默认 `prompt`。
+- `--improve-pipeline <path>` 动态加载自定义改进流程 JS 模块（default 导出 pipeline 对象 `{ run(input) }` 或工厂，或命名导出 `pipeline`/`createPipeline`）；模块不存在/导入失败/形状不对时在花预算前退出 2。该参数仅本次运行生效；已批准的 `kind: "pipeline"` 提案会写入 `--pipeline-file`（默认 `.auriga/pipeline.json`）并在后续 `--improve` 自动加载，批准后还会先校验模块可加载再落盘。pipeline 提案与策略提案一样跳过 A/B、直接人审。`--pipeline-rollback <version>` 可把 `--pipeline-file` 恢复到历史版本（追加为新版本，不删除历史；未知版本列出全部可用版本）。
 - 需要交互终端：批准这一步是人的决定，stdin 不是 TTY 时直接退出 2，不会先花掉整个 A/B 的预算。无人值守请用 `--eval`。
 - 预算硬上限：默认每侧 20 次运行、单次 50 轮、累计 5 分钟；可用 `--improve-budget-runs` / `--improve-budget-turns` / `--improve-budget-time` / `--improve-budget-tokens` 调整（非法值退出 2）。开始前会做预检，runs / turns 明显放不下直接退出 2，时间上界超限只警告。超预算时打印已花掉的量并退出 1，提示文件保持不变，已跑完的用例日志留在 `--log-dir`。仓库级用例（单例 100–400 秒）建议显式放宽时间预算，见 [`docs/iteration/2026-12-06-au-60.md`](./docs/iteration/2026-12-06-au-60.md) 与 [`docs/iteration/2026-12-25-au-92.md`](./docs/iteration/2026-12-25-au-92.md)。
 

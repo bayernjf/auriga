@@ -3,6 +3,7 @@ import type { ImprovementProposal } from "../src/analysis/improvement.js";
 import { reviewAndApply, type Approval, type Reviewer } from "../src/approval/gate.js";
 import type { EvalDiff } from "../src/eval/runner.js";
 import { VersionedPrompt } from "../src/improvement/versioned-prompt.js";
+import { VersionedPipeline } from "../src/improvement/versioned-pipeline.js";
 import { VersionedStrategy } from "../src/improvement/versioned-strategy.js";
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "../src/improvement/strategy.js";
 
@@ -61,7 +62,7 @@ const reject: Reviewer = async () => ({
 describe("reviewAndApply", () => {
   it("applies an approved proposal to the versioned prompt", async () => {
     const prompt = new VersionedPrompt("base");
-    const outcome = await reviewAndApply(proposal(), diff(), approve, prompt, undefined, new Date("2026-12-01T01:00:00Z"));
+    const outcome = await reviewAndApply(proposal(), diff(), approve, prompt, undefined, undefined, new Date("2026-12-01T01:00:00Z"));
     expect(outcome.approval.decision).toBe("approved");
     expect(outcome.appliedVersion).toBe(2);
     expect(prompt.current()).toContain("Never invent tool names.");
@@ -131,5 +132,53 @@ describe("reviewAndApply strategy kind", () => {
     expect(outcome.appliedVersion).toBeUndefined();
     expect(strategy.history()).toHaveLength(1);
     expect(strategy.current().name).toBe("default");
+  });
+});
+
+function pipelineProposal(): ImprovementProposal {
+  return {
+    id: "p-pipeline",
+    kind: "pipeline",
+    summary: "switch to the experimental flow",
+    target: "pipeline",
+    patch: "pipeline ./flows/experimental.mjs",
+    pipelineModule: "./flows/experimental.mjs",
+    from: { category: "tool_missing", evidence: ["flow too rigid"] },
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+}
+
+describe("reviewAndApply pipeline kind", () => {
+  it("applies an approved pipeline proposal to the versioned selection", async () => {
+    const prompt = new VersionedPrompt("base");
+    const pipeline = new VersionedPipeline();
+    const outcome = await reviewAndApply(pipelineProposal(), diff(), approve, prompt, undefined, pipeline);
+    expect(outcome.approval.decision).toBe("approved");
+    expect(outcome.appliedVersion).toBe(2);
+    expect(pipeline.current()).toBe("./flows/experimental.mjs");
+    expect(pipeline.history()[1]).toMatchObject({ proposalId: "p-pipeline", version: 2 });
+    expect(prompt.current()).toBe("base");
+  });
+
+  it("throws when a pipeline proposal is missing the module path", async () => {
+    const { pipelineModule: _omitted, ...p } = pipelineProposal();
+    await expect(
+      reviewAndApply(p, diff(), approve, new VersionedPrompt("base"), undefined, new VersionedPipeline()),
+    ).rejects.toThrow(/missing the pipeline module path/);
+  });
+
+  it("throws when no versioned pipeline selection is supplied", async () => {
+    await expect(
+      reviewAndApply(pipelineProposal(), diff(), approve, new VersionedPrompt("base")),
+    ).rejects.toThrow(/versioned pipeline selection/);
+  });
+
+  it("leaves the selection untouched on rejection", async () => {
+    const pipeline = new VersionedPipeline("./flows/current.mjs");
+    const outcome = await reviewAndApply(pipelineProposal(), diff(), reject, new VersionedPrompt("base"), undefined, pipeline);
+    expect(outcome.approval.decision).toBe("rejected");
+    expect(outcome.appliedVersion).toBeUndefined();
+    expect(pipeline.history()).toHaveLength(1);
+    expect(pipeline.current()).toBe("./flows/current.mjs");
   });
 });
