@@ -8,6 +8,7 @@ import {
   evalChildArgv,
   evalChildEnv,
   evalExitCode,
+  evalBackendChoice,
   evalRunSettings,
   finishEvalRun,
   formatEvalComparison,
@@ -365,9 +366,27 @@ describe("saved reports", () => {
     const settings = evalRunSettings({ ...base, compress: 24 }, { caseTimeoutMs: 1800, retries: 1, runs: 5 });
     expect(settings).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 1, runs: 5, timeoutMs: 1800, compress: 24 });
     expect(evalRunSettings(base, {})).toEqual({ maxTurns: 40, dangerLevel: 3, retries: 0, runs: 1 });
+    expect(evalRunSettings({ ...base, backend: "sandbox", sandboxReadIsolation: true }, {})).toMatchObject({
+      backend: "sandbox",
+      sandboxReadIsolation: true,
+    });
 
     const withSettings = JSON.parse(formatEvalReport("s.json", summary([true]), { settings }));
     expect(Object.keys(withSettings)).toEqual(["set", "passRate", "totalTurns", "totalElapsedMs", "results", "settings"]);
+  });
+
+  it("defaults eval runs to sandbox + host-home read isolation when available", () => {
+    expect(evalBackendChoice({}, true)).toEqual({ backend: "sandbox", sandboxReadIsolation: true });
+    expect(evalBackendChoice({}, false)).toEqual({ backend: "local" });
+    expect(evalBackendChoice({ backend: "local" }, true)).toEqual({ backend: "local" });
+    expect(evalBackendChoice({ sandbox: "workspace" }, true)).toEqual({
+      backend: "sandbox",
+      sandboxReadIsolation: true,
+    });
+    expect(evalBackendChoice({ backend: "sandbox" }, false)).toEqual({
+      backend: "sandbox",
+      sandboxReadIsolation: true,
+    });
   });
 
   it("fills in what a hand-written baseline leaves out and ignores other blocks", () => {

@@ -81,6 +81,8 @@ export interface CliArgs {
   sandbox?: "off" | "workspace";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
   sandboxNetwork?: boolean;
+  /** `--sandbox-read-isolation`: deny host-home reads inside the workspace sandbox. */
+  sandboxReadIsolation?: boolean;
   resume?: boolean;
   /** `--resume <uuid>`: continue that stored session with a new goal. */
   resumeId?: string;
@@ -260,6 +262,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let backendChoice: "local" | "sandbox" | undefined;
   let sandboxMode: "off" | "workspace" | undefined;
   let sandboxNetwork = false;
+  let sandboxReadIsolation = false;
   let resume = false;
   let resumeId: string | undefined;
   let continueLast = false;
@@ -415,6 +418,7 @@ export function parseArgs(argv: string[]): CliArgs {
       else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace)`;
     }
     else if (a === "--sandbox-network") sandboxNetwork = true;
+    else if (a === "--sandbox-read-isolation") sandboxReadIsolation = true;
     else if (a === "--since") since = optionArgv[++i];
     else if (a === "--resume") {
       // A UUID right after --resume is a session id; any other token keeps the
@@ -483,6 +487,10 @@ export function parseArgs(argv: string[]): CliArgs {
   if (backendChoice === "local" && sandboxMode === "workspace") {
     usageError ??= "--backend local conflicts with --sandbox workspace";
   }
+  const sandboxChosen = backendChoice === "sandbox" || sandboxMode === "workspace";
+  if (sandboxReadIsolation && !sandboxChosen) {
+    usageError ??= "--sandbox-read-isolation requires the sandbox execution backend";
+  }
 
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
@@ -524,6 +532,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (backendChoice !== undefined) args.backend = backendChoice;
   if (sandboxMode !== undefined) args.sandbox = sandboxMode;
   if (sandboxNetwork) args.sandboxNetwork = true;
+  if (sandboxReadIsolation) args.sandboxReadIsolation = true;
   if (resume) args.resume = true;
   if (resumeId !== undefined) args.resumeId = resumeId;
   if (continueLast) args.continueLast = true;

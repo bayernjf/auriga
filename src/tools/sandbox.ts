@@ -1,20 +1,24 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * Opt-in workspace sandbox for `run_shell` (design 16 §4, design 17 §6).
  *
  * `sandbox-exec` wraps the shell in an SBPL profile: files outside the
- * workspace stay readable (the agent needs to read sources) but not writable,
- * and network is denied unless explicitly allowed. Opt-in because `npm install`
- * and `git fetch` would otherwise fail with a surprise; unsupported platforms
- * fail closed instead of silently running without isolation.
+ * workspace stay non-writable, and network is denied unless explicitly
+ * allowed. With `isolateReads`, reads under the host home directory are also
+ * denied except for the workspace, temp dirs, the Node runtime and any
+ * explicitly readable dirs. Opt-in because `npm install` and `git fetch`
+ * would otherwise fail with a surprise; unsupported platforms fail closed
+ * instead of silently running without isolation.
  */
 
 export interface SandboxOptions {
   mode: "workspace";
   allowNetwork: boolean;
+  /** Deny host-home reads except workspace/temp/runtime (used by eval runs). */
+  isolateReads?: boolean;
 }
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
@@ -41,8 +45,14 @@ export interface SandboxProfileOptions {
   cwd: string;
   allowNetwork: boolean;
   home?: string;
-  /** Extra writable directories (defaults: /tmp, /private/tmp, <home>/.auriga). */
+  /** Extra writable directories (defaults: /tmp, /private/tmp, <home>/.auriga, os.tmpdir()). */
   writableDirs?: string[];
+  /** Deny reads under home except workspace, temp, runtime and readableDirs. */
+  isolateReads?: boolean;
+  /** Extra readable directories when isolateReads is on. */
+  readableDirs?: string[];
+  /** Synthetic HOME directory for read-isolated commands (created by the backend). */
+  sandboxHome?: string;
 }
 
 /**
@@ -62,14 +72,27 @@ function canonicalPath(path: string): string {
   }
 }
 
+/** Read-only paths needed to run node/npm from a custom runtime (e.g. nvm/homebrew). */
+function runtimeReadableDirs(): string[] {
+  const node = canonicalPath(process.execPath);
+  const bin = dirname(node);
+  const root = dirname(bin);
+  const dirs = [node, bin];
+  if (existsSync(join(root, "lib", "node_modules")) || existsSync(join(root, "node_modules"))) dirs.push(root);
+  return dirs;
+}
+
 export function buildSandboxProfile(options: SandboxProfileOptions): string {
   const home = options.home ?? homedir();
-  const writable = options.writableDirs ?? [
+  const isolateReads = options.isolateReads === true;
+  const writableDefaults = [
     options.cwd,
     "/private/tmp",
     "/tmp",
-    join(home, ".auriga"),
+    ...(isolateReads ? [] : [join(home, ".auriga")]),
+    ...(options.sandboxHome !== undefined ? [options.sandboxHome] : []),
   ];
+  const writable = options.writableDirs ?? writableDefaults;
   const lines: string[] = ["(version 1)", "(allow default)"];
   if (!options.allowNetwork) lines.push("(deny network*)");
   lines.push("(deny file-write*)");
@@ -78,18 +101,46 @@ export function buildSandboxProfile(options: SandboxProfileOptions): string {
   lines.push("(allow file-write*");
   for (const allow of allows) lines.push(`  ${allow}`);
   lines.push(")");
+  if (isolateReads) {
+    const readable = [
+      options.cwd,
+      "/private/tmp",
+      "/tmp",
+      ...(options.sandboxHome !== undefined ? [options.sandboxHome] : []),
+      ...runtimeReadableDirs(),
+      ...(options.readableDirs ?? []),
+    ]
+      .map(canonicalPath)
+      .filter((dir, index, all) => all.indexOf(dir) === index);
+    // Keep metadata available (Node realpath/git traversal) while denying file
+    // contents under the host home directory.
+    lines.push(`(deny file-read-data (subpath "${escapeSchemeString(canonicalPath(home))}"))`);
+    lines.push("(allow file-read-data");
+    for (const dir of readable) lines.push(`  (subpath "${escapeSchemeString(dir)}")`);
+    lines.push(")");
+  }
   return lines.join("\n");
 }
 
 /** Wrap a shell command with sandbox-exec; the cwd is writable, the rest is not. */
 export function wrapShellCommand(
   command: string,
-  options: { cwd: string; allowNetwork: boolean; home?: string },
+  options: {
+    cwd: string;
+    allowNetwork: boolean;
+    home?: string;
+    isolateReads?: boolean;
+    sandboxHome?: string;
+    readableDirs?: string[];
+  },
 ): { file: string; args: string[] } {
   const profile = buildSandboxProfile({
     cwd: options.cwd,
     allowNetwork: options.allowNetwork,
     ...(options.home !== undefined ? { home: options.home } : {}),
+    ...(options.isolateReads === true ? { isolateReads: true } : {}),
+    ...(options.sandboxHome !== undefined ? { sandboxHome: options.sandboxHome } : {}),
+    ...(options.readableDirs !== undefined ? { readableDirs: options.readableDirs } : {}),
   });
   return {
     file: SANDBOX_EXEC,

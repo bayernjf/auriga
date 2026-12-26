@@ -20,12 +20,39 @@ import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
 import type { ModelResolution } from "../model/config.js";
+import { resolveBackendKind } from "../execution/index.js";
+import { sandboxAvailable } from "../tools/sandbox.js";
 
 /** Safety net for eval cases that do not specify their own timeout. */
 export const DEFAULT_EVAL_CASE_TIMEOUT_MS = 600_000;
 
 export function resolveEvalCaseTimeout(value: number | undefined): number {
   return value ?? DEFAULT_EVAL_CASE_TIMEOUT_MS;
+}
+
+/**
+ * Evals run model-issued shell commands in disposable workspaces, so on a
+ * platform with sandbox-exec they default to the workspace sandbox with
+ * host-home read isolation. Explicit `--backend local` / `--sandbox off` stays
+ * the opt-out, and unsupported platforms keep the legacy local backend.
+ */
+export function evalBackendChoice(
+  args: { backend?: "local" | "sandbox"; sandbox?: "off" | "workspace"; sandboxReadIsolation?: boolean },
+  available: boolean = sandboxAvailable(),
+): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean } {
+  const explicit = args.backend !== undefined || args.sandbox !== undefined;
+  if (!explicit) {
+    if (!available) return { backend: "local" };
+    return { backend: "sandbox", sandboxReadIsolation: true };
+  }
+  const backend = resolveBackendKind({
+    ...(args.backend !== undefined ? { backend: args.backend } : {}),
+    ...(args.sandbox !== undefined ? { sandbox: args.sandbox } : {}),
+  });
+  if (backend === "sandbox" || args.sandboxReadIsolation === true) {
+    return backend === "sandbox" ? { backend, sandboxReadIsolation: true } : { backend };
+  }
+  return { backend };
 }
 
 /**
@@ -62,6 +89,8 @@ export interface EvalRunOptions {
   backend?: "local" | "sandbox";
   /** Forward `--sandbox-network` for sandbox child runs. */
   sandboxNetwork?: boolean;
+  /** Forward `--sandbox-read-isolation` so sandboxed child shells cannot read the host home. */
+  sandboxReadIsolation?: boolean;
   nodeBin?: string;
   /**
    * Extra flags for every child, appended before the `--` separator. The A/B of
@@ -104,6 +133,7 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.noBudget) argv.push("--no-budget");
   if (opts.backend !== undefined) argv.push("--backend", opts.backend);
   if (opts.sandboxNetwork) argv.push("--sandbox-network");
+  if (opts.sandboxReadIsolation) argv.push("--sandbox-read-isolation");
   if (opts.extraArgv) argv.push(...opts.extraArgv);
   // A goal may start with a dash; the separator keeps it out of option parsing.
   argv.push("--", goal);
@@ -250,6 +280,7 @@ export interface EvalRunSettings {
   /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
   lsp?: { config?: string };
   backend?: "local" | "sandbox";
+  sandboxReadIsolation?: boolean;
   model?: EvalModelDescriptor;
 }
 
@@ -360,6 +391,7 @@ export function evalRunSettings(
     ...(run.planMode ? { planMode: true } : {}),
     ...(run.lsp !== undefined ? { lsp: run.lsp } : {}),
     ...(run.backend !== undefined ? { backend: run.backend } : {}),
+    ...(run.sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
     ...(model !== undefined ? { model } : {}),
   };
 }

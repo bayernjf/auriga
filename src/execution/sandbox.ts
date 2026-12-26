@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { sandboxAvailable, sandboxUnavailableError, wrapShellCommand } from "../tools/sandbox.js";
 import { LocalBackend } from "./local.js";
 import type {
@@ -15,6 +17,8 @@ import type {
 export interface SandboxBackendOptions {
   workspaceRoot: string;
   allowNetwork: boolean;
+  /** Deny host-home reads except workspace/temp/runtime; uses a synthetic HOME for child commands. */
+  isolateReads?: boolean;
   /** Override the platform check in tests; defaults to process.platform. */
   platform?: NodeJS.Platform;
   /** Home directory for the sandbox profile's `~/.auriga` writable path. */
@@ -38,11 +42,13 @@ export class SandboxBackend implements ExecutionBackend {
   readonly workspaceRoot: string;
   private readonly local: LocalBackend;
   private readonly allowNetwork: boolean;
+  readonly isolateReads: boolean;
   private readonly home: string | undefined;
 
   constructor(options: SandboxBackendOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
     this.allowNetwork = options.allowNetwork;
+    this.isolateReads = options.isolateReads === true;
     this.home = options.home;
     this.local = new LocalBackend({ workspaceRoot: this.workspaceRoot, envPolicy: "filtered" });
     const platform = options.platform ?? process.platform;
@@ -99,19 +105,40 @@ export class SandboxBackend implements ExecutionBackend {
       return this.failed(id, err instanceof Error ? err.message : String(err));
     }
 
+    const sandboxHome = this.isolateReads ? mkdtempSync(join(tmpdir(), "auriga-sandbox-home-")) : undefined;
+    const wrapOptions = {
+      cwd,
+      allowNetwork: this.allowNetwork,
+      ...(this.home !== undefined ? { home: this.home } : {}),
+      ...(this.isolateReads ? { isolateReads: true } : {}),
+      ...(sandboxHome !== undefined ? { sandboxHome } : {}),
+    };
     const wrapped =
       request.args !== undefined
-        ? wrapShellCommand([request.command, ...request.args].map(shellQuote).join(" "), {
-            cwd,
-            allowNetwork: this.allowNetwork,
-            ...(this.home !== undefined ? { home: this.home } : {}),
-          })
-        : wrapShellCommand(request.command, {
-            cwd,
-            allowNetwork: this.allowNetwork,
-            ...(this.home !== undefined ? { home: this.home } : {}),
-          });
+        ? wrapShellCommand([request.command, ...request.args].map(shellQuote).join(" "), wrapOptions)
+        : wrapShellCommand(request.command, wrapOptions);
 
+    // A read-isolated shell must not inherit host-home pointers through env.
+    const envOverlay: Record<string, string | undefined> | undefined =
+      sandboxHome !== undefined
+        ? {
+            ...(request.env ?? {}),
+            HOME: sandboxHome,
+            TMPDIR: sandboxHome,
+            TMP: sandboxHome,
+            TEMP: sandboxHome,
+            XDG_CONFIG_HOME: undefined,
+            XDG_CACHE_HOME: undefined,
+            XDG_DATA_HOME: undefined,
+            npm_config_cache: undefined,
+            NPM_CONFIG_CACHE: undefined,
+            npm_config_userconfig: undefined,
+            NPM_CONFIG_USERCONFIG: undefined,
+            npm_config_prefix: undefined,
+            NPM_CONFIG_PREFIX: undefined,
+            GIT_CONFIG_GLOBAL: undefined,
+          }
+        : request.env;
     const forwarded: ExecRequest = {
       command: wrapped.file,
       args: wrapped.args,
@@ -120,11 +147,15 @@ export class SandboxBackend implements ExecutionBackend {
       ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
       ...(request.maxOutputChars !== undefined ? { maxOutputChars: request.maxOutputChars } : {}),
-      ...(request.env !== undefined ? { env: request.env } : {}),
+      ...(envOverlay !== undefined ? { env: envOverlay } : {}),
       ...(request.label !== undefined ? { label: request.label } : {}),
     };
-    const result = await this.local.exec(forwarded);
-    return { ...result, backend: this.id };
+    try {
+      const result = await this.local.exec(forwarded);
+      return { ...result, backend: this.id };
+    } finally {
+      if (sandboxHome !== undefined) rmSync(sandboxHome, { recursive: true, force: true });
+    }
   }
 
   async cancel(execId?: string): Promise<number> {

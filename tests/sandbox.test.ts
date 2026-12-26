@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../src/cli/args.js";
+import { SandboxBackend } from "../src/execution/sandbox.js";
 import { runShellTool } from "../src/tools/builtin/run-shell.js";
 import {
   SANDBOX_EXEC,
@@ -71,14 +72,41 @@ describe("sandbox profile", () => {
     else expect(sandboxUnavailableError("darwin")).toContain("was not found");
   });
 
-  it("parses --sandbox and --sandbox-network, rejecting bad modes", () => {
-    const args = parseArgs(["--sandbox", "workspace", "--sandbox-network", "go"]);
+  it("parses --sandbox, --sandbox-network and --sandbox-read-isolation, rejecting bad modes", () => {
+    const args = parseArgs(["--sandbox", "workspace", "--sandbox-network", "--sandbox-read-isolation", "go"]);
     expect(args.sandbox).toBe("workspace");
     expect(args.sandboxNetwork).toBe(true);
+    expect(args.sandboxReadIsolation).toBe(true);
     const off = parseArgs(["--sandbox", "off", "go"]);
     expect(off.sandbox).toBe("off");
+    expect(off.sandboxReadIsolation).toBeUndefined();
     const bad = parseArgs(["--sandbox", "chroot", "go"]);
     expect(bad.usageError).toContain("--sandbox");
+    expect(parseArgs(["--sandbox-read-isolation", "go"]).usageError).toContain("requires the sandbox");
+    expect(parseArgs(["--backend", "local", "--sandbox-read-isolation", "go"]).usageError).toContain(
+      "requires the sandbox",
+    );
+  });
+
+  it("denies host-home reads except explicit allow paths when isolateReads is on", () => {
+    const profile = buildSandboxProfile({
+      cwd: "/work/project",
+      allowNetwork: false,
+      home: "/Users/me",
+      isolateReads: true,
+      sandboxHome: "/private/tmp/auriga-sandbox-home-x",
+      readableDirs: ["/opt/tools"],
+    });
+    const deny = profile.indexOf('(deny file-read-data (subpath "/Users/me"))');
+    expect(deny).toBeGreaterThan(-1);
+    expect(profile.indexOf("(allow file-read-data")).toBeGreaterThan(deny);
+    expect(profile).toContain('(subpath "/work/project")');
+    expect(profile).toContain('(subpath "/private/tmp/auriga-sandbox-home-x")');
+    expect(profile).toContain('(subpath "/opt/tools")');
+    expect(profile).not.toContain('(subpath "/Users/me/.auriga")');
+    // Allow-list entries come after the deny: last matching rule wins.
+    const allowStart = profile.indexOf("(allow file-read-data");
+    expect(profile.slice(allowStart)).toContain('(subpath "/work/project")');
   });
 });
 
@@ -105,6 +133,45 @@ describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
     const kept = await runShellTool.execute({ command: `rm -f "${join(outside, "keep.txt")}"` }, ctx);
     expect(kept.ok).toBe(false);
     expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+  }, 60_000);
+
+  it("blocks host-home reads while keeping workspace, node, npm and git usable", async () => {
+    const root = makeDir("auriga-sandbox-read-");
+    const cwd = join(root, "ws");
+    mkdirSync(cwd);
+    // A secret under the real home directory (fallback: outside tmp) that the
+    // default HOME-deny profile must not let the shell read.
+    const fakeHome = mkdtempSync(join(homedir(), ".auriga-sandbox-read-test-"));
+    dirs.push(fakeHome);
+    const secret = join(fakeHome, "secret.txt");
+    writeFileSync(secret, "top-secret", "utf8");
+    const backend = new SandboxBackend({ workspaceRoot: cwd, allowNetwork: false, isolateReads: true, home: fakeHome });
+
+    const inside = await runShellTool.execute(
+      { command: "echo inside > inside.txt && cat inside.txt" },
+      { cwd, sandbox: { mode: "workspace", allowNetwork: false, isolateReads: true } },
+    );
+    expect(inside.ok).toBe(true);
+    expect(inside.output).toContain("inside");
+
+    const shellHostRead = await runShellTool.execute(
+      { command: `cat "${secret}"` },
+      { cwd, sandbox: { mode: "workspace", allowNetwork: false, isolateReads: true } },
+    );
+    expect(shellHostRead.ok).toBe(false);
+    expect(shellHostRead.output).not.toContain("top-secret");
+
+    const hostRead = await backend.exec({ id: "read-home", command: `cat "${secret}"` });
+    expect(hostRead.exitCode).not.toBe(0);
+    expect(hostRead.output).not.toContain("top-secret");
+
+    const tools = await backend.exec({
+      id: "tools",
+      command: 'node -v && npm --version && git init -q && git status --short',
+    });
+    expect(tools.exitCode).toBe(0);
+    expect(tools.output).toMatch(/v\d+\./);
+    expect(tools.output).toMatch(/\d+\.\d+\.\d+/);
   }, 60_000);
 
   it("denies network unless allowNetwork is set", async () => {
