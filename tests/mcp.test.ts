@@ -21,8 +21,9 @@ describe("McpClient over stdio", () => {
     const client = makeClient();
     try {
       const info = await client.connect();
-      expect(info.name).toBe("mock");
-      expect(info.version).toBe("1.0.0");
+      expect(info.serverInfo.name).toBe("mock");
+      expect(info.serverInfo.version).toBe("1.0.0");
+      expect(info.protocolVersion).toBe("2024-11-05");
 
       const tools = await client.listTools();
       expect(tools.map((t) => t.name)).toEqual(["echo", "add"]);
@@ -44,6 +45,30 @@ describe("McpClient over stdio", () => {
       const result = await client.callTool("nope", {});
       expect(result.isError).toBe(true);
       expect(result.content[0]?.text).toContain("unknown tool");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses a server that negotiates an unsupported protocol version", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(command, [serverPath], { MCP_MOCK_PROTOCOL_VERSION: "2099-01-01" }),
+    );
+    try {
+      await expect(client.connect()).rejects.toThrow(
+        /speaks protocol version "2099-01-01".*only supports 2024-11-05/,
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses an initialize response without a protocol version", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(command, [serverPath], { MCP_MOCK_OMIT_PROTOCOL_VERSION: "1" }),
+    );
+    try {
+      await expect(client.connect()).rejects.toThrow(/missing protocolVersion/);
     } finally {
       await client.close();
     }

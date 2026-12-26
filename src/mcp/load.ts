@@ -39,10 +39,10 @@ export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Prom
   const transport = new StdioMcpTransport(spec.command, spec.args ?? [], spec.env);
   const client = new McpClient(transport);
   try {
-    const serverInfo = await client.connect();
+    const init = await client.connect();
     const tools = await client.listTools();
     const toolCount = registerMcpTools(host, tools, client, spec.name, secrets);
-    return { name: spec.name, serverInfo, toolCount, client };
+    return { name: spec.name, serverInfo: init.serverInfo, toolCount, client };
   } catch (err) {
     // A half-started server must not outlive the failure, and its message may
     // quote the environment it was given.

@@ -34,6 +34,25 @@ export interface McpServerInfo {
   version: string;
 }
 
+/**
+ * Capabilities a server advertises in initialize. Only the keys that gate
+ * auriga's client behaviour are typed; the rest pass through untouched.
+ */
+export interface McpServerCapabilities {
+  tools?: unknown;
+  resources?: unknown;
+  prompts?: unknown;
+  [key: string]: unknown;
+}
+
+/** The full initialize result, which is what version negotiation keys off. */
+export interface McpInitializeResult {
+  protocolVersion: string;
+  capabilities: McpServerCapabilities;
+  serverInfo: McpServerInfo;
+  instructions?: string;
+}
+
 /** A tool as advertised by tools/list; inputSchema is a JSON Schema (ADR-0006). */
 export interface McpTool {
   name: string;

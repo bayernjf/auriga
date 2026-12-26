@@ -40,17 +40,18 @@ rl.on("line", (line) => {
   if (msg.id === undefined || msg.id === null) return; // notification
 
   switch (msg.method) {
-    case "initialize":
-      send({
-        jsonrpc: "2.0",
-        id: msg.id,
-        result: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          serverInfo: { name: "mock", version: "1.0.0" },
-        },
-      });
+    case "initialize": {
+      // Env knobs let tests exercise version negotiation without another server.
+      const version = process.env.MCP_MOCK_PROTOCOL_VERSION ?? "2024-11-05";
+      const omitVersion = process.env.MCP_MOCK_OMIT_PROTOCOL_VERSION === "1";
+      const result = {
+        ...(omitVersion ? {} : { protocolVersion: version }),
+        capabilities: {},
+        serverInfo: { name: "mock", version: "1.0.0" },
+      };
+      send({ jsonrpc: "2.0", id: msg.id, result });
       break;
+    }
     case "tools/list":
       send({ jsonrpc: "2.0", id: msg.id, result: { tools } });
       break;
