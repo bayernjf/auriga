@@ -227,6 +227,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 
 **实现注记（2026-12-26，AU-103）**：`isolateReads` 模式额外 deny `/tmp` 与 `/private/tmp` 的 `file-read-data`，读写白名单只保留工作区、合成 HOME、Node 运行时与显式 `readableDirs`；工作区位于 `/tmp` 下仍由 allow 规则放行。普通 sandbox 行为不变。详见 `docs/iteration/2026-12-26-au-103.md`。
 
+**实现注记（2026-12-26，AU-104）**：`isolateReads` 的读规则改为全局 `(deny file-read-data)` + 窄白名单：`(literal "/")`、系统运行时目录（`/System`、`/usr`、`/bin`、`/sbin`、`/Library`、`/private/etc`、`/dev`、`/private/var/db`）、存在时的 `/Applications/Xcode.app`/`/opt/homebrew`/`/usr/local`、工作区、合成 HOME、Node 运行时与显式 `readableDirs`；所有路径 realpath 规范化去重。宿主 HOME、全局 `/tmp`、`/Volumes`、`/Users/Shared` 等绝对路径不可读；`node`/`npm`/`git` 仍可用（`git` 经 xcrun 会打印 Temp 缓存 warning 但退出 0）。普通 workspace sandbox 不变；Linux 无 sandbox-exec、local 非文件系统沙箱与隐藏测试宿主父进程执行仍是后续边界。详见 `docs/iteration/2026-12-26-au-104.md`。
+
 **实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
 
 **实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。

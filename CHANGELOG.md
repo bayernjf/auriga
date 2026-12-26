@@ -43,6 +43,13 @@ All notable changes to this project are documented here. The format follows
   archive (AU-102), hiding case specs (hidden test paths, golden commits and
   allow lists) from the agent workspace while grading still reads tests from
   the host repository.
+- Read-isolated sandbox shells now use a default-deny read profile (AU-104):
+  a global `file-read-data` deny is followed by a narrow allowlist for the
+  workspace, synthetic HOME, Node runtime, system runtime dirs, present
+  Xcode/Homebrew/local toolchains and explicit readable directories, keeping
+  host home, global `/tmp`, `/Volumes`, `/Users/Shared` and other absolute
+  host paths unreadable while `node`/`npm`/`git` stay usable.
+
 - Read-isolated sandbox shells now also deny file reads and writes under the
   global `/tmp` and `/private/tmp` trees, keeping only the workspace and their
   per-exec synthetic HOME writable/readable temp area (AU-103).
