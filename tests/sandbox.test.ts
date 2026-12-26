@@ -104,6 +104,18 @@ describe("sandbox profile", () => {
     expect(profile).toContain('(subpath "/private/tmp/auriga-sandbox-home-x")');
     expect(profile).toContain('(subpath "/opt/tools")');
     expect(profile).not.toContain('(subpath "/Users/me/.auriga")');
+    expect(profile).toContain('(deny file-read-data (subpath "/private/tmp"))');
+    expect(profile).toContain('(deny file-read-data (subpath "/Users/me"))');
+    // Only the workspace, synthetic HOME and explicit readableDirs are in the
+    // read/write allow lists; global /tmp is denied and not re-admitted.
+    const writeAllow = profile.slice(profile.indexOf("(allow file-write*"), profile.indexOf("(deny file-read-data"));
+    const readAllow = profile.slice(profile.indexOf("(allow file-read-data"));
+    for (const allow of [writeAllow, readAllow]) {
+      expect(allow).toContain('(subpath "/work/project")');
+      expect(allow).toContain('(subpath "/private/tmp/auriga-sandbox-home-x")');
+      expect(allow).not.toContain('(subpath "/tmp")');
+      expect(allow).not.toContain('(subpath "/private/tmp")');
+    }
     // Allow-list entries come after the deny: last matching rule wins.
     const allowStart = profile.indexOf("(allow file-read-data");
     expect(profile.slice(allowStart)).toContain('(subpath "/work/project")');
@@ -164,6 +176,18 @@ describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
     const hostRead = await backend.exec({ id: "read-home", command: `cat "${secret}"` });
     expect(hostRead.exitCode).not.toBe(0);
     expect(hostRead.output).not.toContain("top-secret");
+
+    // A sibling host temp file outside the synthetic HOME is also off-limits.
+    const outsideTmp = mkdtempSync(join("/tmp", "auriga-sandbox-outside-"));
+    dirs.push(outsideTmp);
+    const outsideSecret = join(outsideTmp, "secret.txt");
+    writeFileSync(outsideSecret, "tmp-secret", "utf8");
+    const tmpRead = await backend.exec({ id: "read-tmp", command: `cat "${outsideSecret}"` });
+    expect(tmpRead.exitCode).not.toBe(0);
+    expect(tmpRead.output).not.toContain("tmp-secret");
+    const tmpWrite = await backend.exec({ id: "write-tmp", command: `touch "${join(outsideTmp, "pwn.txt")}"` });
+    expect(tmpWrite.exitCode).not.toBe(0);
+    expect(existsSync(join(outsideTmp, "pwn.txt"))).toBe(false);
 
     const tools = await backend.exec({
       id: "tools",

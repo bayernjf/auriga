@@ -85,13 +85,15 @@ function runtimeReadableDirs(): string[] {
 export function buildSandboxProfile(options: SandboxProfileOptions): string {
   const home = options.home ?? homedir();
   const isolateReads = options.isolateReads === true;
-  const writableDefaults = [
-    options.cwd,
-    "/private/tmp",
-    "/tmp",
-    ...(isolateReads ? [] : [join(home, ".auriga")]),
-    ...(options.sandboxHome !== undefined ? [options.sandboxHome] : []),
-  ];
+  const writableDefaults = isolateReads
+    ? [options.cwd, ...(options.sandboxHome !== undefined ? [options.sandboxHome] : [])]
+    : [
+        options.cwd,
+        "/private/tmp",
+        "/tmp",
+        join(home, ".auriga"),
+        ...(options.sandboxHome !== undefined ? [options.sandboxHome] : []),
+      ];
   const writable = options.writableDirs ?? writableDefaults;
   const lines: string[] = ["(version 1)", "(allow default)"];
   if (!options.allowNetwork) lines.push("(deny network*)");
@@ -102,10 +104,11 @@ export function buildSandboxProfile(options: SandboxProfileOptions): string {
   for (const allow of allows) lines.push(`  ${allow}`);
   lines.push(")");
   if (isolateReads) {
+    // Isolated shells only get the workspace, synthetic HOME, Node runtime
+    // and explicit readableDirs: global /tmp stays off the allow list so
+    // sibling temp files are neither readable nor writable.
     const readable = [
       options.cwd,
-      "/private/tmp",
-      "/tmp",
       ...(options.sandboxHome !== undefined ? [options.sandboxHome] : []),
       ...runtimeReadableDirs(),
       ...(options.readableDirs ?? []),
@@ -113,8 +116,13 @@ export function buildSandboxProfile(options: SandboxProfileOptions): string {
       .map(canonicalPath)
       .filter((dir, index, all) => all.indexOf(dir) === index);
     // Keep metadata available (Node realpath/git traversal) while denying file
-    // contents under the host home directory.
-    lines.push(`(deny file-read-data (subpath "${escapeSchemeString(canonicalPath(home))}"))`);
+    // contents under the host home directory and global temp dirs; the allow
+    // list below re-admits the workspace and synthetic HOME when they live
+    // there (last matching rule wins).
+    const deniedReads = [...new Set([home, "/private/tmp", "/tmp"].map(canonicalPath))];
+    for (const dir of deniedReads) {
+      lines.push(`(deny file-read-data (subpath "${escapeSchemeString(dir)}"))`);
+    }
     lines.push("(allow file-read-data");
     for (const dir of readable) lines.push(`  (subpath "${escapeSchemeString(dir)}")`);
     lines.push(")");
