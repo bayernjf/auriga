@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Pipeline proposals and versioned pipeline selection (AU-115):
+  `ImprovementKind` gains `"pipeline"` with `pipelineModule`, approved
+  pipeline proposals append a `VersionedPipeline` version persisted to
+  `--pipeline-file` (default `.auriga/pipeline.json`); `--improve` auto-loads
+  the selected module, CLI validates it before saving, and pipeline
+  proposals skip A/B eval.
 - CLI dynamic pipeline loading (AU-114): `--improve-pipeline <path>` loads a
   custom JS module exporting an `ImprovementPipeline` (default object, default
   factory, named `pipeline`, or `createPipeline`) and passes it to `--improve`,
