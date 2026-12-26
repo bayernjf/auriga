@@ -2,6 +2,7 @@
   "name": "usage-gaps",
   "goal": "Close the four model-hub usage reporting gaps: (1) failed provider calls report http_status (provider 4xx/5xx, 499 for our own deadline, 0 for transport failures), (2) parse prompt_tokens_details.cached_tokens and completion_tokens_details.reasoning_tokens (also cache_read_input_tokens) and forward cache_read_tokens and reasoning_tokens, (3) support a configurable feature label (ModelKitConfig.feature) so call sites can tag dream/eval/analysis, (4) attach the HTTP status to OpenAIAdapter errors so failures can be classified. Keep existing success reporting intact.",
   "baseCommit": "808f764^",
+  "goldenCommit": "808f764",
   "testFile": "tests/kit-adapter.test.ts",
   "timeoutSec": 180,
   "allowPaths": [

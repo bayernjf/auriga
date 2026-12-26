@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, existsSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
 import { readVerdict } from "./types.js";
+import { linkWorkspaceDirs } from "./workspace.js";
 import type { EvalCase } from "./eval-set.js";
 
 /** One executed case: the run outcome, its log, and its wall-clock cost. */
@@ -43,6 +44,8 @@ export interface EvalResult {
   usage?: TokenUsage;
   /** Termination reason of the recorded attempt, when there was one. */
   reason?: string;
+  /** Diagnostic details from a failed check (e.g. hidden-test stderr/stdout tail). */
+  detail?: string;
   /** Tail of the run's final output; the first thing worth reading on a FAIL. */
   lastOutput?: string;
   /** Share of samples that passed; present only when the case was sampled more than once. */
@@ -111,10 +114,7 @@ function makeGitWorkspace(repo: RepoWorkspace, caseName: string, ref?: string): 
   const target = ref ?? repo.ref;
   if (target) args.push(target);
   execFileSync("git", args, { stdio: "ignore" });
-  for (const d of repo.linkDirs ?? ["node_modules"]) {
-    const src = join(repo.path, d);
-    if (existsSync(src)) symlinkSync(src, join(dir, d), "dir");
-  }
+  linkWorkspaceDirs(repo.path, dir, repo.linkDirs ?? ["node_modules"]);
   return dir;
 }
 
@@ -223,6 +223,7 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
         attempts,
         timedOut: false,
         reason: !verdict.passed && verdict.reason !== undefined ? verdict.reason : run.term.reason,
+        ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}),
         lastOutput: run.term.lastOutput.slice(-500),
         ...(usage !== undefined ? { usage } : {}),
       };
@@ -282,6 +283,7 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
     timedOut: samples.some((s) => s.timedOut),
     ...(usage !== undefined ? { usage } : {}),
     ...(explain?.reason !== undefined ? { reason: explain.reason } : {}),
+    ...(explain?.detail !== undefined ? { detail: explain.detail } : {}),
     ...(explain?.lastOutput !== undefined ? { lastOutput: explain.lastOutput } : {}),
     samples,
   };

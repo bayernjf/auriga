@@ -10,7 +10,7 @@ import {
   gitUnchanged,
   hiddenTest,
 } from "./asserts.js";
-import type { EvalCase, EvalContext } from "./types.js";
+import { readVerdict, type CheckResult, type EvalCase, type EvalContext } from "./types.js";
 
 /**
  * Declarative, serialisable eval-set format (v1). It is the external form of an
@@ -166,7 +166,7 @@ function compileSetup(spec: EvalSetupSpec | undefined, where: string): ((workspa
   };
 }
 
-function compileCheck(spec: EvalCheckSpec): (ctx: EvalContext) => boolean | Promise<boolean> {
+function compileCheck(spec: EvalCheckSpec): (ctx: EvalContext) => CheckResult | Promise<CheckResult> {
   switch (spec.type) {
     case "completed":
       return completed;
@@ -199,9 +199,10 @@ function compileCase(spec: EvalCaseSpec, index: number): EvalCase {
   });
   const setup = compileSetup(spec.setup, `${where}.setup`);
 
-  const check = async (ctx: EvalContext): Promise<boolean> => {
+  const check = async (ctx: EvalContext): Promise<CheckResult> => {
     for (const fn of checkFns) {
-      if (!(await fn(ctx))) return false;
+      const verdict = readVerdict(await fn(ctx));
+      if (!verdict.passed) return verdict;
     }
     return true;
   };

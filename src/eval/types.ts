@@ -18,10 +18,10 @@ export interface EvalContext {
  * a report can classify a failure instead of only repeating the run's
  * termination reason (which is "completed" whenever the agent simply stopped).
  */
-export type CheckResult = boolean | { passed: boolean; reason?: string };
+export type CheckResult = boolean | { passed: boolean; reason?: string; detail?: string };
 
-/** Normalize a verdict into its boolean and the reason a failure carries, if any. */
-export function readVerdict(verdict: CheckResult): { passed: boolean; reason?: string } {
+/** Normalize a verdict into its boolean and any failure reason/detail it carries. */
+export function readVerdict(verdict: CheckResult): { passed: boolean; reason?: string; detail?: string } {
   return typeof verdict === "boolean" ? { passed: verdict } : verdict;
 }
 

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { LogEvent } from "../log/events.js";
-import type { EvalContext } from "./types.js";
+import type { CheckResult, EvalContext } from "./types.js";
 
 /** All assistant text in the run, concatenated (for quoting assertions). */
 export function assistantText(events: LogEvent[]): string {
@@ -93,6 +93,74 @@ export interface HiddenTestSpec {
   timeoutMs?: number;
 }
 
+const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
+const MAX_DETAIL_CHARS = 4000;
+
+function tailDetail(text: string): string {
+  const clean = text.replace(ANSI_ESCAPE, "").trim();
+  if (clean.length <= MAX_DETAIL_CHARS) return clean;
+  return `...\n${clean.slice(-MAX_DETAIL_CHARS)}`;
+}
+
+export interface HiddenTestOutcome {
+  passed: boolean;
+  reason?: string;
+  detail?: string;
+}
+
+/**
+ * Run a hidden test and keep enough failure evidence to diagnose it later:
+ * assertion output, exit code/signal, or the timeout duration. `hiddenTest`
+ * uses this and maps it to a `CheckResult`; the golden gate also calls it
+ * directly so a failing ruler is distinguishable from a failing fix.
+ */
+export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTestOutcome {
+  const target = join(workspace, spec.path);
+  const timeoutMs = spec.timeoutMs ?? 180_000;
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, spec.content, "utf8");
+    execFileSync(`${spec.command ?? DEFAULT_HIDDEN_TEST_COMMAND} ${spec.path}`, {
+      cwd: workspace,
+      shell: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return { passed: true };
+  } catch (err) {
+    const e = err as {
+      status?: number | null;
+      signal?: string | null;
+      code?: string | number | null;
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      message?: string;
+    };
+    const timedOut = e.code === "ETIMEDOUT" || (e.signal !== null && e.signal !== undefined && /timed out/i.test(e.message ?? ""));
+    const stdout = typeof e.stdout === "string" ? e.stdout : (e.stdout?.toString("utf8") ?? "");
+    const stderr = typeof e.stderr === "string" ? e.stderr : (e.stderr?.toString("utf8") ?? "");
+    const chunks: string[] = [];
+    if (stdout.trim()) chunks.push(`stdout:\n${stdout}`);
+    if (stderr.trim()) chunks.push(`stderr:\n${stderr}`);
+    if (e.message && chunks.length === 0) chunks.push(e.message);
+    const header = timedOut
+      ? `timed out after ${timeoutMs}ms`
+      : `exit=${e.status ?? "unknown"}${e.signal ? ` signal=${e.signal}` : ""}`;
+    const detail = tailDetail(`${header}${chunks.length > 0 ? `\n${chunks.join("\n")}` : ""}`);
+    return {
+      passed: false,
+      reason: timedOut
+        ? `hidden test timed out after ${timeoutMs}ms: ${spec.path}`
+        : `hidden test failed: ${spec.path}`,
+      ...(detail ? { detail } : {}),
+    };
+  } finally {
+    rmSync(target, { force: true });
+  }
+}
+
 /**
  * A behavioural assertion the agent never sees: the test source lives in the
  * eval set, is written into the workspace only at grading time, run with the
@@ -101,22 +169,13 @@ export interface HiddenTestSpec {
  * strings in the diff (AU-45: a too-strict needle failed a correct fix).
  */
 export function hiddenTest(spec: HiddenTestSpec) {
-  return ({ workspace }: EvalContext): boolean => {
-    const target = join(workspace, spec.path);
-    try {
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, spec.content, "utf8");
-      execFileSync(`${spec.command ?? DEFAULT_HIDDEN_TEST_COMMAND} ${spec.path}`, {
-        cwd: workspace,
-        shell: true,
-        stdio: "ignore",
-        timeout: spec.timeoutMs ?? 180_000,
-      });
-      return true;
-    } catch {
-      return false;
-    } finally {
-      rmSync(target, { force: true });
-    }
+  return ({ workspace }: EvalContext): CheckResult => {
+    const outcome = runHiddenTest(spec, workspace);
+    if (outcome.passed) return true;
+    return {
+      passed: false,
+      ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+      ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
+    };
   };
 }

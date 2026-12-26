@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { EvalCase } from "./types.js";
-import { hiddenTest } from "./asserts.js";
+import { hiddenTest, type HiddenTestSpec } from "./asserts.js";
+import { readVerdict } from "./types.js";
 
 /**
  * Real-task eval sets (design 16 §6, design 17 §7): each case checks out the
@@ -16,6 +17,8 @@ export interface RealCaseSpec {
   name: string;
   goal: string;
   baseCommit: string;
+  /** The real fix commit this task is derived from (for the golden gate). */
+  goldenCommit: string;
   testFile: string;
   timeoutSec: number;
   allowPaths: string[];
@@ -43,6 +46,7 @@ export function parseRealCase(data: unknown, where: string): RealCaseSpec {
   if (!isNonEmptyString(data.name)) throw new Error(`${where}.name: expected a non-empty string`);
   if (!isNonEmptyString(data.goal)) throw new Error(`${where}.goal: expected a non-empty string`);
   if (!isNonEmptyString(data.baseCommit)) throw new Error(`${where}.baseCommit: expected a non-empty string`);
+  if (!isNonEmptyString(data.goldenCommit)) throw new Error(`${where}.goldenCommit: expected a non-empty string`);
   assertSafeRelativePath(data.testFile, `${where}.testFile`);
   if (typeof data.timeoutSec !== "number" || !Number.isFinite(data.timeoutSec) || data.timeoutSec <= 0) {
     throw new Error(`${where}.timeoutSec: expected a positive number`);
@@ -55,6 +59,7 @@ export function parseRealCase(data: unknown, where: string): RealCaseSpec {
     name: data.name,
     goal: data.goal,
     baseCommit: data.baseCommit,
+    goldenCommit: data.goldenCommit,
     testFile: data.testFile,
     timeoutSec: data.timeoutSec,
     allowPaths: data.allowPaths as string[],
@@ -102,8 +107,19 @@ export function changesAllowed(workspace: string, allowPaths: readonly string[])
   return changedPaths(workspace).every((path) => pathAllowed(path, allowPaths));
 }
 
-/** Load `evals/real/` (one subdirectory per case with a `case.json`). */
-export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
+function verifyCommit(repoPath: string, commit: string, where: string, field: string): void {
+  try {
+    execFileSync("git", ["-C", repoPath, "rev-parse", "--verify", `${commit}^{commit}`], {
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+  } catch {
+    throw new Error(`${where}.${field}: not a commit in ${repoPath}: ${commit}`);
+  }
+}
+
+/** Load and validate the `case.json` specs without building runnable checks. */
+export function loadRealCaseSpecs(dir: string, repoPath: string): RealCaseSpec[] {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new Error(`real eval set is not a directory: ${dir}`);
   }
@@ -113,31 +129,51 @@ export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
     .sort();
   if (caseDirs.length === 0) throw new Error(`real eval set has no cases: ${dir}`);
 
-  const cases: EvalCase[] = [];
+  const specs: RealCaseSpec[] = [];
   for (const caseDir of caseDirs) {
     const where = join(dir, caseDir, "case.json");
     if (!existsSync(where)) throw new Error(`${where}: missing case.json`);
     const spec = parseRealCase(JSON.parse(readFileSync(where, "utf8")) as unknown, where);
-    // Validate the commit and read the fixed test file from the current tree.
+    verifyCommit(repoPath, spec.baseCommit, where, "baseCommit");
+    verifyCommit(repoPath, spec.goldenCommit, where, "goldenCommit");
     try {
-      execFileSync("git", ["-C", repoPath, "rev-parse", "--verify", `${spec.baseCommit}^{commit}`], {
+      execFileSync("git", ["-C", repoPath, "cat-file", "-e", `${spec.goldenCommit}:${spec.testFile}`], {
         stdio: "ignore",
         timeout: 30_000,
       });
     } catch {
-      throw new Error(`${where}.baseCommit: not a commit in ${repoPath}: ${spec.baseCommit}`);
+      throw new Error(`${where}.testFile: not found at goldenCommit (${spec.goldenCommit}): ${spec.testFile}`);
     }
-    const testSource = join(repoPath, spec.testFile);
-    if (!existsSync(testSource)) {
-      throw new Error(`${where}.testFile: not found in ${repoPath}: ${spec.testFile}`);
-    }
-    const testContent = readFileSync(testSource, "utf8");
-    const runTest = hiddenTest({
-      path: spec.testFile,
-      content: testContent,
-      command: `node_modules/.bin/vitest run ${spec.testFile}`,
-      timeoutMs: spec.timeoutSec * 1000,
-    });
+    specs.push(spec);
+  }
+  return specs;
+}
+
+/**
+ * The hidden test spec for one real case, reading the fixed test as of the
+ * golden commit. Reading HEAD would silently grade older fixes with tests
+ * added by later features (the golden gate caught two such cases).
+ */
+export function realHiddenTestSpec(spec: RealCaseSpec, repoPath: string): HiddenTestSpec {
+  const content = execFileSync("git", ["-C", repoPath, "show", `${spec.goldenCommit}:${spec.testFile}`], {
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return {
+    path: spec.testFile,
+    content,
+    command: `node_modules/.bin/vitest run ${spec.testFile}`,
+    timeoutMs: spec.timeoutSec * 1000,
+  };
+}
+
+/** Load `evals/real/` (one subdirectory per case with `case.json`). */
+export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
+  const specs = loadRealCaseSpecs(dir, repoPath);
+  const cases: EvalCase[] = [];
+  for (const spec of specs) {
+    const runTest = hiddenTest(realHiddenTestSpec(spec, repoPath));
     const result: EvalCase = {
       name: spec.name,
       goal: spec.goal,
@@ -151,7 +187,8 @@ export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
         if (disallowed.length > 0) {
           return { passed: false, reason: `changed paths outside allowPaths: ${disallowed.join(", ")}` };
         }
-        if (await runTest(ctx)) return { passed: true };
+        const verdict = readVerdict(await runTest(ctx));
+        if (verdict.passed) return { passed: true };
         // Distinguish "never touched the repo" from "touched it and the test
         // still fails": the first is an abdication, the second a wrong fix.
         return {
@@ -159,7 +196,8 @@ export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
           reason:
             changed.length === 0
               ? `no changes in the workspace; hidden test ${spec.testFile} still fails`
-              : `hidden test failed: ${spec.testFile}`,
+              : (verdict.reason ?? `hidden test failed: ${spec.testFile}`),
+          ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}),
         };
       },
     };

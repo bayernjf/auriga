@@ -40,9 +40,10 @@ describe("real eval set loader", () => {
   });
 
   it("rejects malformed case specs", () => {
-    const base = { name: "x", goal: "do it", baseCommit: "HEAD", testFile: "tests/a.test.ts", timeoutSec: 10, allowPaths: ["src/a.ts"] };
+    const base = { name: "x", goal: "do it", baseCommit: "HEAD", goldenCommit: "HEAD", testFile: "tests/a.test.ts", timeoutSec: 10, allowPaths: ["src/a.ts"] };
     expect(parseRealCase(base, "case").name).toBe("x");
     expect(() => parseRealCase({ ...base, name: "" }, "case")).toThrow(/name/);
+    expect(() => parseRealCase({ ...base, goldenCommit: "" }, "case")).toThrow(/goldenCommit/);
     expect(() => parseRealCase({ ...base, testFile: "../etc/passwd" }, "case")).toThrow(/testFile/);
     expect(() => parseRealCase({ ...base, timeoutSec: 0 }, "case")).toThrow(/timeoutSec/);
     expect(() => parseRealCase({ ...base, allowPaths: [] }, "case")).toThrow(/allowPaths/);
@@ -55,6 +56,7 @@ describe("real eval set loader", () => {
       name: "x",
       goal: "do it",
       baseCommit: "0000000000000000000000000000000000000000",
+      goldenCommit: "HEAD",
       testFile: "tests/zip-guards.test.ts",
       timeoutSec: 10,
       allowPaths: ["src/a.ts"],
@@ -63,6 +65,9 @@ describe("real eval set loader", () => {
     mkdirSync(caseDir);
     writeFileSync(join(caseDir, "case.json"), JSON.stringify(spec), "utf8");
     expect(() => loadRealEvalSet(dir, process.cwd())).toThrow(/baseCommit/);
+
+    writeFileSync(join(caseDir, "case.json"), JSON.stringify({ ...spec, goldenCommit: "0000000000000000000000000000000000000000", baseCommit: "HEAD" }), "utf8");
+    expect(() => loadRealEvalSet(dir, process.cwd())).toThrow(/goldenCommit/);
 
     writeFileSync(join(caseDir, "case.json"), JSON.stringify({ ...spec, baseCommit: "HEAD", testFile: "tests/no-such.test.ts" }), "utf8");
     expect(() => loadRealEvalSet(dir, process.cwd())).toThrow(/testFile/);
@@ -131,6 +136,7 @@ describe("real case failure classification", () => {
         name: "x",
         goal: "fix the bug",
         baseCommit: "HEAD",
+        goldenCommit: "HEAD",
         testFile: "tests/x.test.ts",
         timeoutSec: 10,
         allowPaths: ["src/a.ts"],
@@ -176,6 +182,8 @@ describe("real case failure classification", () => {
     // binary, so the grader's own test run cannot succeed.
     const ws = clone();
     writeFileSync(join(ws, "src", "a.ts"), "export const a = 2;\n", "utf8");
-    expect(await c!.check(ctx(ws))).toEqual({ passed: false, reason: "hidden test failed: tests/x.test.ts" });
+    const failed = await c!.check(ctx(ws));
+    expect(failed).toMatchObject({ passed: false, reason: "hidden test failed: tests/x.test.ts" });
+    expect((failed as { detail?: string }).detail).toBeTruthy();
   });
 });

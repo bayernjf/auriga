@@ -266,6 +266,7 @@ function sampleFields(s: EvalSample): Record<string, unknown> {
     attempts: s.attempts,
     timedOut: s.timedOut,
     ...(s.usage !== undefined ? { usage: s.usage } : {}),
+    ...(s.detail !== undefined ? { detail: s.detail } : {}),
     ...(s.lastOutput !== undefined ? { lastOutput: s.lastOutput } : {}),
   };
 }
@@ -362,6 +363,7 @@ function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
     attempts: typeof r.attempts === "number" && r.attempts >= 1 ? Math.floor(r.attempts) : 1,
     timedOut: r.timedOut === true,
     ...(typeof r.reason === "string" ? { reason: r.reason } : {}),
+    ...(typeof r.detail === "string" ? { detail: r.detail } : {}),
     ...(typeof r.lastOutput === "string" ? { lastOutput: r.lastOutput } : {}),
     ...(usage !== undefined ? { usage } : {}),
   };
