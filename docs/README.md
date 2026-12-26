@@ -69,6 +69,7 @@
 | [`iteration/2026-12-25-http-fetch-network-policy.md`](iteration/2026-12-25-http-fetch-network-policy.md) | http_fetch 网络策略：遵守执行后端 `available` / `network` 能力，禁网或后端不可用时 fail closed，覆盖 AU-91 遗留缺口 |
 | [`iteration/2026-12-26-au-98.md`](iteration/2026-12-26-au-98.md) | AU-98 real eval 判分可信度：`goldenCommit` 与六例 golden PASS 门禁、隐藏测试改读 golden 版本、历史 worktree 旧包名兼容链接、隐藏测试失败 detail 诊断与限制 |
 | [`iteration/2026-12-26-au-99.md`](iteration/2026-12-26-au-99.md) | AU-99 repo eval 隔离快照与 credential goal 收口：`git archive` 单提交快照替代共享 `.git` worktree、`credential-paths` 限制修改范围、残留宿主路径说明 |
+| [`iteration/2026-12-26-au-100.md`](iteration/2026-12-26-au-100.md) | AU-100 eval 工作区依赖物化与子进程环境清理：`node_modules` 复制替代宿主软链、旧包别名真实复制、eval 子进程 cwd 与 env 去除宿主路径 |
 
 ## 子目录
 
@@ -76,7 +77,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 44 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 45 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

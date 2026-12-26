@@ -38,10 +38,15 @@ All notable changes to this project are documented here. The format follows
 - Real eval hidden tests now read the test file as of each case's
   `goldenCommit` instead of HEAD, so tests added by later features no longer
   grade older fixes (caught by the golden gate for `credential-paths` and
-  `usage-gaps`). Eval worktrees materialise `node_modules` as per-entry
-  symlinks and alias the legacy `@model-hub/model-kit` specifier to the
-  installed `@bayjf/model-kit` package for older base commits without
-  mutating the host repository (AU-98).
+  `usage-gaps`). Eval workspaces alias the legacy `@model-hub/model-kit`
+  specifier to the installed `@bayjf/model-kit` package for older base
+  commits without mutating the host repository (AU-98).
+- Eval workspaces now copy dependency directories instead of symlinking
+  entries back to the host checkout, and the legacy model-kit alias is a real
+  copy, so no workspace symlink exposes the host path or shares writable
+  files. Eval children spawn with the workspace as cwd and a sanitized
+  environment with host-repository paths removed from PWD/OLDPWD/INIT_CWD,
+  npm metadata, and PATH (AU-100).
 - Explicit `--eval-timeout` now overrides per-case timeouts, including
   `case.json` `timeoutSec` in real eval sets, across `--eval`, `--improve`,
   and `regression`; omitting the flag preserves the existing per-case timeout
