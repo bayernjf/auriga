@@ -357,13 +357,14 @@ export class OpenAIAdapter implements ModelAdapter {
   }
 
   /**
-   * Whether one more attempt is allowed. 429 keeps its old five-attempt budget;
-   * other transient failures get three; caller aborts never retry.
+   * Whether one more attempt is allowed. 429 gets six attempts (about 60s of
+   * backoff without Retry-After); other transient failures get three; caller
+   * aborts never retry.
    */
   private shouldRetry(error: unknown, attempts: number, signal?: AbortSignal): boolean {
     if (signal?.aborted) return false;
     if (!isRetryableFailure(error)) return false;
-    const maxAttempts = Math.min(maxAttemptsFor(error), 5);
+    const maxAttempts = Math.min(maxAttemptsFor(error), 6);
     return attempts + 1 < maxAttempts;
   }
 

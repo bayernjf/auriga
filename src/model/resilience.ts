@@ -256,7 +256,11 @@ export function retryDelayMs(error: unknown, attempt: number): number {
   return Math.min(250 * 2 ** attempt, 5_000);
 }
 
-/** Total attempts (first try included). 429 preserves the old budget of 5. */
+/**
+ * Total attempts (first try included). 429 gets six attempts: without
+ * Retry-After the backoff is 2s+4s+8s+16s+30s = 60s, enough to cross the
+ * observed free-tier one-minute window; other transient failures get three.
+ */
 export function maxAttemptsFor(error: unknown): number {
-  return classifyModelFailure(error).kind === "rate_limit" ? 5 : 3;
+  return classifyModelFailure(error).kind === "rate_limit" ? 6 : 3;
 }
