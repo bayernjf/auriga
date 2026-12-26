@@ -1,0 +1,251 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import { once } from "node:events";
+import { McpClient } from "../src/mcp/client.js";
+import { StreamableHttpMcpTransport } from "../src/mcp/http.js";
+import { loadMcpServer } from "../src/mcp/load.js";
+import { MapToolRegistry } from "../src/tools/registry.js";
+import { MapPluginHost } from "../src/plugin/host.js";
+
+interface RequestSeen {
+  headers: Record<string, string | string[] | undefined>;
+  body: unknown;
+}
+
+interface ServerHandle {
+  url: string;
+  seen: RequestSeen[];
+  close: () => Promise<void>;
+}
+
+async function startServer(opts: {
+  sse?: boolean;
+  crlf?: boolean;
+  sessionId?: string;
+  protocolVersion?: string;
+  omitProtocolVersion?: boolean;
+  omitCapabilities?: boolean;
+  failStatus?: number;
+} = {}): Promise<ServerHandle> {
+  const seen: RequestSeen[] = [];
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      const message = body ? (JSON.parse(body) as { id?: number | null; method?: string; params?: unknown }) : {};
+      seen.push({ headers: req.headers as Record<string, string | string[] | undefined>, body: message });
+
+      const reply = (id: number, result: unknown): void => {
+        const payload = { jsonrpc: "2.0", id, result };
+        if (opts.sse) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            ...(opts.sessionId ? { "mcp-session-id": opts.sessionId } : {}),
+          });
+          const sep = opts.crlf ? "\r\n" : "\n";
+          res.end(`data: ${JSON.stringify(payload)}${sep}${sep}`);
+        } else {
+          res.writeHead(200, {
+            "content-type": "application/json",
+            ...(opts.sessionId ? { "mcp-session-id": opts.sessionId } : {}),
+          });
+          res.end(JSON.stringify(payload));
+        }
+      };
+
+      const respond = (method: string, id: number): void => {
+        if (opts.failStatus !== undefined) {
+          res.writeHead(opts.failStatus, { "content-type": "text/plain" });
+          res.end("boom");
+          return;
+        }
+        switch (method) {
+          case "initialize": {
+            const result: Record<string, unknown> = {
+              ...(opts.omitProtocolVersion ? {} : { protocolVersion: opts.protocolVersion ?? "2024-11-05" }),
+              capabilities: opts.omitCapabilities ? {} : { resources: {}, prompts: {} },
+              serverInfo: { name: "web", version: "1.0.0" },
+            };
+            reply(id, result);
+            return;
+          }
+          case "tools/list":
+            reply(id, {
+              tools: [
+                { name: "echo", description: "echo", inputSchema: { type: "object", properties: {} } },
+              ],
+            });
+            return;
+          case "tools/call":
+            reply(id, { content: [{ type: "text", text: "ok" }] });
+            return;
+          case "resources/list":
+            reply(id, { resources: [{ uri: "file:///r", name: "r" }] });
+            return;
+          case "resources/read":
+            reply(id, { contents: [{ uri: "file:///r", text: "body" }] });
+            return;
+          case "prompts/list":
+            reply(id, { prompts: [{ name: "p", description: "pd" }] });
+            return;
+          case "prompts/get":
+            reply(id, { messages: [{ role: "user", content: { type: "text", text: "rendered" } }] });
+            return;
+          default:
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: `no such method ${method}` } }));
+        }
+      };
+
+      if (message.id === undefined || message.id === null) {
+        // notification (e.g. notifications/initialized): 202 with no body.
+        res.writeHead(202, { "content-type": "application/json" });
+        res.end();
+        return;
+      }
+      respond(message.method ?? "", message.id);
+    });
+  });
+
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${String(port)}/mcp`,
+    seen,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+let handle: ServerHandle | undefined;
+
+afterEach(async () => {
+  await handle?.close();
+  handle = undefined;
+});
+
+describe("StreamableHttpMcpTransport", () => {
+  it("speaks initialize/tools/resources/prompts over a JSON endpoint", async () => {
+    handle = await startServer();
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      const init = await client.connect();
+      expect(init.serverInfo.name).toBe("web");
+      expect(init.protocolVersion).toBe("2024-11-05");
+
+      const tools = await client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["echo"]);
+
+      const call = await client.callTool("echo", {});
+      expect(call.content[0]?.text).toBe("ok");
+
+      const resources = await client.listResources();
+      expect(resources[0]?.uri).toBe("file:///r");
+
+      const contents = await client.readResource("file:///r");
+      expect(contents[0]?.text).toBe("body");
+
+      const prompts = await client.listPrompts();
+      expect(prompts[0]?.name).toBe("p");
+
+      const rendered = await client.getPrompt("p");
+      expect((rendered.messages[0]?.content as { text?: string } | undefined)?.text).toBe("rendered");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("parses a streamable HTTP (SSE) response", async () => {
+    handle = await startServer({ sse: true });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      const init = await client.connect();
+      expect(init.serverInfo.name).toBe("web");
+      const tools = await client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["echo"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("parses CRLF-delimited SSE events", async () => {
+    handle = await startServer({ sse: true, crlf: true });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      const init = await client.connect();
+      expect(init.serverInfo.name).toBe("web");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("replays the Mcp-Session-Id header on subsequent requests", async () => {
+    handle = await startServer({ sessionId: "sess-123" });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await client.connect();
+      await client.listTools();
+      const second = handle.seen.find((s) => (s.body as { method?: string })?.method === "tools/list");
+      expect(second?.headers["mcp-session-id"]).toBe("sess-123");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses an unsupported protocol version", async () => {
+    handle = await startServer({ protocolVersion: "2099-01-01" });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await expect(client.connect()).rejects.toThrow(/speaks protocol version "2099-01-01"/);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rejects a non-2xx response with the status", async () => {
+    handle = await startServer({ failStatus: 503 });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await expect(client.connect()).rejects.toThrow(/status 503/);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe("loadMcpServer over Streamable HTTP", () => {
+  it("registers tools, resources and prompts from an HTTP server", async () => {
+    handle = await startServer();
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, { name: "web", url: handle.url });
+    try {
+      expect(loaded.serverInfo.name).toBe("web");
+      expect(loaded.toolCount).toBe(5); // 1 tool + 2 resource tools + 2 prompt tools
+      expect(registry.get("mcp__web__echo")).toBeDefined();
+      expect(registry.get("mcp__web__list_resources")).toBeDefined();
+      expect(registry.get("mcp__web__get_prompt")).toBeDefined();
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("keeps a header value out of the error when the server fails", async () => {
+    handle = await startServer({ failStatus: 500 });
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const failure = await loadMcpServer(host, {
+      name: "web",
+      url: handle.url,
+      headers: { Authorization: "Bearer super-secret-header-value" },
+    }).then(
+      () => undefined,
+      (err: unknown) => err as Error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure?.message).toMatch(/status 500/);
+    expect(failure?.message).not.toContain("super-secret-header-value");
+  });
+});

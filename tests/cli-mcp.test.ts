@@ -23,7 +23,7 @@ describe("--mcp-config", () => {
   it("exits 2 when a config names a transport auriga cannot speak", async () => {
     const dir = makeDir();
     const config = join(dir, "mcp.json");
-    writeFileSync(config, JSON.stringify({ mcpServers: { fs: { type: "http", url: "https://x" } } }));
+    writeFileSync(config, JSON.stringify({ mcpServers: { fs: { type: "sse", url: "https://x" } } }));
 
     const result = await runCli(
       ["-p", "--mock", "--mcp-config", config, "goal"],
@@ -31,7 +31,7 @@ describe("--mcp-config", () => {
       dir,
     );
     expect(result.code).toBe(2);
-    expect(result.stderr).toContain("only stdio MCP servers are supported");
+    expect(result.stderr).toContain('unsupported type "sse"');
   });
 
   it("exits 2 when a config file cannot be read", async () => {

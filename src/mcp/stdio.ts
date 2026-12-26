@@ -2,13 +2,15 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { JsonRpcId, McpIncoming, McpRequest } from "./types.js";
 
 /**
- * Transport abstraction over which an McpClient speaks JSON-RPC. M1 supports
- * stdio only; HTTP/SSE transports are deferred.
+ * Transport abstraction over which an McpClient speaks JSON-RPC. stdio is the
+ * M1 transport; Streamable HTTP is implemented in http.ts. A transport's
+ * `notify` may be fire-and-forget (stdio) or async (HTTP), so the client awaits
+ * it either way.
  */
 export interface McpTransport {
   start(): Promise<void>;
   request(method: string, params?: unknown): Promise<unknown>;
-  notify(method: string, params?: unknown): void;
+  notify(method: string, params?: unknown): void | Promise<void>;
   close(): Promise<void>;
 }
 
