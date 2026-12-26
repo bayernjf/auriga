@@ -75,6 +75,11 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();
   });
 
+  it("parses --pipeline-rollback and requires a value", () => {
+    expect(parseArgs(["--pipeline-file", "p.json", "--pipeline-rollback", "2"]).pipelineRollback).toBe("2");
+    expect(parseArgs(["--pipeline-rollback"]).usageError).toContain("--pipeline-rollback requires a value");
+  });
+
   it("parses --improve-proposal and rejects unknown generators", () => {
     expect(parseArgs(["--improve-proposal", "strategy", "--improve"]).improveProposal).toBe("strategy");
     expect(parseArgs(["--improve-proposal", "prompt", "--improve"]).improveProposal).toBe("prompt");

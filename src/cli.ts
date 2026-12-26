@@ -182,6 +182,7 @@ Context and improvement:
   --improve-pipeline <path> Custom improvement pipeline JS module (default export object/factory)
   --pipeline-file <path>   Versioned pipeline selection JSON (default: .auriga/pipeline.json)
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
+  --pipeline-rollback <v>  Restore --pipeline-file to an earlier version (saves as a new version)
   --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
   --improve-budget-turns <n>   Max turns in one run (default: 50)
   --improve-budget-time <ms>   Max accumulated wall clock per side (default: 300000)
@@ -1454,6 +1455,52 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
   process.stdout.write(`[strategy-rollback] restored ${path} to v${version} as v${restored}\n`);
 }
 
+/** `--pipeline-rollback <version>`: restore the pipeline selection file to an earlier version. */
+async function runPipelineRollbackCommand(args: CliArgs): Promise<void> {
+  const path = args.pipelineFile;
+  if (!existsSync(path)) {
+    process.stderr.write(`[pipeline-rollback] pipeline file not found: ${path}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const version = Number(args.pipelineRollback);
+  if (!Number.isInteger(version) || version < 1) {
+    process.stderr.write(`--pipeline-rollback requires a positive integer version (got "${args.pipelineRollback}")\n`);
+    process.exitCode = 2;
+    return;
+  }
+  let pipeline;
+  try {
+    pipeline = loadPipelineFile(path);
+  } catch (err) {
+    process.stderr.write(`[pipeline-rollback] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const target = pipeline.history().find((v) => v.version === version);
+  if (!target) {
+    process.stderr.write(`[pipeline-rollback] version ${version} not found in ${path}\n`);
+    process.stderr.write(
+      "Available versions:\n" +
+        pipeline
+          .history()
+          .map(
+            (v) =>
+              `  v${v.version} (${v.appliedAt})${v.proposalId ? ` proposal=${v.proposalId}` : ""} ${v.modulePath ?? "(built-in)"}`,
+          )
+          .join("\n") +
+        "\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const restored = pipeline.rollback(version);
+  savePipelineFile(path, pipeline);
+  process.stdout.write(
+    `[pipeline-rollback] restored ${path} to v${version} as v${restored} (${target.modulePath ?? "built-in"})\n`,
+  );
+}
+
 /**
  * Run an eval set end to end. Each case runs as a child `auriga -p` process in
  * its own workspace, so a per-case timeout can actually kill the run.
@@ -1925,6 +1972,10 @@ async function main(): Promise<void> {
   }
   if (args.strategyRollback !== undefined) {
     await runStrategyRollbackCommand(args);
+    return;
+  }
+  if (args.pipelineRollback !== undefined) {
+    await runPipelineRollbackCommand(args);
     return;
   }
   // With nothing to do, a terminal is a session waiting for its first goal;

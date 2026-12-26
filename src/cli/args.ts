@@ -108,6 +108,8 @@ export interface CliArgs {
   memoryRollback?: string;
   /** `--strategy-rollback <version>`: restore a strategy file to an earlier version. */
   strategyRollback?: string;
+  /** `--pipeline-rollback <version>`: restore the pipeline selection file to an earlier version. */
+  pipelineRollback?: string;
   /** `--improve-budget-runs`: max eval runs per A/B side (default 20). */
   improveBudgetRuns?: number;
   /** `--improve-budget-turns`: max turns in a single run (default 50). */
@@ -167,6 +169,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--improve-pipeline",
   "--pipeline-file",
   "--strategy-rollback",
+  "--pipeline-rollback",
   "--improve-budget-runs",
   "--improve-budget-turns",
   "--improve-budget-time",
@@ -287,6 +290,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let apply: string | undefined;
   let memoryRollback: string | undefined;
   let strategyRollback: string | undefined;
+  let pipelineRollback: string | undefined;
   let improveProposal: "prompt" | "strategy" | undefined;
   let improvePipeline: string | undefined;
   let improveBudgetRuns: number | undefined;
@@ -383,6 +387,11 @@ export function parseArgs(argv: string[]): CliArgs {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--strategy-rollback requires a value: a strategy version number";
       else strategyRollback = value;
+    }
+    else if (a === "--pipeline-rollback") {
+      const value = optionArgv[++i];
+      if (value === undefined) usageError ??= "--pipeline-rollback requires a value: a pipeline version number";
+      else pipelineRollback = value;
     }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--repo-map") repoMap ??= {};
@@ -539,6 +548,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (improveProposal !== undefined) args.improveProposal = improveProposal;
   if (improvePipeline !== undefined) args.improvePipeline = improvePipeline;
   if (strategyRollback !== undefined) args.strategyRollback = strategyRollback;
+  if (pipelineRollback !== undefined) args.pipelineRollback = pipelineRollback;
   if (improveBudgetRuns !== undefined) args.improveBudgetRuns = improveBudgetRuns;
   if (improveBudgetTurns !== undefined) args.improveBudgetTurns = improveBudgetTurns;
   if (improveBudgetTime !== undefined) args.improveBudgetTime = improveBudgetTime;

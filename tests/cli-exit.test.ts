@@ -115,4 +115,60 @@ describe("exit codes", () => {
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("requires --strategy");
   }, 60_000);
+
+  it("rolls a pipeline selection file back to an earlier version", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const path = join(tempDir(), "pipeline.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        versions: [
+          { version: 1, appliedAt: "2026-01-01T00:00:00.000Z" },
+          { version: 2, modulePath: "./flows/a.mjs", proposalId: "p-1", appliedAt: "2026-01-02T00:00:00.000Z" },
+        ],
+      }),
+      "utf8",
+    );
+    const res = await runCli(["--pipeline-file", path, "--pipeline-rollback", "1"], isolatedEnv(home), ws);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("restored");
+    expect(res.stdout).toContain("(built-in)");
+    const after = JSON.parse(readFileSync(path, "utf8"));
+    expect(after.versions).toHaveLength(3);
+    expect(after.versions[2].modulePath).toBeUndefined();
+  }, 60_000);
+
+  it("exits 1 and lists versions when the pipeline version is unknown", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const path = join(tempDir(), "pipeline.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ versions: [{ version: 1, appliedAt: "2026-01-01T00:00:00.000Z" }] }),
+      "utf8",
+    );
+    const res = await runCli(["--pipeline-file", path, "--pipeline-rollback", "9"], isolatedEnv(home), ws);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("version 9 not found");
+    expect(res.stderr).toContain("(built-in)");
+  }, 60_000);
+
+  it("exits 2 when --pipeline-rollback is not a positive integer", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const path = join(tempDir(), "pipeline.json");
+    writeFileSync(path, JSON.stringify({ versions: [{ version: 1, appliedAt: "2026-01-01T00:00:00.000Z" }] }), "utf8");
+    const res = await runCli(["--pipeline-file", path, "--pipeline-rollback", "zero"], isolatedEnv(home), ws);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("positive integer version");
+  }, 60_000);
+
+  it("exits 1 when the pipeline file does not exist", async () => {
+    const home = tempDir();
+    const ws = tempDir();
+    const res = await runCli(["--pipeline-file", join(tempDir(), "missing.json"), "--pipeline-rollback", "1"], isolatedEnv(home), ws);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("pipeline file not found");
+  }, 60_000);
 });
