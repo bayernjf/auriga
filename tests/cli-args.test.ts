@@ -82,6 +82,11 @@ describe("parseArgs", () => {
     expect(parseArgs(["--improve-proposal"]).usageError).toContain("improve-proposal");
   });
 
+  it("parses --improve-pipeline and requires a module path", () => {
+    expect(parseArgs(["--improve-pipeline", "./p.mjs", "--improve"]).improvePipeline).toBe("./p.mjs");
+    expect(parseArgs(["--improve-pipeline"]).usageError).toContain("--improve-pipeline requires a value");
+  });
+
   it("parses the --improve-budget-* flags", () => {
     const args = parseArgs([
       "--improve",

@@ -37,7 +37,8 @@ import { loadStrategyFile, saveStrategyFile } from "./improvement/strategy-store
 import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
-import type { ImprovementSuiteOptions } from "./improvement/pipeline.js";
+import type { ImprovementPipeline, ImprovementSuiteOptions } from "./improvement/pipeline.js";
+import { loadImprovementPipeline } from "./improvement/pipeline-loader.js";
 import { buildEvalRun, evalBackendChoice, evalRunSettings, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
 import { SkillCatalog } from "./skill/catalog.js";
 import { renderSkillInvocation } from "./skill/invoke.js";
@@ -177,6 +178,7 @@ Context and improvement:
   --eval-set <path>        Eval cases for --improve (JSON set or real-eval directory)
   --strategy <path>        Strategy JSON for --improve
   --improve-proposal <kind> Proposal generator for --improve: prompt | strategy (default: prompt)
+  --improve-pipeline <path> Custom improvement pipeline JS module (default export object/factory)
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
   --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
   --improve-budget-turns <n>   Max turns in one run (default: 50)
@@ -1116,6 +1118,16 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   // refuse before the first model call instead. Checked after the budget
   // review: a plan that cannot fit is worth reporting even without a terminal.
   const prompt = loadPromptFile(args.promptFile);
+  let customPipeline: ImprovementPipeline | undefined;
+  if (args.improvePipeline !== undefined) {
+    try {
+      customPipeline = await loadImprovementPipeline(args.improvePipeline, args.cwd ?? process.cwd());
+    } catch (err) {
+      process.stderr.write(`[improve] ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  }
   // A real-eval directory needs the repo it checks out from; a JSON set does not.
   const isRealDir = args.evalSet !== undefined && existsSync(args.evalSet) && statSync(args.evalSet).isDirectory();
   const cases = args.evalSet === undefined
@@ -1240,6 +1252,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       reviewer: interactiveReviewer(ask),
       budget,
       suite,
+      ...(customPipeline !== undefined ? { pipeline: customPipeline } : {}),
     });
 
     if (!result.failure.failed) {

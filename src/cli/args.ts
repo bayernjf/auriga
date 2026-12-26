@@ -56,6 +56,8 @@ export interface CliArgs {
   strategy?: string;
   /** `--improve-proposal`: which generator --improve uses (default prompt). */
   improveProposal?: "prompt" | "strategy";
+  /** `--improve-pipeline <path>`: custom JS module implementing ImprovementPipeline. */
+  improvePipeline?: string;
   compress?: number;
   /** Opt-in repository symbol map; budget is enforced by the assembler. */
   repoMap?: RepoMapOptions;
@@ -160,6 +162,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-memory-ab",
   "--strategy",
   "--improve-proposal",
+  "--improve-pipeline",
   "--strategy-rollback",
   "--improve-budget-runs",
   "--improve-budget-turns",
@@ -281,6 +284,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let memoryRollback: string | undefined;
   let strategyRollback: string | undefined;
   let improveProposal: "prompt" | "strategy" | undefined;
+  let improvePipeline: string | undefined;
   let improveBudgetRuns: number | undefined;
   let improveBudgetTurns: number | undefined;
   let improveBudgetTime: number | undefined;
@@ -352,6 +356,11 @@ export function parseArgs(argv: string[]): CliArgs {
       const value = optionArgv[++i];
       if (value === "prompt" || value === "strategy") improveProposal = value;
       else usageError ??= `--improve-proposal: expected prompt | strategy${value !== undefined ? `, got "${value}"` : ""}`;
+    }
+    else if (a === "--improve-pipeline") {
+      const value = optionArgv[++i];
+      if (value === undefined || value.length === 0) usageError ??= "--improve-pipeline requires a value: a JS module path";
+      else improvePipeline = value;
     }
     else if (a === "--improve-budget-runs" || a === "--improve-budget-turns" || a === "--improve-budget-time" || a === "--improve-budget-tokens") {
       // A budget flag that is silently ignored would weaken the hard stop, so a
@@ -523,6 +532,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalHistory !== undefined) args.evalHistory = evalHistory;
   if (strategy !== undefined) args.strategy = strategy;
   if (improveProposal !== undefined) args.improveProposal = improveProposal;
+  if (improvePipeline !== undefined) args.improvePipeline = improvePipeline;
   if (strategyRollback !== undefined) args.strategyRollback = strategyRollback;
   if (improveBudgetRuns !== undefined) args.improveBudgetRuns = improveBudgetRuns;
   if (improveBudgetTurns !== undefined) args.improveBudgetTurns = improveBudgetTurns;
