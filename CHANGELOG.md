@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- CI now installs `bubblewrap` on `ubuntu-latest` and asserts it is available,
+  so Linux workspace/read-isolation sandbox and hidden-test grading tests run
+  in the Node 22/24 matrix instead of skipping (AU-108).
 - Linux workspace sandbox via bubblewrap (AU-107): `--backend sandbox` /
   `--sandbox workspace` and `--sandbox-read-isolation` now work on Linux when
   `bwrap` is installed (read-only root plus private tmpfs `/tmp` in default
