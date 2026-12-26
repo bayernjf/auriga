@@ -35,8 +35,8 @@ long-term goal of an auditable self-improvement loop.
   default-deny host reads for eval shells with a narrow runtime/workspace
   allowlist, trusted dependency refresh before hidden-test grading, sandboxed
   hidden-test grading with a synthetic HOME and loopback-only network,
-  Linux bubblewrap workspace/read-isolation sandboxes, and
-  eval-spec removal from repo snapshots) are
+  Linux bubblewrap workspace/read-isolation sandboxes, CI-enforced bubblewrap
+  sandbox tests on ubuntu-latest, and eval-spec removal from repo snapshots) are
   recorded under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 

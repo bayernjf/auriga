@@ -235,6 +235,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 
 **实现注记（2026-12-26，AU-107）**：新增 Linux `bubblewrap (bwrap)` 沙箱：`--backend sandbox` / `--sandbox workspace` 默认 `--ro-bind / /` + 私有 `--tmpfs /tmp`/`--tmpfs /var/tmp` + 工作区/`~/.auriga`/沙箱 HOME 读写绑定；`--sandbox-read-isolation` 从空 tmpfs 根只读绑定 `/usr`、`/bin`、`/sbin`、`/lib*`、`/etc`、Node 运行时与显式 readableDirs，读写绑定工作区与合成 HOME（宿主 HOME/全局 `/tmp` 不可见）；`allowNetwork` 用 `--share-net`，隐藏测试 loopback 预置 `ip/ifconfig lo up`，外部网络仍拒绝。`SandboxBackend`、`runHiddenTest`、eval/improve 在 Linux 有 bwrap 时自动同路径沙箱化，缺失时显式 sandbox fail closed。已在 Linux 容器（bubblewrap 0.8.0）实测全量与 golden 6/6。详见 `docs/iteration/2026-12-26-au-107.md`。
 
+**实现注记（2026-12-26，AU-108）**：GitHub Actions `ubuntu-latest` 在测试前安装 `bubblewrap` 并打印 `bwrap --version`；`tests/sandbox.test.ts` 新增 `CI sandbox availability`，在 `CI=true && linux` 断言 `sandboxAvailable("linux")` 为真，确保 Linux workspace/读隔离/隐藏测试沙箱集成测试在 Node 22/24 矩阵实际运行而非静默跳过（run 51948574099 全绿）。详见 `docs/iteration/2026-12-26-au-108.md`。
+
 **实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
 
 **实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。
