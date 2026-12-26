@@ -27,7 +27,7 @@ long-term goal of an auditable self-improvement loop.
   alias `agnes-flash` upstream is unreachable from this machine; the direct
   `agnes-3.0-flash` endpoint works but is slow/intermittent. See
   `docs/iteration/2026-12-25-real-eval-v080.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-116 (eval timeout
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-119 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
@@ -44,8 +44,12 @@ long-term goal of an auditable self-improvement loop.
   strategy proposals (`--improve-proposal strategy`), dynamic custom
   improvement pipelines (`--improve-pipeline`, plus versioned pipeline
   proposals persisted via `--pipeline-file` and rolled back with
-  `--pipeline-rollback`), and eval-spec removal from repo snapshots) are
-  recorded under `CHANGELOG.md` `[Unreleased]`.
+  `--pipeline-rollback`), eval-spec removal from repo snapshots, AU-117
+  synthetic-HOME cleanup retries, AU-118 sandbox loopback opt-in and 60-second
+  429 backoff, and AU-119 real-eval allowPaths scope prompts (real cases
+  append their exact allowed paths and a "do not modify tests or any other
+  files" scope note unless already stated)) are recorded under `CHANGELOG.md`
+  `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Real eval scope prompts (AU-119): real cases now append the exact
+  `allowPaths` list and a "do not modify tests or any other files" reminder to
+  the agent goal unless the case goal already states that scope; grading stays
+  unchanged.
 - Sandbox loopback opt-in (AU-118): `--sandbox-loopback` keeps external
   network denied while allowing localhost bind/inbound/outbound for local test
   servers; it requires the sandbox backend and is forwarded to eval/improve/

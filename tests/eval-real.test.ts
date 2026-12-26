@@ -9,6 +9,7 @@ import {
   loadRealEvalSet,
   parseRealCase,
   pathAllowed,
+  realCaseGoal,
 } from "../src/eval/real.js";
 
 const dirs: string[] = [];
@@ -36,7 +37,24 @@ describe("real eval set loader", () => {
       expect(c.repoRef).toMatch(/\^$/);
       expect(c.timeoutMs).toBe(180_000);
       expect(c.goal.length).toBeGreaterThan(20);
+      expect(c.goal).toMatch(/only modify|Only modify/);
+      expect(c.goal).toMatch(/test/i);
     }
+    const drain = cases.find((c) => c.name === "usage-drain");
+    expect(drain?.goal).toContain("Scope: only modify these paths: src/cli.ts, src/model/kit.ts.");
+    expect(drain?.goal).toContain("Do not modify tests or any other files.");
+  });
+
+  it("appends allowPaths scope only when the case goal does not already state it", () => {
+    expect(realCaseGoal({ goal: "Fix the bug.", allowPaths: ["src/a.ts", "src/b.ts"] })).toBe(
+      "Fix the bug.\n\nScope: only modify these paths: src/a.ts, src/b.ts. Do not modify tests or any other files.",
+    );
+    const scoped = "Fix it. Only modify src/a.ts; do not modify any test files or other files.";
+    expect(realCaseGoal({ goal: scoped, allowPaths: ["src/a.ts"] })).toBe(scoped);
+    // Incomplete existing mentions still get the exact allowPaths reminder.
+    expect(realCaseGoal({ goal: "Only modify src/a.ts.", allowPaths: ["src/a.ts"] })).toContain(
+      "Scope: only modify these paths: src/a.ts.",
+    );
   });
 
   it("rejects malformed case specs", () => {
