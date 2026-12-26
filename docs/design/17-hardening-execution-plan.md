@@ -219,6 +219,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 - CLI `--eval <path>`：`path` 是目录时走 `loadRealEvalSet`，并默认以 `--eval-repo` 或当前目录作为 git 仓库；`--eval-repo` 必填时可省略（默认 cwd）；帮助文本更新。
 - **实现注记（2026-12-24）**：harness 在 worktree 里软链 `node_modules`，`.gitignore` 的 `node_modules/` 不匹配软链，`git status --porcelain` 会报 `?? node_modules`；`changedPaths` 因此忽略未跟踪的软链（`tests/eval-real.test.ts` 固定）。
 
+**实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
+
 **实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。
 
 **验收与证据**：

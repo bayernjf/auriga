@@ -11,8 +11,8 @@
 ## 状态
 
 - 版本：`0.8.0`（本批发布：GitHub tag `v0.8.0`、GitHub Release 与 npm `@bayjf/auriga@0.8.0` 均已发布，npm `latest = 0.8.0`；`0.5.0` 仍仅 GitHub 侧发布，npm 未发布）。`0.8.0` 汇总 0.6.0–0.8.0 三批能力（AU-84～AU-91）：Plan mode 与 checkpoint、Repo map、编辑后 LSP diagnostics、Skill 2.0 能力包、会话 fork / search / verify、模型请求韧性与 fallback、Local/Sandbox 执行后端抽象。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
-- 验证：`npm run typecheck`、`npm test`（128 文件 / 1244 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
-- `dev` 未发布改动（等待下次发布）：AU-93～AU-98 已落地并写入 `CHANGELOG.md` 的 `[Unreleased]` 段——eval 超时显式覆盖、模型首响/流式空闲超时、fallback 独立端点与超时覆盖、`http_fetch` 遵守后端网络策略、real eval golden PASS 门禁与隐藏测试失败诊断。
+- 验证：`npm run typecheck`、`npm test`（128 文件 / 1245 项）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24。真实模型验证见 `docs/iteration/2026-12-25-release-v0.8.0.md`；v0.8.0 全量真实 eval 复测仍为 **0/6**（5/6 受 180 秒单例上限与上游延迟影响），见 `docs/iteration/2026-12-25-real-eval-v080.md`。
+- `dev` 未发布改动（等待下次发布）：AU-93～AU-99 已落地并写入 `CHANGELOG.md` 的 `[Unreleased]` 段——eval 超时显式覆盖、模型首响/流式空闲超时、fallback 独立端点与超时覆盖、`http_fetch` 遵守后端网络策略、real eval golden PASS 门禁与隐藏测试失败诊断、repo eval 隔离快照。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0；下一步是在模型端点稳定后复测真实 eval，并补 repo-map / LSP 真实任务 A/B 证据。
 - 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，但 npm 尚未发布（单独决定，不影响 `latest`）；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），并于 2026-12-26 发布到 npm（`@bayjf/auriga@0.8.0`，`latest = 0.8.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
@@ -250,7 +250,7 @@ auriga --eval evals/hard.json --eval-runs 5 --eval-out .auriga/baseline.json   #
 ```
 
 - `--eval-timeout <ms>` 显式覆盖所有用例的 wall-clock 上限（包括 `evals/real` 的 `case.json` 自带 `timeoutSec`）；不传时真实用例用自己的 `timeoutSec`，其他用例默认 600000ms。
-- 真实仓库集加 `--eval-repo . --eval-link node_modules`：每个用例在独立的 git worktree 里以子进程运行，超时会真的杀掉。
+- 真实仓库集加 `--eval-repo . --eval-link node_modules`：每个用例在独立的单提交 git 快照（无宿主 `.git` 历史）里以子进程运行，超时会真的杀掉。
 - eval / improve 的子进程默认 `--danger-level 3`：用例要在一次性 worktree 里跑测试，D1 会把 `run_shell` 全部拒掉；需要收紧时显式传 `--danger-level`。
 - `--eval-compare` 用的是 `--improve` 同一套成本判据。退出码只反映用例是否通过，成本回归不改变退出码，要看 `compare.judgement`。
 - 失败时先看报告里的 `reason` / `detail` / `lastOutput`：隐藏测试失败会在 `detail` 里带退出码/耗时与输出尾部；模型请求失败会带完整原因链、耗时与请求体积。`evals/real` 用例自带 `goldenCommit`，`npm test` 中的 golden 门禁会验证每个判分器对 golden 修复能稳定 PASS。用例的事件日志（`--log-dir`，缺省 `.auriga/eval-logs`）里每次模型调用都有一条带时间戳的 `model_call`。

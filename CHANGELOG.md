@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
   exit/signal or timeout reason and a bounded ANSI-stripped stdout/stderr tail;
   the field flows through `CheckResult`, runner results, samples and JSON eval
   reports alongside `reason`.
+- Repo-based eval workspaces now export an isolated one-commit snapshot with
+  `git archive` instead of a shared-object `git worktree`, so agents cannot
+  read later commits or hidden tests through the host repository's refs
+  (AU-99). The `credential-paths` goal now explicitly limits edits to its
+  three allowed source files and forbids changing tests.
 
 ### Changed
 
