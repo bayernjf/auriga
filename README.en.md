@@ -27,14 +27,15 @@ long-term goal of an auditable self-improvement loop.
   alias `agnes-flash` upstream is unreachable from this machine; the direct
   `agnes-3.0-flash` endpoint works but is slow/intermittent. See
   `docs/iteration/2026-12-25-real-eval-v080.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-106 (eval timeout
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-107 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
   materialised workspace dependencies, scrubbed child environments,
   default-deny host reads for eval shells with a narrow runtime/workspace
   allowlist, trusted dependency refresh before hidden-test grading, sandboxed
-  hidden-test grading with a synthetic HOME and loopback-only network, and
+  hidden-test grading with a synthetic HOME and loopback-only network,
+  Linux bubblewrap workspace/read-isolation sandboxes, and
   eval-spec removal from repo snapshots) are
   recorded under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
@@ -145,22 +146,25 @@ Security defaults:
 - Shell execution and writes outside the workspace require an explicit
   `--danger-level 3` or `--dangerously-skip-permissions`.
 - `auriga acp` starts at **D0** and asks the ACP client before D1+ tools.
-- D0–D3 are in-process gates. Optional `--backend sandbox` (macOS
-  `sandbox-exec`) confines shell writes to the workspace, denies child
-  network access by default (`--sandbox-network` re-enables it), and with
-  `--sandbox-read-isolation` denies host reads by default, allowing only the
-  workspace, synthetic HOME, Node runtime, system runtime dirs, present
-  Xcode/Homebrew/`/usr/local` toolchains and explicit readable dirs (host
-  home, global `/tmp`, `/Volumes`, `/Users/Shared` and other absolute host
-  paths stay unreadable). Eval/improve default to
-  sandbox + read isolation on supported platforms; explicit sandbox fails
-  closed on other platforms. `http_fetch` also honors the backend's `network` and
-  `available` capabilities, refusing denied/unavailable backends before opening
-  a socket. Do not run D3 on untrusted repositories or prompts.
+- D0–D3 are in-process gates. Optional `--backend sandbox` (`sandbox-exec`
+  on macOS, `bubblewrap` on Linux) confines shell writes to the workspace,
+  denies child network access by default (`--sandbox-network` re-enables it),
+  and with `--sandbox-read-isolation` denies host reads by default, allowing
+  only the workspace, synthetic HOME, Node runtime, system runtime dirs,
+  present Xcode/Homebrew/`/usr/local` toolchains (macOS) or `/usr`, `/bin`,
+  `/sbin`, `/lib*`, `/etc` and runtime dirs (Linux), and explicit readable
+  dirs (host home, global `/tmp`, `/Volumes`, `/Users/Shared` and other
+  absolute host paths stay unreadable; Linux uses a private tmpfs for
+  `/tmp`/`/var/tmp` in default mode). Eval/improve default to sandbox + read
+  isolation when a wrapper is available; explicit sandbox fails closed when
+  it is missing (eval falls back to local). `http_fetch` also honors the
+  backend's `network` and `available` capabilities, refusing denied/unavailable
+  backends before opening a socket. Do not run D3 on untrusted repositories
+  or prompts.
 
 Session history tools: `auriga sessions verify` checks log hash chains; `auriga sessions search <query...>` matches AND keywords and supports `--project`, `--since`, and `--failure` (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`), reporting `session:line`; `auriga sessions tree` shows the fork forest with integrity labels and the current branch; `auriga sessions fork <session> --at <line>` creates an independently hash-chained branch through that 1-based source line without modifying the original log. Resuming a fork keeps existing pending-effect semantics, so settled tool effects are never repeated.
 
-Execution backends: `--backend local|sandbox` selects the backend (default local; `--backend sandbox` is equivalent to `--sandbox workspace`, conflicting `--sandbox` combinations exit 2, and legacy `--sandbox <mode>` still works). `LocalBackend` owns shell/script execution, timeout, cancellation, bounded output and workspace file operations; `SandboxBackend` uses `sandbox-exec` on macOS for write/network isolation and filters credential-like environment variables; `--sandbox-read-isolation` also default-denies host reads, admitting only the workspace, synthetic HOME, Node runtime, system runtime dirs, present Xcode/Homebrew/`/usr/local` toolchains and explicit readable dirs. It fails closed on unsupported platforms. Built-in tools, `search_files`, document readers, `run_shell`, `run_skill_script` and loop verify all execute through the same backend; `query_sqlite` and skill scripts require a local-files backend, and eval/improve child runs forward `--backend`, and on platforms with `sandbox-exec` eval/improve default to sandbox + read isolation (explicit `--backend local` opts out).
+Execution backends: `--backend local|sandbox` selects the backend (default local; `--backend sandbox` is equivalent to `--sandbox workspace`, conflicting `--sandbox` combinations exit 2, and legacy `--sandbox <mode>` still works). `LocalBackend` owns shell/script execution, timeout, cancellation, bounded output and workspace file operations; `SandboxBackend` uses `sandbox-exec` on macOS or `bubblewrap` on Linux for write/network isolation and filters credential-like environment variables (Linux default mode mounts a read-only root with a private tmpfs `/tmp`/`/var/tmp` and binds only allowlisted dirs writable; read isolation starts from an empty root and binds system/runtime dirs, workspace, synthetic HOME and readable dirs); `--sandbox-read-isolation` also default-denies host reads, admitting only the workspace, synthetic HOME, Node runtime, system runtime dirs, present Xcode/Homebrew/`/usr/local` toolchains (macOS) or `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc` and runtime dirs (Linux), and explicit readable dirs. It fails closed when the wrapper is unavailable. Built-in tools, `search_files`, document readers, `run_shell`, `run_skill_script` and loop verify all execute through the same backend; `query_sqlite` and skill scripts require a local-files backend, and eval/improve child runs forward `--backend`, and when `sandbox-exec` or `bwrap` is available eval/improve default to sandbox + read isolation (explicit `--backend local` opts out).
 
 Session logs are stored under `~/.auriga/sessions/` and may contain source code.
 Model credentials are stored in plain text in `~/.auriga/model.json`. Auriga

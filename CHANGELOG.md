@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Linux workspace sandbox via bubblewrap (AU-107): `--backend sandbox` /
+  `--sandbox workspace` and `--sandbox-read-isolation` now work on Linux when
+  `bwrap` is installed (read-only root plus private tmpfs `/tmp` in default
+  mode; empty-root read isolation binding only runtime/system dirs, workspace,
+  synthetic HOME and readable dirs). Hidden-test grading and eval/improve use
+  the same wrapper on Linux when available; unsupported hosts fail closed.
 - Hidden-test grading now runs under the read-isolation sandbox on macOS
   (AU-106): a per-test synthetic HOME/TMPDIR, a minimal sanitized environment
   without host/model secrets, default-deny host reads and loopback-only
