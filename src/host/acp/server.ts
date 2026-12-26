@@ -427,19 +427,48 @@ function requireWorkspace(cwd: string): void {
 }
 
 /**
- * ACP stdio entries to specs. The four fields are required by the protocol, and
- * `env` arrives as an array of `{ name, value }` pairs, so it is folded into the
- * object the loader merges over the process environment (design §7.5).
+ * ACP MCP servers to loader specs. stdio entries carry the four required
+ * fields and fold `env` from `{name, value}` pairs into a map. Streamable HTTP
+ * entries (`type: "http"`) fold `headers` the same way; legacy SSE entries
+ * (`type: "sse"`) are rejected explicitly because auriga implements only the
+ * Streamable HTTP transport.
  */
-function mcpSpecsFrom(servers: readonly McpServer[] | undefined): McpServerSpec[] {
+export function mcpSpecsFrom(servers: readonly McpServer[] | undefined): McpServerSpec[] {
   return (servers ?? []).map((server) => {
-    if ("type" in server) {
+    const raw = server as McpServer & { type?: string; headers?: unknown };
+    if (raw.type === "http") {
+      const url = (server as { url?: unknown }).url;
+      if (typeof raw.name !== "string" || typeof url !== "string" || url.length === 0) {
+        throw RequestError.invalidParams(
+          { mcpServers: [String(raw.name)] },
+          "an HTTP MCP server needs a name and a url",
+        );
+      }
+      const headers = headerMap(raw.headers, raw.name);
+      return {
+        name: raw.name,
+        url,
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      };
+    }
+    if (raw.type === "sse") {
       throw RequestError.invalidParams(
-        { mcpServers: [server.name] },
-        `auriga connects stdio MCP servers only (got "${server.type}")`,
+        { mcpServers: [String(raw.name)] },
+        `auriga connects Streamable HTTP MCP servers (type "http"), not legacy SSE (got "${raw.type}")`,
       );
     }
-    const { name, command, args, env } = server;
+    if (raw.type !== undefined && raw.type !== "stdio") {
+      throw RequestError.invalidParams(
+        { mcpServers: [String(raw.name)] },
+        `auriga connects stdio and Streamable HTTP MCP servers only (got "${raw.type}")`,
+      );
+    }
+    const { name, command, args, env } = server as {
+      name?: unknown;
+      command?: unknown;
+      args?: unknown;
+      env?: unknown;
+    };
     if (typeof name !== "string" || typeof command !== "string" || !Array.isArray(args) || !Array.isArray(env)) {
       throw RequestError.invalidParams(
         { mcpServers: [String(name)] },
@@ -455,6 +484,28 @@ function mcpSpecsFrom(servers: readonly McpServer[] | undefined): McpServerSpec[
     }
     return { name, command, args: args.map((arg) => String(arg)), env: values };
   });
+}
+
+function headerMap(headers: unknown, serverName: string): Record<string, string> {
+  if (headers === undefined) return {};
+  if (!Array.isArray(headers)) {
+    throw RequestError.invalidParams(
+      { mcpServers: [serverName] },
+      "an HTTP MCP server needs headers as an array of {name, value}",
+    );
+  }
+  const values: Record<string, string> = {};
+  for (const item of headers) {
+    const header = item as { name?: unknown; value?: unknown } | undefined;
+    if (typeof header?.name !== "string" || typeof header?.value !== "string") {
+      throw RequestError.invalidParams(
+        { mcpServers: [serverName] },
+        "an MCP header entry needs a name and a value",
+      );
+    }
+    values[header.name] = header.value;
+  }
+  return values;
 }
 
 /** Baseline servers first, the request's own entries winning on the same name. */
