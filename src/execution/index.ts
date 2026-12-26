@@ -24,6 +24,7 @@ export function createExecutionBackend(options: CreateExecutionBackendOptions): 
     return new SandboxBackend({
       workspaceRoot: options.workspaceRoot,
       allowNetwork: options.sandbox?.allowNetwork ?? false,
+      ...(options.sandbox?.allowLoopbackNetwork === true ? { allowLoopbackNetwork: true } : {}),
       ...(options.sandbox?.isolateReads === true ? { isolateReads: true } : {}),
     });
   }
@@ -44,6 +45,7 @@ export function backendForContext(ctx: {
     return new SandboxBackend({
       workspaceRoot: ctx.cwd,
       allowNetwork: ctx.sandbox.allowNetwork,
+      ...(ctx.sandbox.allowLoopbackNetwork === true ? { allowLoopbackNetwork: true } : {}),
       ...(ctx.sandbox.isolateReads === true ? { isolateReads: true } : {}),
     });
   }

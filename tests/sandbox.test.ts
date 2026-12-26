@@ -198,15 +198,28 @@ describe("sandbox profile", () => {
   });
 
   it("parses --sandbox, --sandbox-network and --sandbox-read-isolation, rejecting bad modes", () => {
-    const args = parseArgs(["--sandbox", "workspace", "--sandbox-network", "--sandbox-read-isolation", "go"]);
+    const args = parseArgs([
+      "--sandbox",
+      "workspace",
+      "--sandbox-network",
+      "--sandbox-loopback",
+      "--sandbox-read-isolation",
+      "go",
+    ]);
     expect(args.sandbox).toBe("workspace");
     expect(args.sandboxNetwork).toBe(true);
+    expect(args.sandboxLoopback).toBe(true);
     expect(args.sandboxReadIsolation).toBe(true);
     const off = parseArgs(["--sandbox", "off", "go"]);
     expect(off.sandbox).toBe("off");
+    expect(off.sandboxLoopback).toBeUndefined();
     expect(off.sandboxReadIsolation).toBeUndefined();
     const bad = parseArgs(["--sandbox", "chroot", "go"]);
     expect(bad.usageError).toContain("--sandbox");
+    expect(parseArgs(["--sandbox-loopback", "go"]).usageError).toContain("requires the sandbox");
+    expect(parseArgs(["--backend", "local", "--sandbox-loopback", "go"]).usageError).toContain(
+      "requires the sandbox",
+    );
     expect(parseArgs(["--sandbox-read-isolation", "go"]).usageError).toContain("requires the sandbox");
     expect(parseArgs(["--backend", "local", "--sandbox-read-isolation", "go"]).usageError).toContain(
       "requires the sandbox",
@@ -249,6 +262,38 @@ describe("sandbox profile", () => {
     const allowStart = profile.indexOf("(allow file-read-data");
     expect(profile.slice(allowStart)).toContain('(subpath "/work/project")');
   });
+});
+
+describe.skipIf(!sandboxAvailable())("workspace sandbox loopback", () => {
+  it("allows localhost test servers only when allowLoopbackNetwork is set", async () => {
+    const cwd = makeDir("auriga-sandbox-loopback-");
+    const script =
+      "node -e \"const http=require('http');const s=http.createServer((q,r)=>r.end('ok'));s.listen(0,'127.0.0.1',()=>{const p=s.address().port;fetch('http://127.0.0.1:'+p).then(r=>r.text()).then(t=>{s.close();process.exit(t==='ok'?0:1)}).catch(()=>{s.close();process.exit(2)})})\"";
+    const denied = await runShellTool.execute(
+      { command: script },
+      { cwd, sandbox: { mode: "workspace", allowNetwork: false } },
+    );
+    expect(denied.ok).toBe(false);
+
+    const allowed = await runShellTool.execute(
+      { command: script },
+      { cwd, sandbox: { mode: "workspace", allowNetwork: false, allowLoopbackNetwork: true } },
+    );
+    expect(allowed.ok).toBe(true);
+  }, 60_000);
+
+  it("allows loopback through SandboxBackend while external network stays denied", async () => {
+    const cwd = makeDir("auriga-sandbox-loopback-backend-");
+    const backend = new SandboxBackend({
+      workspaceRoot: cwd,
+      allowNetwork: false,
+      allowLoopbackNetwork: true,
+    });
+    const script =
+      "node -e \"const http=require('http');const s=http.createServer((q,r)=>r.end('ok'));s.listen(0,'127.0.0.1',()=>{const p=s.address().port;fetch('http://127.0.0.1:'+p).then(r=>r.text()).then(t=>{s.close();process.exit(t==='ok'?0:1)}).catch(()=>{s.close();process.exit(2)})})\"";
+    const result = await backend.exec({ command: script });
+    expect(result.exitCode).toBe(0);
+  }, 60_000);
 });
 
 const macSandbox = process.platform === "darwin" && existsSync(SANDBOX_EXEC);

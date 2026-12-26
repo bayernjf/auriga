@@ -169,6 +169,7 @@ Context and improvement:
                            strict demands sandbox + read isolation and fails when no
                            wrapper is available)
   --sandbox-network        Allow network inside the sandbox (default: denied)
+  --sandbox-loopback       With network denied, allow localhost bind/inbound/outbound
   --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
@@ -1080,7 +1081,7 @@ function argsBackendKind(args: CliArgs): "local" | "sandbox" {
 function resolveEvalBackend(
   args: CliArgs,
   command: string,
-): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean } | null {
+): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean; sandboxLoopback?: boolean } | null {
   const { backend, sandboxReadIsolation, strictUnavailable, fallbackReason } = evalBackendChoice(args);
   if (strictUnavailable !== undefined) {
     process.stderr.write(`[${command}] ${strictUnavailable}\n`);
@@ -1092,6 +1093,7 @@ function resolveEvalBackend(
   }
   return {
     backend,
+    ...(backend === "sandbox" && args.sandboxLoopback === true ? { sandboxLoopback: true } : {}),
     ...(sandboxReadIsolation === true ? { sandboxReadIsolation: true } : {}),
   };
 }
@@ -1101,7 +1103,7 @@ function resolveEvalBackend(
 async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
   const choice = resolveEvalBackend(args, "improve");
   if (choice === null) return;
-  const { backend: backendKind, sandboxReadIsolation } = choice;
+  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback } = choice;
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -1219,6 +1221,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.noBudget ? { noBudget: true } : {}),
       backend: backendKind,
       ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
+      ...(sandboxLoopback ? { sandboxLoopback: true } : {}),
       ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
       // would resolve inside the case's workspace instead of here.
@@ -1508,7 +1511,7 @@ async function runPipelineRollbackCommand(args: CliArgs): Promise<void> {
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
   const choice = resolveEvalBackend(args, "eval");
   if (choice === null) return;
-  const { backend: backendKind, sandboxReadIsolation } = choice;
+  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback } = choice;
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1537,6 +1540,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.noBudget ? { noBudget: true } : {}),
     backend: backendKind,
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
+    ...(sandboxLoopback ? { sandboxLoopback: true } : {}),
     ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
   };
   const suite = {
@@ -1603,7 +1607,7 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
   const choice = resolveEvalBackend(args, "memory-ab");
   if (choice === null) return;
-  const { backend: backendKind, sandboxReadIsolation } = choice;
+  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback } = choice;
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1627,6 +1631,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(args.noBudget ? { noBudget: true } : {}),
     backend: backendKind,
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
+    ...(sandboxLoopback ? { sandboxLoopback: true } : {}),
     ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
   };
   try {
@@ -2126,6 +2131,7 @@ async function main(): Promise<void> {
           sandbox: {
             mode: "workspace" as const,
             allowNetwork: args.sandboxNetwork === true,
+            ...(args.sandboxLoopback === true ? { allowLoopbackNetwork: true } : {}),
             ...(args.sandboxReadIsolation || args.sandbox === "strict" ? { isolateReads: true } : {}),
           },
         }
