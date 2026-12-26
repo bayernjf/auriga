@@ -104,7 +104,9 @@ describe("real-repo workspace", () => {
     const git = (args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
     git(["init", "-q"]);
     mkdirSync(join(repo, "src"));
+    mkdirSync(join(repo, "evals", "real", "probe"), { recursive: true });
     writeFileSync(join(repo, "src", "base.ts"), "export const base = 1;\n", "utf8");
+    writeFileSync(join(repo, "evals", "real", "probe", "case.json"), '{"testFile":"tests/hidden.test.ts"}\n', "utf8");
     git(["add", "."]);
     execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base"], {
       stdio: "ignore",
@@ -138,6 +140,8 @@ describe("real-repo workspace", () => {
             seen.futureFile = existsSync(join(workspace, "future-secret.txt"));
             seen.hasFuture = hasFuture;
             seen.hasBase = existsSync(join(workspace, "src", "base.ts"));
+            seen.hasEvals = existsSync(join(workspace, "evals"));
+            seen.evalsTracked = wsGit(["ls-files", "evals"]).length > 0;
             return {
               passed:
                 seen.commits === "1" &&
@@ -145,7 +149,9 @@ describe("real-repo workspace", () => {
                 seen.remotes === "" &&
                 seen.futureFile === false &&
                 seen.hasFuture === false &&
-                seen.hasBase === true,
+                seen.hasBase === true &&
+                seen.hasEvals === false &&
+                seen.evalsTracked === false,
             };
           },
         },
@@ -162,6 +168,8 @@ describe("real-repo workspace", () => {
       futureFile: false,
       hasFuture: false,
       hasBase: true,
+      hasEvals: false,
+      evalsTracked: false,
     });
   });
 

@@ -109,14 +109,20 @@ const defaultCleanupWorkspace = (dir: string): void => {
 
 const ARCHIVE_MAX_BUFFER = 256 * 1024 * 1024;
 
+/** Ruler/spec paths excluded so the agent cannot read test locations or golden refs. */
+const SNAPSHOT_EXCLUDED_PATHS = ["evals"];
+
 /**
  * Extract a git ref's tracked tree and initialise a fresh one-commit repo.
  * Unlike `git worktree add`, this snapshot shares no `.git` objects, refs,
  * remotes or worktree metadata with the host repository, so an agent cannot
  * read later commits (or hidden tests from them) through `git log/show`.
+ * The `evals/` tree is excluded from the archive itself, hiding case specs
+ * (test file paths, golden commits, allow lists) from the agent workspace.
  */
 function exportRepoSnapshot(repoPath: string, dir: string, ref: string): void {
-  const archive = spawnSync("git", ["-C", repoPath, "archive", "--format=tar", ref], {
+  const excludes = SNAPSHOT_EXCLUDED_PATHS.map((path) => `:!${path}`);
+  const archive = spawnSync("git", ["-C", repoPath, "archive", "--format=tar", ref, "--", ".", ...excludes], {
     maxBuffer: ARCHIVE_MAX_BUFFER,
   });
   if (archive.error) throw archive.error;
