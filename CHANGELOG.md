@@ -135,6 +135,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Isolated sandbox HOME cleanup (AU-117): retry transient recursive-delete
+  failures (such as Node compile-cache ENOTEMPTY races) and make cleanup
+  best effort so it never masks the tool result or crashes the CLI.
 - `http_fetch` now honors the execution backend's `available` and `network`
   capabilities, refusing unavailable backends and network-denied sandboxes
   before opening a socket (AU-97).

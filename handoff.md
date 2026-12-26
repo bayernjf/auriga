@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-26
+> 最近同步：2026-12-27
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -124,10 +124,14 @@
 | AU-114 | CLI 动态加载改进 pipeline | done | p1 | self | 已落地：`loadImprovementPipeline()` 动态 import 用户 JS 模块（default 对象/工厂、named `pipeline`/`createPipeline`），校验 `run`，错误统一 `PipelineLoadError`；CLI `--improve-pipeline <path>`（缺值 usage error；加载失败退出 2）传入 `runImprove`；新增 loader 5 例 + 参数 1 例测试；验证门 typecheck + **131 文件 / 1297 项（1294 passed / 3 skipped）** + build 全绿 | `docs/iteration/2026-12-27-au-114.md` + `src/improvement/pipeline-loader.ts` + `src/cli/{args,ts}.ts` + `tests/{pipeline-loader,cli-args}.test.ts` | 2026-12-27 |
 | AU-115 | 改流程 proposal + 版本化 pipeline 选择 | done | p1 | self | 已落地：`ImprovementKind` 加 `pipeline` + `pipelineModule`；`VersionedPipeline`/`pipeline-store`（apply/rollback/restore、默认 `.auriga/pipeline.json`）；`reviewAndApply` 支持 pipeline kind；Default pipeline 对 pipeline 提案跳过 A/B；CLI `--pipeline-file`、已选模块自动加载、批准后校验模块并持久化、`--improve-pipeline` 单次覆盖；新增 5 + 4 + 1 + 1 例测试；验证门 typecheck + **132 文件 / 1308 项（1305 passed / 3 skipped）** + build 全绿 | `docs/iteration/2026-12-27-au-115.md` + `src/{analysis/improvement,approval/gate,improvement/pipeline,improvement/versioned-pipeline,improvement/pipeline-store,cli/improve,cli/args,cli}.ts` + 测试 | 2026-12-27 |
 | AU-116 | pipeline 选择回滚 CLI | done | p1 | self | 已落地：`--pipeline-rollback <version>` 恢复 `--pipeline-file`（默认 `.auriga/pipeline.json`）到历史版本并追加为新版本；文件缺失/损坏/未知版本退出 1（未知版本列全部可用版本及 module/built-in），非正整数退出 2；`runPipelineRollbackCommand` 接主调度；新增参数 1 例 + CLI 退出 4 例测试；验证门 typecheck + **132 文件 / 1313 项（1310 passed / 3 skipped）** + build 全绿；重探端点仍超时、LSP 未安装 | `docs/iteration/2026-12-27-au-116.md` + `src/cli/{args,ts}.ts` + `tests/{cli-args,cli-exit}.test.ts` | 2026-12-27 |
+| AU-117 | 合成 HOME 清理兜底 | done | p1 | self | 已落地：`src/execution/sandbox.ts` 新增 `cleanupSandboxHome()`，合成 HOME 递归删除加 `maxRetries: 5` / `retryDelay: 50` 并对清理失败 best effort 吞错，避免 Node compile-cache `ENOTEMPTY` 竞态掩盖工具结果或让 CLI 崩溃；`finally` 改走该函数；新增 1 例单测；验证门 typecheck + **132 文件 / 1314 项（1311 passed / 3 skipped）** + build 全绿 | `docs/iteration/2026-12-27-au-117.md` + `src/execution/sandbox.ts` + `tests/sandbox.test.ts` + `e2916ef` | 2026-12-27 |
 <!-- /tier0:todos -->
 
 ## 当前状态
 
+- **AU-117 合成 HOME 清理兜底已完成（2026-12-27）**：`SandboxBackend` 的合成 HOME 清理改为 best effort；`rmSync` 加 `maxRetries: 5` / `retryDelay: 50` 并对残留竞态（如 Node compile-cache `ENOTEMPTY`）吞错，避免清理失败掩盖工具结果或让 CLI 崩溃；新增清理失败单测；验证门 typecheck + **132 文件 / 1314 项（1311 passed / 3 skipped）** + build 全绿。详见 `docs/iteration/2026-12-27-au-117.md`。
+- **`evals/real` 直连配置重跑（2026-12-27）**：用 `~/.auriga/model.agnes-cn.json`（`agnes-3.0-flash`，`https://api.agnes-ai.cn/v1`）重跑六例得 **3/6（passRate 0.5）**：`package-model-kit`、`zip-bomb-bound` completed PASS；`usage-swallow` PASS 但 `reason=error`（清理合成 HOME 时 `ENOTEMPTY` 崩溃，已由 AU-117 兜底；隐藏测试通过）；`credential-paths` FAIL（残留自建 `cred-check.mts` 越出 allowPaths）；`usage-drain` FAIL timeout（日志 45 assistant/45 model_call，`run_shell` 下 `npm test` 撞 loopback EPERM 属沙箱环境干扰）；`usage-gaps` FAIL（20 轮后免费额度 429）。汇总 94 turns / 1,430,422ms / 3,005,280 tokens；报告 `.auriga/real-eval-20261227.json`。修复后单例重试 `usage-gaps` 仍 429、`usage-swallow` 仍 PASS 但转 429 error（无 ENOTEMPTY）。详见 `docs/iteration/2026-12-27-real-eval-repomap-ab.md`。
+- **repo-map 多任务真实 A/B（2026-12-27）**：auriga 仓库 2 个只读符号定位任务，D0/8 轮、同等条件无/有 `--repo-map` 各跑 1 次；两侧均 2/2 正确，但无 map 合计 6 turns / 96,863 tokens，有 map 合计 7 turns / 129,319 tokens（+1 轮 / +33.5%，且带 map 侧仍各做 2 次 `search_files`）。该小样本未观察到收益，与 AU-85 单次冒烟方向相反；证据在 `.auriga/repomap-ab-20261227/`，不能据此宣称默认开启合理或 repo-map 无用。
 - **AU-116 pipeline 选择回滚 CLI 已完成（2026-12-27）**：`--pipeline-rollback <version>` 恢复 `--pipeline-file` 到历史版本并追加为新版本（未知版本退出 1 并列可用版本，非正整数退出 2）；与 AU-115 的 `VersionedPipeline.rollback()` 对齐；验证门 typecheck + **132 文件 / 1313 项（1310 passed / 3 skipped）** + build 全绿；端点重探仍 6s 超时、`typescript-language-server` 未安装。详见 `docs/iteration/2026-12-27-au-116.md`。
 - **AU-115 改流程 proposal + 版本化 pipeline 选择已完成（2026-12-27）**：`kind: "pipeline"` + `pipelineModule` 提案可经审批写入 `VersionedPipeline`（版本历史/回滚 API），持久化到 `--pipeline-file`（默认 `.auriga/pipeline.json`）；`--improve` 自动加载已选模块，`--improve-pipeline` 为单次覆盖；批准后先校验模块可加载再落盘；pipeline 提案跳过 A/B；验证门 typecheck + **132 文件 / 1308 项（1305 passed / 3 skipped）** + build 全绿。详见 `docs/iteration/2026-12-27-au-115.md`。
 - **AU-114 CLI 动态加载改进 pipeline 已完成（2026-12-27）**：`loadImprovementPipeline()` 加载自定义 JS 模块（default 对象/工厂、named `pipeline`/`createPipeline`，校验 `run`）；`--improve-pipeline <path>` 接入 `--improve`，失败在花预算前退出 2；新增 loader/参数单测；验证门 typecheck + **131 文件 / 1297 项（1294 passed / 3 skipped）** + build 全绿。详见 `docs/iteration/2026-12-27-au-114.md`。
@@ -183,6 +187,10 @@
 
 ## 最近变更
 
+- 2026-12-27（合成 HOME 清理兜底，AU-117）：`cleanupSandboxHome()` 对合成 HOME 递归删除加临时错误重试并 best effort 吞错，避免 `usage-swallow` 暴露的 Node compile-cache `ENOTEMPTY` 竞态让 CLI 崩溃/掩盖工具结果；新增 1 例单测；验证门 typecheck + **132 文件 / 1314 项（1311 passed / 3 skipped）** + build 全绿；代码提交 `e2916ef`。详见 `docs/iteration/2026-12-27-au-117.md`。
+
+- 2026-12-27（真实 eval 重跑 + repo-map A/B）：直连 `~/.auriga/model.agnes-cn.json` 跑 `evals/real` 六例得 **3/6**（94 turns / 1,430,422ms / 3,005,280 tokens，报告 `.auriga/real-eval-20261227.json`）；`usage-swallow` PASS 伴 `reason=error`（ENOTEMPTY，AU-117 已兜底）、`credential-paths` 残留 `cred-check.mts`、`usage-drain` 600s 超时（run_shell 禁 loopback 使 npm test EPERM）、`usage-gaps` 两轮重试均在约 20 轮撞免费额度 429。repo-map 2 任务 A/B 两侧皆对，但带 map 7 turns / 129,319 tokens 对比无 map 6 turns / 96,863 tokens，无收益。详见 `docs/iteration/2026-12-27-real-eval-repomap-ab.md`。
+
 - 2026-12-27（pipeline 选择回滚 CLI，AU-116）：`--pipeline-rollback <version>` 恢复 `--pipeline-file` 到历史版本并追加为新版本；未知版本列可用版本、文件缺失/损坏/非法版本分别退出 1/1/2；新增 5 例测试；验证门 typecheck + **132 文件 / 1313 项（1310 passed / 3 skipped）** + build 全绿；详见 `docs/iteration/2026-12-27-au-116.md`。
 
 - 2026-12-27（改流程 proposal + 版本化 pipeline 选择，AU-115）：`ImprovementKind` 加 `pipeline`/`pipelineModule`，`VersionedPipeline` + `pipeline-store` 持久化到 `.auriga/pipeline.json`；审批门支持 pipeline 提案、跳过 A/B；CLI `--pipeline-file` 自动加载已选模块并在批准后校验保存；新增版本化/审批/pipeline/参数测试；验证门 typecheck + **132 文件 / 1308 项（1305 passed / 3 skipped）** + build 全绿；详见 `docs/iteration/2026-12-27-au-115.md`。
@@ -215,7 +223,7 @@
 - **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
 - **主线遗留已清空**：LLM 策略提案生成器（AU-113）、CLI 动态加载 pipeline（AU-114）、「改流程」proposal 类型 + 版本化 pipeline 选择（AU-115）均已落地；模型自动生成 pipeline JS 代码仍未实现（未排期）；repo map 已由 AU-85 完成，AU-86 LSP diagnostics、AU-88 Skill 2.0、AU-90 模型韧性与 fallback、AU-89 会话 fork / search / verify、AU-91 执行后端抽象已完成；18 号能力计划的排期任务已全部完成（AU-59 按 owner 决定后置）；SSH/Container 真实后端按需再实现；0.8.0 已发布 GitHub（PR #43 / merge `6f7edca` / tag `v0.8.0` / GitHub Release）与 npm（2026-12-26，`@bayjf/auriga@0.8.0`，`latest = 0.8.0`）；`0.5.0` 仍未发 npm（可选补发，不影响 latest）。
 - **0.8.0 真实 eval 复测（2026-12-25）**：`evals/real` 仍 0/6；5/6 受 180s 单例上限与上游延迟影响，`package-model-kit` 完整跑完但 hidden test 失败；hub `agnes-flash` 上游超时、`code`/`evolving` InvalidSubscription；repo-map 多任务 A/B 和 LSP 真实 A/B 仍待补。详见 `docs/iteration/2026-12-25-real-eval-v080.md`。后续 AU-93～AU-95 已补 `--eval-timeout` 覆盖与模型首响/流式空闲超时，但尚未在稳定端点上重跑出新的全量基线。
-- **当前活跃待办（2026-12-26）**：① 模型端点稳定后重跑 `evals/real`（失败报告带隐藏测试 `detail`）并补 repo-map/LSP 真实 A/B（本轮确认端点超时、无 `typescript-language-server`）；② 跨平台/容器级执行隔离（AU-101/103/104/106/107/108/109 已完成 macOS `sandbox-exec` 与 Linux `bubblewrap` 的 `run_shell` 默认拒绝宿主读、eval 默认 sandbox+隔离、隐藏测试判分沙箱化、doctor 沙箱检查、回落可观测与 `--sandbox strict`；CI 在 `ubuntu-latest` 安装 `bubblewrap` 强制运行 Linux 集成测试；残留 bwrap 缺失的 Linux 上 eval 默认仍回落 local（现在 stderr 提示，可用 `--sandbox strict` 强制）、local 后端非文件系统沙箱）；③ AU-93～AU-116 仍在 `[Unreleased]`，下次发布决定版本号/是否补发 0.5.0；④ AU-59（H6 ACP Registry/Multica/Orca）按 owner 决定后置。其余 AU-00～AU-116 均已完成。
+- **当前活跃待办（2026-12-27 更新）**：① `evals/real` 已用直连配置重跑出 **3/6**（报告与 caveat 见上）；余下 `credential-paths`（残留 scratch 文件）、`usage-drain`（600s 超时 + `run_shell` 禁 loopback 导致 `npm test` 端口绑定 EPERM）、`usage-gaps`（免费额度 429）待改进/复测，后续可评估 eval 下 `run_shell` 放开 loopback、模型调用 429 退避重试；② repo-map 首轮 2 任务 A/B 已补（无收益，样本小），LSP 真实 A/B 仍缺 `typescript-language-server`；③ 跨平台/容器级执行隔离（AU-101/103/104/106/107/108/109 已完成，残留 bwrap 缺失时 Linux eval 默认回落 local（有 stderr 提示，`--sandbox strict` 可强制）、local 后端非文件系统沙箱）；④ AU-93～AU-117 仍在 `[Unreleased]`，下次发布版本号/是否补发 0.5.0 待 owner 拍板；⑤ AU-59（H6 ACP Registry/Multica/Orca）按 owner 决定后置。其余 AU-00～AU-117 均已完成。
 - **条件触发后置**：ACP server（已转入宿主接入主线，见 AU-55）、zeus 交互审批（OS 沙箱隔离已由 AU-91/101/103/104/106/107 落地；Skill 内脚本执行已由 AU-88/103 落地）、diff 高亮、PTY/ANSI 渲染。MCP resources/prompts、协议版本协商与 Streamable HTTP transport 已由 AU-110 落地（暂仅支持协议 2024-11-05）。
 
 ## 迭代路线图（优先级排序，2026-12-05）
