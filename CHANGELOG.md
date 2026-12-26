@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- CLI dynamic pipeline loading (AU-114): `--improve-pipeline <path>` loads a
+  custom JS module exporting an `ImprovementPipeline` (default object, default
+  factory, named `pipeline`, or `createPipeline`) and passes it to `--improve`,
+  exiting 2 before any model budget when the module is missing or invalid.
 - LLM strategy proposal generator (AU-113): `ModelStrategyProposalGenerator`
   asks the model for a complete validated `ImprovementStrategy` JSON and turns
   it into a `kind: "strategy"` proposal (falling back to the current strategy
