@@ -6,7 +6,7 @@ import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
-import { readVerdict } from "./types.js";
+import { readVerdict, type TrustedEvalDeps } from "./types.js";
 import { materializeWorkspaceDirs } from "./workspace.js";
 import type { EvalCase } from "./eval-set.js";
 
@@ -231,6 +231,7 @@ interface CaseRunner {
   caseTimeoutOverrideMs: number | undefined;
   retries: number;
   retryable: (term: Termination) => boolean;
+  trustedDeps?: TrustedEvalDeps;
 }
 
 /** One sample of a case: attempt it until a verdict is recorded. */
@@ -255,7 +256,14 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
       const usage = run.usage ?? run.term.usage;
       // Charged before grading: a run that fails its check still cost the budget.
       r.tracker?.consume(run.term.turns, run.elapsedMs, usage?.totalTokens);
-      const verdict = readVerdict(await c.check({ term: run.term, events: run.events, workspace }));
+      const verdict = readVerdict(
+        await c.check({
+          term: run.term,
+          events: run.events,
+          workspace,
+          ...(r.trustedDeps !== undefined ? { trustedDeps: r.trustedDeps } : {}),
+        }),
+      );
       // A case that names its own failure classifies better than the run's
       // termination reason, which is "completed" whenever the agent just stopped.
       const sample: EvalSample = {
@@ -503,6 +511,14 @@ export async function runEvalSet(
     caseTimeoutOverrideMs: options.caseTimeoutOverrideMs,
     retries: options.retries ?? 0,
     retryable: options.retryable ?? isRetryableError,
+    ...(options.repo !== undefined
+      ? {
+          trustedDeps: {
+            repoPath: options.repo.path,
+            dirs: options.repo.linkDirs ?? ["node_modules"],
+          },
+        }
+      : {}),
   };
   const results: EvalResult[] = [];
   const samplesOf: EvalSample[][] = cases.map(() => []);

@@ -1,6 +1,13 @@
 import type { LogEvent } from "../log/events.js";
 import type { Termination } from "../types.js";
 
+export interface TrustedEvalDeps {
+  /** Host repository whose dependency directories are trusted grading inputs. */
+  repoPath: string;
+  /** Dependency directories copied from the host repo (e.g. node_modules). */
+  dirs: string[];
+}
+
 /**
  * Everything a case can assert on: how the run ended, its full event log, and
  * the isolated workspace it ran in. Workspace assertions are what make the set
@@ -11,6 +18,11 @@ export interface EvalContext {
   term: Termination;
   events: LogEvent[];
   workspace: string;
+  /**
+   * Present in repo-based runs when the harness has a trusted host checkout
+   * available to refresh gitignored dependency dirs before grading.
+   */
+  trustedDeps?: TrustedEvalDeps;
 }
 
 /**

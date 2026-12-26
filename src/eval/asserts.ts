@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { LogEvent } from "../log/events.js";
 import type { CheckResult, EvalContext } from "./types.js";
+import { materializeWorkspaceDirs } from "./workspace.js";
 
 /** All assistant text in the run, concatenated (for quoting assertions). */
 export function assistantText(events: LogEvent[]): string {
@@ -114,9 +115,51 @@ export interface HiddenTestOutcome {
  * uses this and maps it to a `CheckResult`; the golden gate also calls it
  * directly so a failing ruler is distinguishable from a failing fix.
  */
+/**
+ * Resolve a hidden-test target without following symlinks out of the
+ * workspace. A malicious agent could replace `tests/` with a symlink to a host
+ * directory; writing the injected test through that link would mutate host
+ * files outside the workspace.
+ */
+function resolveHiddenTarget(workspace: string, relativePath: string): { target: string } | { error: string } {
+  if (isAbsolute(relativePath)) return { error: `hidden test path is absolute: ${relativePath}` };
+  const segments = relativePath.split(/[\\/]+/);
+  if (segments.some((s) => s === "" || s === "." || s === "..")) {
+    return { error: `hidden test path must be a safe relative path: ${relativePath}` };
+  }
+  const root = realpathSync(workspace);
+  let current = root;
+  for (const segment of segments.slice(0, -1)) {
+    const next = join(current, segment);
+    if (existsSync(next)) {
+      const stat = lstatSync(next);
+      if (stat.isSymbolicLink()) return { error: `hidden test path traverses a symlink: ${relativePath}` };
+      if (!stat.isDirectory()) return { error: `hidden test parent is not a directory: ${relativePath}` };
+      current = next;
+    } else {
+      current = next;
+    }
+  }
+  const target = join(current, segments[segments.length - 1]!);
+  const rel = relative(root, target);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes("..")) {
+    return { error: `hidden test path escapes the workspace: ${relativePath}` };
+  }
+  if (existsSync(target)) {
+    const stat = lstatSync(target);
+    if (stat.isSymbolicLink()) return { error: `hidden test target is a symlink: ${relativePath}` };
+    if (!stat.isFile()) return { error: `hidden test target is not a regular file: ${relativePath}` };
+  }
+  return { target };
+}
+
 export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTestOutcome {
-  const target = join(workspace, spec.path);
   const timeoutMs = spec.timeoutMs ?? 180_000;
+  const resolved = resolveHiddenTarget(workspace, spec.path);
+  if ("error" in resolved) {
+    return { passed: false, reason: `refusing hidden test injection: ${resolved.error}` };
+  }
+  const target = resolved.target;
   try {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, spec.content, "utf8");
@@ -169,7 +212,23 @@ export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTe
  * strings in the diff (AU-45: a too-strict needle failed a correct fix).
  */
 export function hiddenTest(spec: HiddenTestSpec) {
-  return ({ workspace }: EvalContext): CheckResult => {
+  return (ctx: EvalContext): CheckResult => {
+    const { workspace, trustedDeps } = ctx;
+    if (trustedDeps !== undefined) {
+      try {
+        // Restore gitignored dependency dirs from the trusted host checkout
+        // before grading: an agent can edit the workspace's copied
+        // node_modules (ignored by git status) to replace vitest or inject a
+        // plugin and turn a failing hidden test into exit 0.
+        materializeWorkspaceDirs(trustedDeps.repoPath, workspace, trustedDeps.dirs);
+      } catch (err) {
+        return {
+          passed: false,
+          reason: "failed to refresh trusted eval dependencies",
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
     const outcome = runHiddenTest(spec, workspace);
     if (outcome.passed) return true;
     return {
