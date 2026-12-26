@@ -130,8 +130,9 @@ streamIdleTimeoutMs? }`; providing paired `baseUrl`/`apiKey` creates an
 independent direct fallback target that can cross providers. Transient failures
 (408, 429, 5xx, connection errors, timeouts, streams interrupted before any
 output) switch models; 400/401/403/404 and caller aborts fail fast. Retries are
-bounded (429 keeps its five-attempt budget; other transient errors get three
-attempts), and session logs record `model_switch` events with reason and
+bounded (429 gets six attempts with 2s/4s/8s/16s/30s backoff, about 60s total
+without Retry-After; other transient errors get three attempts), and session
+logs record `model_switch` events with reason and
 failed-attempt usage plus the final `model` on `model_call` and `usage` events.
 A stream that drops after partial output or ends without `finish_reason`/`[DONE]`
 fails explicitly instead of returning half a reply.
@@ -156,8 +157,9 @@ Security defaults:
 - `auriga acp` starts at **D0** and asks the ACP client before D1+ tools.
 - D0–D3 are in-process gates. Optional `--backend sandbox` (`sandbox-exec`
   on macOS, `bubblewrap` on Linux) confines shell writes to the workspace,
-  denies child network access by default (`--sandbox-network` re-enables it),
-  and with `--sandbox-read-isolation` denies host reads by default, allowing
+  denies child network access by default (`--sandbox-network` re-enables it;
+  `--sandbox-loopback` keeps external network denied while allowing localhost
+  test servers), and with `--sandbox-read-isolation` denies host reads by default, allowing
   only the workspace, synthetic HOME, Node runtime, system runtime dirs,
   present Xcode/Homebrew/`/usr/local` toolchains (macOS) or `/usr`, `/bin`,
   `/sbin`, `/lib*`, `/etc` and runtime dirs (Linux), and explicit readable
@@ -175,7 +177,7 @@ Security defaults:
 
 Session history tools: `auriga sessions verify` checks log hash chains; `auriga sessions search <query...>` matches AND keywords and supports `--project`, `--since`, and `--failure` (`permission`, `tool`, `model`, `verify`, `budget`, `termination`, `any`), reporting `session:line`; `auriga sessions tree` shows the fork forest with integrity labels and the current branch; `auriga sessions fork <session> --at <line>` creates an independently hash-chained branch through that 1-based source line without modifying the original log. Resuming a fork keeps existing pending-effect semantics, so settled tool effects are never repeated.
 
-Execution backends: `--backend local|sandbox` selects the backend (default local; `--backend sandbox` is equivalent to `--sandbox workspace`, conflicting `--sandbox` combinations exit 2, and legacy `--sandbox <mode>` still works). `LocalBackend` owns shell/script execution, timeout, cancellation, bounded output and workspace file operations; `SandboxBackend` uses `sandbox-exec` on macOS or `bubblewrap` on Linux for write/network isolation and filters credential-like environment variables (Linux default mode mounts a read-only root with a private tmpfs `/tmp`/`/var/tmp` and binds only allowlisted dirs writable; read isolation starts from an empty root and binds system/runtime dirs, workspace, synthetic HOME and readable dirs); `--sandbox-read-isolation` also default-denies host reads, admitting only the workspace, synthetic HOME, Node runtime, system runtime dirs, present Xcode/Homebrew/`/usr/local` toolchains (macOS) or `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc` and runtime dirs (Linux), and explicit readable dirs. It fails closed when the wrapper is unavailable. Built-in tools, `search_files`, document readers, `run_shell`, `run_skill_script` and loop verify all execute through the same backend; `query_sqlite` and skill scripts require a local-files backend, and eval/improve child runs forward `--backend`, and when `sandbox-exec` or `bwrap` is available eval/improve default to sandbox + read isolation (explicit `--backend local` opts out).
+Execution backends: `--backend local|sandbox` selects the backend (default local; `--backend sandbox` is equivalent to `--sandbox workspace`, conflicting `--sandbox` combinations exit 2, and legacy `--sandbox <mode>` still works). `LocalBackend` owns shell/script execution, timeout, cancellation, bounded output and workspace file operations; `SandboxBackend` uses `sandbox-exec` on macOS or `bubblewrap` on Linux for write/network isolation and filters credential-like environment variables (Linux default mode mounts a read-only root with a private tmpfs `/tmp`/`/var/tmp` and binds only allowlisted dirs writable; read isolation starts from an empty root and binds system/runtime dirs, workspace, synthetic HOME and readable dirs); `--sandbox-loopback` keeps external network denied while allowing localhost bind/inbound/outbound for local test servers, and `--sandbox-read-isolation` also default-denies host reads, admitting only the workspace, synthetic HOME, Node runtime, system runtime dirs, present Xcode/Homebrew/`/usr/local` toolchains (macOS) or `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc` and runtime dirs (Linux), and explicit readable dirs. It fails closed when the wrapper is unavailable. Built-in tools, `search_files`, document readers, `run_shell`, `run_skill_script` and loop verify all execute through the same backend; `query_sqlite` and skill scripts require a local-files backend, and eval/improve child runs forward `--backend` and `--sandbox-loopback`; when `sandbox-exec` or `bwrap` is available eval/improve default to sandbox + read isolation (explicit `--backend local` opts out).
 
 Session logs are stored under `~/.auriga/sessions/` and may contain source code.
 Model credentials are stored in plain text in `~/.auriga/model.json`. Auriga

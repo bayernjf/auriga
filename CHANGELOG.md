@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sandbox loopback opt-in (AU-118): `--sandbox-loopback` keeps external
+  network denied while allowing localhost bind/inbound/outbound for local test
+  servers; it requires the sandbox backend and is forwarded to eval/improve/
+  memory-ab children and recorded in eval settings.
 - Pipeline rollback CLI (AU-116): `--pipeline-rollback <version>` restores the
   `--pipeline-file` selection to an earlier version as a fresh version
   (missing file/unknown version exit 1 with version list, invalid version
@@ -116,6 +120,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Rate-limit retry window (AU-118): HTTP 429 now gets six attempts with
+  2s/4s/8s/16s/30s backoff (about 60s without Retry-After), enough to cross the
+  observed free-tier minute window; other transient failures keep three
+  attempts and deterministic 4xx responses still fail fast.
 - Real eval hidden tests now read the test file as of each case's
   `goldenCommit` instead of HEAD, so tests added by later features no longer
   grade older fixes (caught by the golden gate for `credential-paths` and
