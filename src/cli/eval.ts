@@ -33,7 +33,7 @@ export function resolveEvalCaseTimeout(value: number | undefined): number {
 /**
  * Evals run model-issued shell commands in disposable workspaces, so on a
  * platform with sandbox-exec they default to the workspace sandbox with
- * host-home read isolation. Explicit `--backend local` / `--sandbox off` stays
+ * host read isolation. Explicit `--backend local` / `--sandbox off` stays
  * the opt-out, and unsupported platforms keep the legacy local backend.
  */
 export function evalBackendChoice(
@@ -89,7 +89,7 @@ export interface EvalRunOptions {
   backend?: "local" | "sandbox";
   /** Forward `--sandbox-network` for sandbox child runs. */
   sandboxNetwork?: boolean;
-  /** Forward `--sandbox-read-isolation` so sandboxed child shells cannot read the host home. */
+  /** Forward `--sandbox-read-isolation` so sandboxed child shells cannot read host files. */
   sandboxReadIsolation?: boolean;
   nodeBin?: string;
   /**

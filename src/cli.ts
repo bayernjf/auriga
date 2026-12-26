@@ -163,7 +163,7 @@ Context and improvement:
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
                            --backend sandbox is equivalent to --sandbox workspace)
   --sandbox-network        Allow network inside the sandbox (default: denied)
-  --sandbox-read-isolation Deny host-home reads in the sandbox except workspace/temp/runtime
+  --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
                            A/B cases run as child processes: --eval-repo,

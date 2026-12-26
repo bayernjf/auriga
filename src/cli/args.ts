@@ -81,7 +81,7 @@ export interface CliArgs {
   sandbox?: "off" | "workspace";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
   sandboxNetwork?: boolean;
-  /** `--sandbox-read-isolation`: deny host-home reads inside the workspace sandbox. */
+  /** `--sandbox-read-isolation`: deny all host reads except the explicit allowlist inside the workspace sandbox. */
   sandboxReadIsolation?: boolean;
   resume?: boolean;
   /** `--resume <uuid>`: continue that stored session with a new goal. */

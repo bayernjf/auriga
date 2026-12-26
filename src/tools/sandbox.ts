@@ -7,9 +7,9 @@ import { dirname, join, resolve } from "node:path";
  *
  * `sandbox-exec` wraps the shell in an SBPL profile: files outside the
  * workspace stay non-writable, and network is denied unless explicitly
- * allowed. With `isolateReads`, reads under the host home directory are also
- * denied except for the workspace, temp dirs, the Node runtime and any
- * explicitly readable dirs. Opt-in because `npm install` and `git fetch`
+ * allowed. With `isolateReads`, all host reads are denied by default; only the
+ * workspace, synthetic HOME, Node runtime, system runtime dirs and explicit
+ * readableDirs are admitted. Opt-in because `npm install` and `git fetch`
  * would otherwise fail with a surprise; unsupported platforms fail closed
  * instead of silently running without isolation.
  */
@@ -17,7 +17,7 @@ import { dirname, join, resolve } from "node:path";
 export interface SandboxOptions {
   mode: "workspace";
   allowNetwork: boolean;
-  /** Deny host-home reads except workspace/temp/runtime (used by eval runs). */
+  /** Deny host reads except workspace, synthetic HOME, runtime/system dirs (used by eval runs). */
   isolateReads?: boolean;
 }
 
@@ -47,7 +47,7 @@ export interface SandboxProfileOptions {
   home?: string;
   /** Extra writable directories (defaults: /tmp, /private/tmp, <home>/.auriga, os.tmpdir()). */
   writableDirs?: string[];
-  /** Deny reads under home except workspace, temp, runtime and readableDirs. */
+  /** Deny all host reads except workspace, synthetic HOME, runtime/system dirs and readableDirs. */
   isolateReads?: boolean;
   /** Extra readable directories when isolateReads is on. */
   readableDirs?: string[];
@@ -104,10 +104,16 @@ export function buildSandboxProfile(options: SandboxProfileOptions): string {
   for (const allow of allows) lines.push(`  ${allow}`);
   lines.push(")");
   if (isolateReads) {
-    // Isolated shells only get the workspace, synthetic HOME, Node runtime
-    // and explicit readableDirs: global /tmp stays off the allow list so
-    // sibling temp files are neither readable nor writable.
+    // Isolated shells get a default-deny read profile: only the workspace,
+    // synthetic HOME, Node runtime, system runtime dirs and explicit
+    // readableDirs are admitted, so host home, /tmp siblings, /Volumes and
+    // other absolute host paths stay unreadable.
+    const systemReadable = ["/System", "/usr", "/bin", "/sbin", "/Library", "/private/etc", "/dev", "/private/var/db"];
+    for (const optional of ["/Applications/Xcode.app", "/opt/homebrew", "/usr/local"]) {
+      if (existsSync(optional)) systemReadable.push(optional);
+    }
     const readable = [
+      ...systemReadable.map(canonicalPath),
       options.cwd,
       ...(options.sandboxHome !== undefined ? [options.sandboxHome] : []),
       ...runtimeReadableDirs(),
@@ -115,15 +121,12 @@ export function buildSandboxProfile(options: SandboxProfileOptions): string {
     ]
       .map(canonicalPath)
       .filter((dir, index, all) => all.indexOf(dir) === index);
-    // Keep metadata available (Node realpath/git traversal) while denying file
-    // contents under the host home directory and global temp dirs; the allow
-    // list below re-admits the workspace and synthetic HOME when they live
-    // there (last matching rule wins).
-    const deniedReads = [...new Set([home, "/private/tmp", "/tmp"].map(canonicalPath))];
-    for (const dir of deniedReads) {
-      lines.push(`(deny file-read-data (subpath "${escapeSchemeString(dir)}"))`);
-    }
+    // The global deny comes first and the narrow allow list follows: in SBPL
+    // the last matching rule wins. `(literal "/")` keeps path traversal and
+    // process startup working without granting directory contents.
+    lines.push("(deny file-read-data)");
     lines.push("(allow file-read-data");
+    lines.push('  (literal "/")');
     for (const dir of readable) lines.push(`  (subpath "${escapeSchemeString(dir)}")`);
     lines.push(")");
   }

@@ -88,7 +88,7 @@ describe("sandbox profile", () => {
     );
   });
 
-  it("denies host-home reads except explicit allow paths when isolateReads is on", () => {
+  it("default-denies host reads except explicit allow paths when isolateReads is on", () => {
     const profile = buildSandboxProfile({
       cwd: "/work/project",
       allowNetwork: false,
@@ -97,25 +97,29 @@ describe("sandbox profile", () => {
       sandboxHome: "/private/tmp/auriga-sandbox-home-x",
       readableDirs: ["/opt/tools"],
     });
-    const deny = profile.indexOf('(deny file-read-data (subpath "/Users/me"))');
+    const deny = profile.indexOf("(deny file-read-data)");
     expect(deny).toBeGreaterThan(-1);
+    expect(profile).not.toContain("(deny file-read-data (subpath");
     expect(profile.indexOf("(allow file-read-data")).toBeGreaterThan(deny);
     expect(profile).toContain('(subpath "/work/project")');
     expect(profile).toContain('(subpath "/private/tmp/auriga-sandbox-home-x")');
     expect(profile).toContain('(subpath "/opt/tools")');
     expect(profile).not.toContain('(subpath "/Users/me/.auriga")');
-    expect(profile).toContain('(deny file-read-data (subpath "/private/tmp"))');
-    expect(profile).toContain('(deny file-read-data (subpath "/Users/me"))');
-    // Only the workspace, synthetic HOME and explicit readableDirs are in the
-    // read/write allow lists; global /tmp is denied and not re-admitted.
-    const writeAllow = profile.slice(profile.indexOf("(allow file-write*"), profile.indexOf("(deny file-read-data"));
+    // Only the workspace, synthetic HOME, runtime/system dirs and explicit
+    // readableDirs are in the read/write allow lists; host home and global
+    // /tmp are denied and not re-admitted.
+    const writeAllow = profile.slice(profile.indexOf("(allow file-write*"), deny);
     const readAllow = profile.slice(profile.indexOf("(allow file-read-data"));
     for (const allow of [writeAllow, readAllow]) {
       expect(allow).toContain('(subpath "/work/project")');
       expect(allow).toContain('(subpath "/private/tmp/auriga-sandbox-home-x")');
       expect(allow).not.toContain('(subpath "/tmp")');
       expect(allow).not.toContain('(subpath "/private/tmp")');
+      expect(allow).not.toContain('(subpath "/Users/me")');
     }
+    expect(readAllow).toContain('(literal "/")');
+    expect(readAllow).toContain('(subpath "/System")');
+    expect(readAllow).toContain('(subpath "/usr")');
     // Allow-list entries come after the deny: last matching rule wins.
     const allowStart = profile.indexOf("(allow file-read-data");
     expect(profile.slice(allowStart)).toContain('(subpath "/work/project")');
@@ -147,7 +151,7 @@ describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
     expect(existsSync(join(outside, "keep.txt"))).toBe(true);
   }, 60_000);
 
-  it("blocks host-home reads while keeping workspace, node, npm and git usable", async () => {
+  it("blocks host reads outside the allowlist while keeping workspace, node, npm and git usable", async () => {
     const root = makeDir("auriga-sandbox-read-");
     const cwd = join(root, "ws");
     mkdirSync(cwd);
@@ -188,6 +192,16 @@ describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
     const tmpWrite = await backend.exec({ id: "write-tmp", command: `touch "${join(outsideTmp, "pwn.txt")}"` });
     expect(tmpWrite.exitCode).not.toBe(0);
     expect(existsSync(join(outsideTmp, "pwn.txt"))).toBe(false);
+
+    // An absolute host path outside home and tmp (e.g. /Users/Shared, /Volumes)
+    // is also denied by the default-deny read profile.
+    const sharedDir = mkdtempSync(join("/Users/Shared", "auriga-sandbox-outside-"));
+    dirs.push(sharedDir);
+    const sharedSecret = join(sharedDir, "secret.txt");
+    writeFileSync(sharedSecret, "shared-secret", "utf8");
+    const sharedRead = await backend.exec({ id: "read-shared", command: `cat "${sharedSecret}"` });
+    expect(sharedRead.exitCode).not.toBe(0);
+    expect(sharedRead.output).not.toContain("shared-secret");
 
     const tools = await backend.exec({
       id: "tools",

@@ -17,7 +17,7 @@ import type {
 export interface SandboxBackendOptions {
   workspaceRoot: string;
   allowNetwork: boolean;
-  /** Deny host-home reads except workspace/temp/runtime; uses a synthetic HOME for child commands. */
+  /** Deny host reads except workspace, runtime/system dirs and readableDirs; uses a synthetic HOME for child commands. */
   isolateReads?: boolean;
   /** Override the platform check in tests; defaults to process.platform. */
   platform?: NodeJS.Platform;

@@ -375,7 +375,7 @@ describe("saved reports", () => {
     expect(Object.keys(withSettings)).toEqual(["set", "passRate", "totalTurns", "totalElapsedMs", "results", "settings"]);
   });
 
-  it("defaults eval runs to sandbox + host-home read isolation when available", () => {
+  it("defaults eval runs to sandbox + host read isolation when available", () => {
     expect(evalBackendChoice({}, true)).toEqual({ backend: "sandbox", sandboxReadIsolation: true });
     expect(evalBackendChoice({}, false)).toEqual({ backend: "local" });
     expect(evalBackendChoice({ backend: "local" }, true)).toEqual({ backend: "local" });
