@@ -29,7 +29,7 @@ import type { EvalSummary, RunCase } from "./eval/runner.js";
 import { getBaselineEvalSet } from "./eval/eval-set.js";
 import { loadEvalSet } from "./eval/load.js";
 import { loadRealEvalSet } from "./eval/real.js";
-import { ModelProposalGenerator } from "./analysis/model-proposal.js";
+import { ModelProposalGenerator, ModelStrategyProposalGenerator } from "./analysis/model-proposal.js";
 import { BudgetExceeded, reviewBudgetPlan, type ImprovementBudget } from "./improvement/budget.js";
 import { interactiveReviewer, type Ask } from "./approval/interactive.js";
 import { loadPromptFile, savePromptFile, writePromptVariant } from "./improvement/prompt-store.js";
@@ -176,6 +176,7 @@ Context and improvement:
                            (default: .auriga/improve-logs)
   --eval-set <path>        Eval cases for --improve (JSON set or real-eval directory)
   --strategy <path>        Strategy JSON for --improve
+  --improve-proposal <kind> Proposal generator for --improve: prompt | strategy (default: prompt)
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
   --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
   --improve-budget-turns <n>   Max turns in one run (default: 50)
@@ -1230,7 +1231,10 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       logFile: args.logFile,
       prompt,
       strategy,
-      propose: new ModelProposalGenerator(model, strategy.current()),
+      propose:
+        args.improveProposal === "strategy"
+          ? new ModelStrategyProposalGenerator(model, strategy.current())
+          : new ModelProposalGenerator(model, strategy.current()),
       cases,
       makeRun,
       reviewer: interactiveReviewer(ask),

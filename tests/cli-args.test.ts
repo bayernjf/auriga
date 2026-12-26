@@ -75,6 +75,13 @@ describe("parseArgs", () => {
     expect(parseArgs(["goal"]).evalMemoryAb).toBeUndefined();
   });
 
+  it("parses --improve-proposal and rejects unknown generators", () => {
+    expect(parseArgs(["--improve-proposal", "strategy", "--improve"]).improveProposal).toBe("strategy");
+    expect(parseArgs(["--improve-proposal", "prompt", "--improve"]).improveProposal).toBe("prompt");
+    expect(parseArgs(["--improve-proposal", "other", "--improve"]).usageError).toContain("improve-proposal");
+    expect(parseArgs(["--improve-proposal"]).usageError).toContain("improve-proposal");
+  });
+
   it("parses the --improve-budget-* flags", () => {
     const args = parseArgs([
       "--improve",

@@ -54,6 +54,8 @@ export interface CliArgs {
   /** `--eval-history <path>`: append this run to the regression history index (JSONL). */
   evalHistory?: string;
   strategy?: string;
+  /** `--improve-proposal`: which generator --improve uses (default prompt). */
+  improveProposal?: "prompt" | "strategy";
   compress?: number;
   /** Opt-in repository symbol map; budget is enforced by the assembler. */
   repoMap?: RepoMapOptions;
@@ -157,6 +159,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--eval-history",
   "--eval-memory-ab",
   "--strategy",
+  "--improve-proposal",
   "--strategy-rollback",
   "--improve-budget-runs",
   "--improve-budget-turns",
@@ -277,6 +280,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let apply: string | undefined;
   let memoryRollback: string | undefined;
   let strategyRollback: string | undefined;
+  let improveProposal: "prompt" | "strategy" | undefined;
   let improveBudgetRuns: number | undefined;
   let improveBudgetTurns: number | undefined;
   let improveBudgetTime: number | undefined;
@@ -344,6 +348,11 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--eval-memory-ab") evalMemoryAb = optionArgv[++i];
     else if (a === "--eval-history") evalHistory = optionArgv[++i];
     else if (a === "--strategy") strategy = optionArgv[++i];
+    else if (a === "--improve-proposal") {
+      const value = optionArgv[++i];
+      if (value === "prompt" || value === "strategy") improveProposal = value;
+      else usageError ??= `--improve-proposal: expected prompt | strategy${value !== undefined ? `, got "${value}"` : ""}`;
+    }
     else if (a === "--improve-budget-runs" || a === "--improve-budget-turns" || a === "--improve-budget-time" || a === "--improve-budget-tokens") {
       // A budget flag that is silently ignored would weaken the hard stop, so a
       // bad value is a usage error instead of a fallback to the default.
@@ -513,6 +522,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (evalMemoryAb !== undefined) args.evalMemoryAb = evalMemoryAb;
   if (evalHistory !== undefined) args.evalHistory = evalHistory;
   if (strategy !== undefined) args.strategy = strategy;
+  if (improveProposal !== undefined) args.improveProposal = improveProposal;
   if (strategyRollback !== undefined) args.strategyRollback = strategyRollback;
   if (improveBudgetRuns !== undefined) args.improveBudgetRuns = improveBudgetRuns;
   if (improveBudgetTurns !== undefined) args.improveBudgetTurns = improveBudgetTurns;
