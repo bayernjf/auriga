@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { appendFileSync, existsSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEvalSet } from "../src/eval/runner.js";
 import { loadEvalSet } from "../src/eval/load.js";
@@ -96,7 +98,74 @@ describe("integrity and behavioural asserts", () => {
 });
 
 describe("real-repo workspace", () => {
-  it("checks out a git worktree and runs a case against it", async () => {
+  it("exports an isolated one-commit snapshot without host refs or later commits", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "auriga-eval-src-"));
+    tmpDirs.push(repo);
+    const git = (args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+    git(["init", "-q"]);
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "src", "base.ts"), "export const base = 1;\n", "utf8");
+    git(["add", "."]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base"], {
+      stdio: "ignore",
+    });
+    const base = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+    writeFileSync(join(repo, "future-secret.txt"), "hidden\n", "utf8");
+    git(["add", "."]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "future"], {
+      stdio: "ignore",
+    });
+    const future = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+    const seen: Record<string, string | boolean> = {};
+    const summary = await runEvalSet(
+      [
+        {
+          name: "isolated",
+          goal: "inspect snapshot",
+          check: ({ workspace }) => {
+            const wsGit = (args: string[]) => execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8" }).trim();
+            let hasFuture = true;
+            try {
+              execFileSync("git", ["-C", workspace, "cat-file", "-e", future], { stdio: "ignore" });
+            } catch {
+              hasFuture = false;
+            }
+            seen.commits = wsGit(["rev-list", "--all", "--count"]);
+            seen.subject = wsGit(["log", "-1", "--pretty=%s"]);
+            seen.remotes = wsGit(["remote"]);
+            seen.futureFile = existsSync(join(workspace, "future-secret.txt"));
+            seen.hasFuture = hasFuture;
+            seen.hasBase = existsSync(join(workspace, "src", "base.ts"));
+            return {
+              passed:
+                seen.commits === "1" &&
+                seen.subject === "eval workspace snapshot" &&
+                seen.remotes === "" &&
+                seen.futureFile === false &&
+                seen.hasFuture === false &&
+                seen.hasBase === true,
+            };
+          },
+        },
+      ],
+      async () => ({ term, events: [], elapsedMs: 1 }),
+      { repo: { path: repo, ref: base, linkDirs: [] } },
+    );
+
+    expect(summary.results[0]?.passed).toBe(true);
+    expect(seen).toEqual({
+      commits: "1",
+      subject: "eval workspace snapshot",
+      remotes: "",
+      futureFile: false,
+      hasFuture: false,
+      hasBase: true,
+    });
+  });
+
+  it("snapshots the repo and runs a case against it", async () => {
     // Use this very repo as the source; assert a file that exists at HEAD.
     const cases: EvalCase[] = loadEvalSet("./evals/auriga.json");
     expect(cases.length).toBeGreaterThan(0);
