@@ -1,4 +1,14 @@
-import type { McpCallToolResult, McpInitializeResult, McpServerCapabilities, McpTool } from "./types.js";
+import type {
+  McpCallToolResult,
+  McpGetPromptResult,
+  McpInitializeResult,
+  McpPrompt,
+  McpPromptMessage,
+  McpResource,
+  McpResourceContent,
+  McpServerCapabilities,
+  McpTool,
+} from "./types.js";
 import type { McpTransport } from "./stdio.js";
 
 /** The protocol version this client offers to a server. */
@@ -82,6 +92,34 @@ export class McpClient {
   async callTool(name: string, args: unknown): Promise<McpCallToolResult> {
     const result = await this.transport.request("tools/call", { name, arguments: args });
     return result as McpCallToolResult;
+  }
+
+  async listResources(): Promise<McpResource[]> {
+    const result = await this.transport.request("resources/list");
+    const resources = (result as { resources?: McpResource[] } | undefined)?.resources;
+    if (!Array.isArray(resources)) throw new Error("MCP resources/list response missing resources array");
+    return resources;
+  }
+
+  async readResource(uri: string): Promise<McpResourceContent[]> {
+    const result = await this.transport.request("resources/read", { uri });
+    const contents = (result as { contents?: McpResourceContent[] } | undefined)?.contents;
+    if (!Array.isArray(contents)) throw new Error("MCP resources/read response missing contents array");
+    return contents;
+  }
+
+  async listPrompts(): Promise<McpPrompt[]> {
+    const result = await this.transport.request("prompts/list");
+    const prompts = (result as { prompts?: McpPrompt[] } | undefined)?.prompts;
+    if (!Array.isArray(prompts)) throw new Error("MCP prompts/list response missing prompts array");
+    return prompts;
+  }
+
+  async getPrompt(name: string, args?: unknown): Promise<McpGetPromptResult> {
+    const result = await this.transport.request("prompts/get", { name, ...(args !== undefined ? { arguments: args } : {}) });
+    const messages = (result as { messages?: McpPromptMessage[] } | undefined)?.messages;
+    if (!Array.isArray(messages)) throw new Error("MCP prompts/get response missing messages array");
+    return result as McpGetPromptResult;
   }
 
   async close(): Promise<void> {

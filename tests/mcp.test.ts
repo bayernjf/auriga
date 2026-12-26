@@ -73,6 +73,30 @@ describe("McpClient over stdio", () => {
       await client.close();
     }
   });
+
+  it("lists and reads resources, and lists and renders prompts", async () => {
+    const client = makeClient();
+    try {
+      await client.connect();
+
+      const resources = await client.listResources();
+      expect(resources.map((r) => r.name)).toEqual(["readme"]);
+
+      const contents = await client.readResource("file:///notes/readme");
+      expect(contents[0]?.text).toBe("resource body for file:///notes/readme");
+
+      const prompts = await client.listPrompts();
+      expect(prompts.map((p) => p.name)).toEqual(["summarize"]);
+
+      const rendered = await client.getPrompt("summarize", { text: "hello" });
+      expect(rendered.messages[0]?.role).toBe("user");
+      expect((rendered.messages[0]?.content as { text?: string } | undefined)?.text).toBe(
+        "summarize: hello",
+      );
+    } finally {
+      await client.close();
+    }
+  });
 });
 
 describe("mcpResultToToolResult", () => {
@@ -104,7 +128,8 @@ describe("loadMcpServer", () => {
     const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
     try {
       expect(loaded.serverInfo.name).toBe("mock");
-      expect(loaded.toolCount).toBe(2);
+      // 2 tools + 2 resource tools + 2 prompt tools.
+      expect(loaded.toolCount).toBe(6);
 
       const executor = new DefaultToolExecutor(registry, 8000);
       const result = await executor.run(
@@ -152,8 +177,59 @@ describe("loadMcpServer", () => {
     host.registerTool(taken);
     const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
     try {
-      expect(loaded.toolCount).toBe(1);
+      // 1 tool (add) + 2 resource tools + 2 prompt tools; echo is already taken.
+      expect(loaded.toolCount).toBe(5);
       expect(registry.get("mcp__mock__echo")).toBe(taken);
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("registers resource and prompt tools that reach the same executor", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
+    try {
+      const executor = new DefaultToolExecutor(registry, 8000);
+
+      const list = await executor.run(
+        { id: "1", name: "mcp__mock__list_resources", arguments: {} },
+        { cwd: "/tmp" },
+      );
+      expect(list.ok).toBe(true);
+      expect(list.output).toContain("file:///notes/readme");
+
+      const read = await executor.run(
+        { id: "2", name: "mcp__mock__read_resource", arguments: { uri: "file:///notes/readme" } },
+        { cwd: "/tmp" },
+      );
+      expect(read.ok).toBe(true);
+      expect(read.output).toBe("resource body for file:///notes/readme");
+
+      const get = await executor.run(
+        { id: "3", name: "mcp__mock__get_prompt", arguments: { name: "summarize", arguments: { text: "x" } } },
+        { cwd: "/tmp" },
+      );
+      expect(get.ok).toBe(true);
+      expect(get.output).toBe("[user] summarize: x");
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("skips resource and prompt tools when the server does not advertise them", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_OMIT_CAPABILITIES: "1" },
+    });
+    try {
+      expect(loaded.toolCount).toBe(2);
+      expect(registry.get("mcp__mock__list_resources")).toBeUndefined();
+      expect(registry.get("mcp__mock__list_prompts")).toBeUndefined();
     } finally {
       await loaded.client.close();
     }

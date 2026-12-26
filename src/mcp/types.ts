@@ -70,3 +70,44 @@ export interface McpCallToolResult {
   content: McpContentItem[];
   isError?: boolean;
 }
+
+/** A resource as advertised by resources/list. */
+export interface McpResource {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** One entry in a resources/read result: text, or a base64 blob. */
+export interface McpResourceContent {
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+/** One argument a prompt declares; prompts/get accepts it by name. */
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+/** A prompt template as advertised by prompts/list. */
+export interface McpPrompt {
+  name: string;
+  description?: string;
+  arguments?: McpPromptArgument[];
+}
+
+/** One rendered message in a prompts/get result. */
+export interface McpPromptMessage {
+  role: "user" | "assistant";
+  content: unknown;
+}
+
+export interface McpGetPromptResult {
+  description?: string;
+  messages: McpPromptMessage[];
+}

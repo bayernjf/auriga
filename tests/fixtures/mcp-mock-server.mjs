@@ -28,6 +28,18 @@ const tools = [
   },
 ];
 
+const resources = [
+  { uri: "file:///notes/readme", name: "readme", description: "project readme" },
+];
+
+const prompts = [
+  {
+    name: "summarize",
+    description: "summarize a text",
+    arguments: [{ name: "text", required: true }],
+  },
+];
+
 rl.on("line", (line) => {
   const text = line.trim();
   if (!text) return;
@@ -41,15 +53,43 @@ rl.on("line", (line) => {
 
   switch (msg.method) {
     case "initialize": {
-      // Env knobs let tests exercise version negotiation without another server.
+      // Env knobs let tests exercise version negotiation and capability gating.
       const version = process.env.MCP_MOCK_PROTOCOL_VERSION ?? "2024-11-05";
       const omitVersion = process.env.MCP_MOCK_OMIT_PROTOCOL_VERSION === "1";
+      const omitCaps = process.env.MCP_MOCK_OMIT_CAPABILITIES === "1";
       const result = {
         ...(omitVersion ? {} : { protocolVersion: version }),
-        capabilities: {},
+        capabilities: omitCaps ? {} : { resources: {}, prompts: {} },
         serverInfo: { name: "mock", version: "1.0.0" },
       };
       send({ jsonrpc: "2.0", id: msg.id, result });
+      break;
+    }
+    case "resources/list":
+      send({ jsonrpc: "2.0", id: msg.id, result: { resources } });
+      break;
+    case "resources/read": {
+      const uri = String(msg.params?.uri ?? "");
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { contents: [{ uri, text: `resource body for ${uri}` }] },
+      });
+      break;
+    }
+    case "prompts/list":
+      send({ jsonrpc: "2.0", id: msg.id, result: { prompts } });
+      break;
+    case "prompts/get": {
+      const name = String(msg.params?.name ?? "");
+      const text = String(msg.params?.arguments?.text ?? "");
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          messages: [{ role: "user", content: { type: "text", text: `summarize: ${text}` } }],
+        },
+      });
       break;
     }
     case "tools/list":
