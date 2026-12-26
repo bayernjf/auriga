@@ -161,7 +161,8 @@ Context and improvement:
   --no-budget              Disable the pre-request token budget
   --backend <kind>         Execution backend: local | sandbox (default: local)
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
-                           --backend sandbox is equivalent to --sandbox workspace)
+                           sandbox-exec on macOS, bubblewrap on Linux; --backend sandbox
+                           is equivalent to --sandbox workspace)
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)

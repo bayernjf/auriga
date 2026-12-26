@@ -5,12 +5,15 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { hiddenTest, runHiddenTest } from "../src/eval/asserts.js";
 import { runEvalSet } from "../src/eval/runner.js";
+import { sandboxAvailable } from "../src/tools/sandbox.js";
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "auriga-hidden-test-"));
 }
 
-const macSandbox = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
+const sandboxActive =
+  (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) ||
+  (process.platform === "linux" && sandboxAvailable("linux"));
 
 describe("hidden test diagnostics", () => {
   it("captures exit code and stderr/stdout tail on failure and removes the injected file", () => {
@@ -136,7 +139,7 @@ describe("hidden test diagnostics", () => {
     }
   });
 
-  it.skipIf(!macSandbox)("allows loopback test servers in the sandboxed hidden-test runner", () => {
+  it.skipIf(!sandboxActive)("allows loopback test servers in the sandboxed hidden-test runner", () => {
     const ws = tempDir();
     try {
       const script =
@@ -151,9 +154,10 @@ describe("hidden test diagnostics", () => {
     }
   });
 
-  it.skipIf(!macSandbox)("denies hidden-test reads of host paths outside the allowlist", () => {
+  it.skipIf(!sandboxActive)("denies hidden-test reads of host paths outside the allowlist", () => {
     const ws = tempDir();
-    const shared = mkdtempSync(join("/Users/Shared", "auriga-hidden-leak-"));
+    const hostBase = process.platform === "darwin" ? "/Users/Shared" : tmpdir();
+    const shared = mkdtempSync(join(hostBase, "auriga-hidden-leak-"));
     try {
       const secret = join(shared, "secret.txt");
       writeFileSync(secret, "top-secret", "utf8");

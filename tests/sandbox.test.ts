@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../src/cli/args.js";
@@ -10,6 +10,7 @@ import {
   SANDBOX_EXEC,
   buildSandboxProfile,
   escapeSchemeString,
+  findBwrapPath,
   sandboxAvailable,
   sandboxUnavailableError,
   wrapShellCommand,
@@ -68,20 +69,87 @@ describe("sandbox profile", () => {
   });
 
   it("wraps the command in sandbox-exec with sh -c", () => {
-    const wrapped = wrapShellCommand("echo hi", { cwd: "/work", allowNetwork: false, home: "/home/me" });
+    const wrapped = wrapShellCommand("echo hi", {
+      cwd: "/work",
+      allowNetwork: false,
+      home: "/home/me",
+      platform: "darwin",
+    });
     expect(wrapped.file).toBe(SANDBOX_EXEC);
     expect(wrapped.args.slice(0, 3)).toEqual(["-p", expect.stringContaining("(version 1)"), "/bin/sh"]);
     expect(wrapped.args.slice(3)).toEqual(["-c", "echo hi"]);
   });
 
+  it("builds bubblewrap arguments for workspace, network and read isolation", () => {
+    // Use any existing executable path so the builder runs on macOS too; the
+    // directories must exist because bwrap bind mounts cannot target missing paths.
+    const fakeBwrap = process.execPath;
+    const cwd = realpathSync(makeDir());
+    const sandboxHome = realpathSync(makeDir("auriga-bwrap-home-"));
+    const readable = realpathSync(makeDir("auriga-bwrap-readable-"));
+    const base = wrapShellCommand("echo hi", {
+      cwd,
+      allowNetwork: false,
+      home: "/home/me",
+      platform: "linux",
+      bwrapPath: fakeBwrap,
+    });
+    expect(base.file).toBe(fakeBwrap);
+    expect(base.args).toContain("--ro-bind");
+    expect(base.args).toContain("--unshare-all");
+    expect(base.args).not.toContain("--share-net");
+    expect(base.args).not.toContain("--ro-bind-try");
+    expect(base.args).toContain("--tmpfs");
+    expect(base.args.join(" ")).toContain("--tmpfs /tmp");
+    expect(base.args.join(" ")).not.toContain("--bind /tmp /tmp");
+    expect(base.args.join(" ")).toContain(`--bind ${cwd} ${cwd}`);
+    expect(base.args.slice(-4)).toEqual(["--", "/bin/sh", "-c", "echo hi"]);
+
+    const net = wrapShellCommand("echo hi", {
+      cwd: "/work",
+      allowNetwork: true,
+      home: "/home/me",
+      platform: "linux",
+      bwrapPath: fakeBwrap,
+    });
+    expect(net.args).toContain("--share-net");
+
+    const isolated = wrapShellCommand("echo hi", {
+      cwd,
+      allowNetwork: false,
+      allowLoopbackNetwork: true,
+      home: "/home/me",
+      isolateReads: true,
+      sandboxHome,
+      readableDirs: [readable],
+      platform: "linux",
+      bwrapPath: fakeBwrap,
+    });
+    expect(isolated.args).not.toContain("--ro-bind");
+    expect(isolated.args).toContain("--ro-bind-try");
+    expect(isolated.args).not.toContain("--share-net");
+    expect(isolated.args).toContain("--unshare-all");
+    const isolatedText = isolated.args.join(" ");
+    expect(isolatedText).toContain("--ro-bind-try /usr /usr");
+    expect(isolatedText).toContain(`--ro-bind-try ${readable} ${readable}`);
+    expect(isolatedText).toContain(`--bind ${cwd} ${cwd}`);
+    expect(isolatedText).toContain(`--bind ${sandboxHome} ${sandboxHome}`);
+    // The host /tmp itself is not writable or readable in isolated mode.
+    expect(isolatedText).not.toContain("--bind /tmp /tmp");
+    expect(isolated.args[isolated.args.length - 1]).toContain("ip link set lo up");
+    expect(isolated.args[isolated.args.length - 1]).toContain("echo hi");
+  });
+
   it("reports availability by platform", () => {
-    expect(sandboxAvailable("linux")).toBe(false);
+    expect(sandboxAvailable("linux", "/nonexistent/bwrap-for-test")).toBe(false);
+    expect(sandboxAvailable("linux", process.execPath)).toBe(true);
+    expect(sandboxAvailable("linux")).toBe(findBwrapPath() !== undefined);
     expect(sandboxAvailable("win32")).toBe(false);
     expect(sandboxAvailable("darwin")).toBe(existsSync(SANDBOX_EXEC));
   });
 
-  it("fails closed with an explicit message on unsupported platforms", () => {
-    expect(sandboxUnavailableError("linux")).toContain("not supported on linux");
+  it("fails closed with an explicit message on unavailable platforms", () => {
+    expect(sandboxUnavailableError("linux", "/nonexistent/bwrap-for-test")).toContain("bubblewrap (bwrap) was not found");
     expect(sandboxUnavailableError("win32")).toContain("not supported on win32");
     if (existsSync(SANDBOX_EXEC)) expect(sandboxUnavailableError("darwin")).toBeUndefined();
     else expect(sandboxUnavailableError("darwin")).toContain("was not found");
@@ -252,5 +320,88 @@ describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  }, 60_000);
+});
+
+const linuxBwrap = process.platform === "linux" && sandboxAvailable("linux");
+
+describe.skipIf(!linuxBwrap)("bubblewrap integration", () => {
+  it("allows workspace writes, denies writes outside it and denies network by default", async () => {
+    const root = makeDir();
+    const cwd = join(root, "ws");
+    const outside = join(root, "outside");
+    mkdirSync(cwd);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "keep", "utf8");
+    const ctx = { cwd, sandbox: { mode: "workspace" as const, allowNetwork: false } };
+
+    const inside = await runShellTool.execute({ command: "touch inside.txt" }, ctx);
+    expect(inside.ok).toBe(true);
+    expect(existsSync(join(cwd, "inside.txt"))).toBe(true);
+
+    const denied = await runShellTool.execute({ command: `touch "${join(outside, "pwn.txt")}"` }, ctx);
+    expect(denied.ok).toBe(false);
+    expect(existsSync(join(outside, "pwn.txt"))).toBe(false);
+
+    const kept = await runShellTool.execute({ command: `rm "${join(outside, "keep.txt")}"` }, ctx);
+    expect(kept.ok).toBe(false);
+    expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const command = `node -e "fetch('http://127.0.0.1:${port}').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(2))"`;
+    try {
+      const deniedNet = await runShellTool.execute({ command }, ctx);
+      expect(deniedNet.ok).toBe(false);
+      const allowedNet = await runShellTool.execute(
+        { command },
+        { cwd, sandbox: { mode: "workspace", allowNetwork: true } },
+      );
+      expect(allowedNet.ok).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 60_000);
+
+  it("denies host reads outside the allowlist while keeping node, npm and git usable", async () => {
+    const root = makeDir("auriga-bwrap-read-");
+    const cwd = join(root, "ws");
+    mkdirSync(cwd);
+    const fakeHome = mkdtempSync(join(homedir(), ".auriga-bwrap-read-test-"));
+    dirs.push(fakeHome);
+    const secret = join(fakeHome, "secret.txt");
+    writeFileSync(secret, "top-secret", "utf8");
+    const backend = new SandboxBackend({
+      workspaceRoot: cwd,
+      allowNetwork: false,
+      isolateReads: true,
+      home: fakeHome,
+    });
+
+    const inside = await backend.exec({ command: "echo inside > inside.txt && cat inside.txt" });
+    expect(inside.ok).toBe(true);
+    expect(inside.output).toContain("inside");
+
+    const hostRead = await backend.exec({ id: "read-home", command: `cat "${secret}"` });
+    expect(hostRead.exitCode).not.toBe(0);
+    expect(hostRead.output).not.toContain("top-secret");
+
+    const outsideTmp = mkdtempSync(join("/tmp", "auriga-bwrap-outside-"));
+    dirs.push(outsideTmp);
+    const outsideSecret = join(outsideTmp, "secret.txt");
+    writeFileSync(outsideSecret, "tmp-secret", "utf8");
+    const tmpRead = await backend.exec({ id: "read-tmp", command: `cat "${outsideSecret}"` });
+    expect(tmpRead.exitCode).not.toBe(0);
+    expect(tmpRead.output).not.toContain("tmp-secret");
+
+    const tools = await backend.exec({ id: "tools", command: "node -v && npm --version && git init -q && git status --short" });
+    expect(tools.exitCode).toBe(0);
+    expect(tools.output).toMatch(/v\d+\./);
+    expect(tools.output).toMatch(/\d+\.\d+\.\d+/);
   }, 60_000);
 });

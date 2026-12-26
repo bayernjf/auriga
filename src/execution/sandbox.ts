@@ -23,6 +23,8 @@ export interface SandboxBackendOptions {
   platform?: NodeJS.Platform;
   /** Home directory for the sandbox profile's `~/.auriga` writable path. */
   home?: string;
+  /** Override the bubblewrap binary path (Linux); defaults to PATH lookup. */
+  bwrapPath?: string;
 }
 
 function shellQuote(value: string): string {
@@ -30,11 +32,12 @@ function shellQuote(value: string): string {
 }
 
 /**
- * macOS workspace sandbox backend (AU-91). Wraps LocalBackend with
- * sandbox-exec (SBPL): writes stay inside the workspace, network is denied
- * unless allowed, and the child environment is filtered so host credentials do
- * not leak into sandboxed commands. Unsupported platforms fail closed rather
- * than silently falling back to LocalBackend.
+ * Workspace sandbox backend (AU-91, AU-107). Wraps LocalBackend with
+ * sandbox-exec (SBPL) on macOS or bubblewrap (bwrap) on Linux: writes stay
+ * inside the workspace, network is denied unless allowed, and the child
+ * environment is filtered so host credentials do not leak into sandboxed
+ * commands. Unsupported platforms fail closed rather than silently falling
+ * back to LocalBackend.
  */
 export class SandboxBackend implements ExecutionBackend {
   readonly id = "sandbox";
@@ -44,16 +47,19 @@ export class SandboxBackend implements ExecutionBackend {
   private readonly allowNetwork: boolean;
   readonly isolateReads: boolean;
   private readonly home: string | undefined;
+  private readonly platform: NodeJS.Platform;
+  private readonly bwrapPath: string | undefined;
 
   constructor(options: SandboxBackendOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
     this.allowNetwork = options.allowNetwork;
     this.isolateReads = options.isolateReads === true;
     this.home = options.home;
+    this.platform = options.platform ?? process.platform;
+    this.bwrapPath = options.bwrapPath;
     this.local = new LocalBackend({ workspaceRoot: this.workspaceRoot, envPolicy: "filtered" });
-    const platform = options.platform ?? process.platform;
-    const available = sandboxAvailable(platform);
-    const unavailableReason = sandboxUnavailableError(platform);
+    const available = sandboxAvailable(this.platform, this.bwrapPath);
+    const unavailableReason = sandboxUnavailableError(this.platform, this.bwrapPath);
     this.capabilities = {
       kind: "sandbox",
       local: true,
@@ -109,6 +115,8 @@ export class SandboxBackend implements ExecutionBackend {
     const wrapOptions = {
       cwd,
       allowNetwork: this.allowNetwork,
+      platform: this.platform,
+      ...(this.bwrapPath !== undefined ? { bwrapPath: this.bwrapPath } : {}),
       ...(this.home !== undefined ? { home: this.home } : {}),
       ...(this.isolateReads ? { isolateReads: true } : {}),
       ...(sandboxHome !== undefined ? { sandboxHome } : {}),
@@ -119,6 +127,8 @@ export class SandboxBackend implements ExecutionBackend {
         : wrapShellCommand(request.command, wrapOptions);
 
     // A read-isolated shell must not inherit host-home pointers through env.
+    // On Linux non-isolated sandbox runs, /tmp is a private tmpfs, so redirect
+    // any inherited TMPDIR to it instead of a host path that is not mounted.
     const envOverlay: Record<string, string | undefined> | undefined =
       sandboxHome !== undefined
         ? {
@@ -138,7 +148,9 @@ export class SandboxBackend implements ExecutionBackend {
             NPM_CONFIG_PREFIX: undefined,
             GIT_CONFIG_GLOBAL: undefined,
           }
-        : request.env;
+        : this.platform === "linux"
+          ? { ...(request.env ?? {}), TMPDIR: "/tmp", TMP: "/tmp", TEMP: "/tmp" }
+          : request.env;
     const forwarded: ExecRequest = {
       command: wrapped.file,
       args: wrapped.args,

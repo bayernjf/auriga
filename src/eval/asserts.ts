@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { tmpdir } from "node:os";
 import type { LogEvent } from "../log/events.js";
-import { SANDBOX_EXEC, buildSandboxProfile, sandboxAvailable } from "../tools/sandbox.js";
+import { sandboxAvailable, wrapShellCommand } from "../tools/sandbox.js";
 import type { CheckResult, EvalContext } from "./types.js";
 import { materializeWorkspaceDirs } from "./workspace.js";
 
@@ -194,17 +194,19 @@ export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTe
     writeFileSync(target, spec.content, "utf8");
     if (sandboxAvailable()) {
       // Agent-modified workspace source executes inside the hidden test. Wrap
-      // the grader in the same default-deny read profile as eval shells so it
-      // cannot read host home, /tmp siblings or other absolute host paths; the
-      // synthetic HOME/TMPDIR gives legitimate temp-dir tests a writable area.
-      const profile = buildSandboxProfile({
+      // the grader in the same default-deny read sandbox as eval shells
+      // (sandbox-exec on macOS, bubblewrap on Linux) so it cannot read host
+      // home, /tmp siblings or other absolute host paths; the synthetic
+      // HOME/TMPDIR gives legitimate temp-dir tests a writable area. Loopback
+      // stays available so local HTTP test fixtures can bind 127.0.0.1.
+      const wrapped = wrapShellCommand(command, {
         cwd: workspace,
         allowNetwork: false,
         allowLoopbackNetwork: true,
         isolateReads: true,
         sandboxHome,
       });
-      execFileSync(SANDBOX_EXEC, ["-p", profile, "/bin/sh", "-c", command], {
+      execFileSync(wrapped.file, wrapped.args, {
         cwd: workspace,
         env,
         stdio: ["ignore", "pipe", "pipe"],

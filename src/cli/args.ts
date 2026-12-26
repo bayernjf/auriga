@@ -77,7 +77,7 @@ export interface CliArgs {
   noBudget?: boolean;
   /** `--backend`: execution backend (local default; sandbox wraps run_shell/scripts). */
   backend?: "local" | "sandbox";
-  /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS). */
+  /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS, bubblewrap on Linux). */
   sandbox?: "off" | "workspace";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
   sandboxNetwork?: boolean;
