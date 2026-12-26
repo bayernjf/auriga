@@ -9,9 +9,9 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.8.0: GitHub tag `v0.8.0` and GitHub Release published (npm
-  `latest` is still `0.4.0`; publishing both 0.5.0 and 0.8.0 to npm awaits a
-  valid publish token). 0.8.0 rolls up the 0.6.0–0.8.0
+- Version 0.8.0: GitHub tag `v0.8.0`, GitHub Release, and npm
+  `@bayjf/auriga@0.8.0` published (`latest = 0.8.0`; 0.5.0 remains
+  unpublished on npm and is tracked separately). 0.8.0 rolls up the 0.6.0–0.8.0
   capability batches (AU-84 through AU-91): plan mode and checkpoints, repo
   map, post-edit LSP diagnostics, Skill 2.0 packages, session fork/search/
   verify, resilient model requests with fallback, and pluggable local/sandbox
@@ -41,15 +41,15 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.4.0` as `latest` for now; the `0.8.0` GitHub Release tarball
-(`bayjf-auriga-0.8.0.tgz`) and source are available.
+npm serves `0.8.0` as `latest`; the `0.8.0` GitHub Release tarball
+(`bayjf-auriga-0.8.0.tgz`) and source are also available.
 
-From npm (`latest` is `0.4.0`):
+From npm (`latest` is `0.8.0`):
 
 ```bash
-npm i -g @bayjf/auriga@0.4.0
+npm i -g @bayjf/auriga@0.8.0
 # or
-npx @bayjf/auriga@0.4.0 --version
+npx @bayjf/auriga@0.8.0 --version
 ```
 
 From the `0.8.0` GitHub Release tarball:
