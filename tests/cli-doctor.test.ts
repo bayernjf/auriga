@@ -19,9 +19,16 @@ const HUB_ENV = { MODEL_HUB_URL: "http://127.0.0.1:8791", MODEL_HUB_TOKEN: "sekr
 describe("runDoctor", () => {
   it("passes every check and exits 0 when a model is configured", () => {
     const home = tempDir();
-    const report = runDoctor({ env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
+    const report = runDoctor({
+      env: HUB_ENV,
+      home,
+      nodeVersion: "22.23.1",
+      engines: ">=22.0.0",
+      platform: "linux",
+      bwrapPath: process.execPath,
+    });
     expect(report.exitCode).toBe(0);
-    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok"]);
+    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok"]);
   });
 
   it("fails when Node is below the engines lower bound", () => {
@@ -69,6 +76,35 @@ describe("runDoctor", () => {
     const report = runDoctor({ env: {}, home, nodeVersion: "22.23.1", engines: ">=22.0.0" });
     expect(report.checks.find((c) => c.label === "model config")?.detail).toContain(join(home, ".auriga", "model.json"));
   });
+
+  it("reports the sandbox backend and warns when the wrapper is absent", () => {
+    const home = tempDir();
+    const present = runDoctor({
+      env: HUB_ENV,
+      home,
+      nodeVersion: "22.23.1",
+      engines: ">=22.0.0",
+      platform: "linux",
+      bwrapPath: process.execPath,
+    });
+    const presentCheck = present.checks.find((c) => c.label === "sandbox");
+    expect(presentCheck?.status).toBe("ok");
+    expect(presentCheck?.detail).toContain("bubblewrap");
+    expect(presentCheck?.detail).toContain("read isolation supported");
+
+    const missing = runDoctor({
+      env: HUB_ENV,
+      home,
+      nodeVersion: "22.23.1",
+      engines: ">=22.0.0",
+      platform: "linux",
+      bwrapPath: "/nonexistent/bwrap",
+    });
+    const missingCheck = missing.checks.find((c) => c.label === "sandbox");
+    expect(missingCheck?.status).toBe("warn");
+    expect(missingCheck?.detail).toContain("bubblewrap");
+    expect(missing.exitCode).toBe(0);
+  });
 });
 
 describe("acpSelfCheck", () => {
@@ -100,6 +136,7 @@ describe("auriga doctor", () => {
     expect(res.stdout).toContain("[ok] node:");
     expect(res.stdout).toContain("[ok] model config:");
     expect(res.stdout).toContain("[ok] session dir:");
+    expect(res.stdout).toMatch(/\[(ok|warn)\] sandbox: /);
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 

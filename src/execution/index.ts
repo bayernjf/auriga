@@ -53,9 +53,9 @@ export function backendForContext(ctx: {
 /** Resolve the CLI/runtime backend choice from `--backend` and legacy `--sandbox`. */
 export function resolveBackendKind(choice: {
   backend?: ConfiguredBackendKind;
-  sandbox?: "off" | "workspace";
+  sandbox?: "off" | "workspace" | "strict";
 }): ConfiguredBackendKind {
-  if (choice.backend === "sandbox" || choice.sandbox === "workspace") return "sandbox";
+  if (choice.backend === "sandbox" || choice.sandbox === "workspace" || choice.sandbox === "strict") return "sandbox";
   return "local";
 }
 

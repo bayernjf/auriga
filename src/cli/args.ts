@@ -77,8 +77,8 @@ export interface CliArgs {
   noBudget?: boolean;
   /** `--backend`: execution backend (local default; sandbox wraps run_shell/scripts). */
   backend?: "local" | "sandbox";
-  /** `--sandbox`: off (default) or workspace (sandbox-exec on macOS, bubblewrap on Linux). */
-  sandbox?: "off" | "workspace";
+  /** `--sandbox`: off (default), workspace (sandbox-exec on macOS, bubblewrap on Linux), or strict (sandbox + read isolation, fail when no wrapper). */
+  sandbox?: "off" | "workspace" | "strict";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
   sandboxNetwork?: boolean;
   /** `--sandbox-read-isolation`: deny all host reads except the explicit allowlist inside the workspace sandbox. */
@@ -260,7 +260,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let contextWindow: number | undefined;
   let noBudget = false;
   let backendChoice: "local" | "sandbox" | undefined;
-  let sandboxMode: "off" | "workspace" | undefined;
+  let sandboxMode: "off" | "workspace" | "strict" | undefined;
   let sandboxNetwork = false;
   let sandboxReadIsolation = false;
   let resume = false;
@@ -413,9 +413,9 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--sandbox") {
       const value = optionArgv[++i];
-      if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace";
-      else if (value === "off" || value === "workspace") sandboxMode = value;
-      else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace)`;
+      if (value === undefined) usageError ??= "--sandbox requires a value: off | workspace | strict";
+      else if (value === "off" || value === "workspace" || value === "strict") sandboxMode = value;
+      else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace | strict)`;
     }
     else if (a === "--sandbox-network") sandboxNetwork = true;
     else if (a === "--sandbox-read-isolation") sandboxReadIsolation = true;
@@ -484,10 +484,10 @@ export function parseArgs(argv: string[]): CliArgs {
   if (backendChoice === "sandbox" && sandboxMode === "off") {
     usageError ??= "--backend sandbox conflicts with --sandbox off";
   }
-  if (backendChoice === "local" && sandboxMode === "workspace") {
-    usageError ??= "--backend local conflicts with --sandbox workspace";
+  if (backendChoice === "local" && (sandboxMode === "workspace" || sandboxMode === "strict")) {
+    usageError ??= `--backend local conflicts with --sandbox ${sandboxMode}`;
   }
-  const sandboxChosen = backendChoice === "sandbox" || sandboxMode === "workspace";
+  const sandboxChosen = backendChoice === "sandbox" || sandboxMode === "workspace" || sandboxMode === "strict";
   if (sandboxReadIsolation && !sandboxChosen) {
     usageError ??= "--sandbox-read-isolation requires the sandbox execution backend";
   }

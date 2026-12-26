@@ -69,6 +69,7 @@ import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
 import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { resolveBackendKind } from "./execution/index.js";
+import { sandboxAvailable, sandboxUnavailableError } from "./tools/sandbox.js";
 import { exitCodeForReason } from "./cli/exit.js";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "./cli/doctor.js";
 import { AuthLoginError, runAuthLogin } from "./cli/auth.js";
@@ -160,9 +161,11 @@ Context and improvement:
   --context-window <n>     Model context window in tokens (enables request budget)
   --no-budget              Disable the pre-request token budget
   --backend <kind>         Execution backend: local | sandbox (default: local)
-  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
-                           sandbox-exec on macOS, bubblewrap on Linux; --backend sandbox
-                           is equivalent to --sandbox workspace)
+  --sandbox <mode>         Run shell in a workspace sandbox: off | workspace | strict
+                           (default: off; sandbox-exec on macOS, bubblewrap on Linux;
+                           --backend sandbox is equivalent to --sandbox workspace;
+                           strict demands sandbox + read isolation and fails when no
+                           wrapper is available)
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
@@ -1008,10 +1011,37 @@ function argsBackendKind(args: CliArgs): "local" | "sandbox" {
   });
 }
 
+/**
+ * Resolve the eval-family backend and make the fallback observable: a
+ * `--sandbox strict` request that cannot be honoured stops with exit 2, and a
+ * silent default fallback to local writes the reason to stderr. Returns null
+ * when the caller must abort.
+ */
+function resolveEvalBackend(
+  args: CliArgs,
+  command: string,
+): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean } | null {
+  const { backend, sandboxReadIsolation, strictUnavailable, fallbackReason } = evalBackendChoice(args);
+  if (strictUnavailable !== undefined) {
+    process.stderr.write(`[${command}] ${strictUnavailable}\n`);
+    process.exitCode = 2;
+    return null;
+  }
+  if (fallbackReason !== undefined) {
+    process.stderr.write(`[${command}] sandbox unavailable, falling back to the local backend: ${fallbackReason}\n`);
+  }
+  return {
+    backend,
+    ...(sandboxReadIsolation === true ? { sandboxReadIsolation: true } : {}),
+  };
+}
+
 
 
 async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
-  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
+  const choice = resolveEvalBackend(args, "improve");
+  if (choice === null) return;
+  const { backend: backendKind, sandboxReadIsolation } = choice;
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -1329,7 +1359,9 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
  * its own workspace, so a per-case timeout can actually kill the run.
  */
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
-  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
+  const choice = resolveEvalBackend(args, "eval");
+  if (choice === null) return;
+  const { backend: backendKind, sandboxReadIsolation } = choice;
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1422,7 +1454,9 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 
 /** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
-  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
+  const choice = resolveEvalBackend(args, "memory-ab");
+  if (choice === null) return;
+  const { backend: backendKind, sandboxReadIsolation } = choice;
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1912,6 +1946,13 @@ async function main(): Promise<void> {
   // Plan mode is the outermost gate: an interactive "allow" cannot bypass it.
   const sessionPermission: Permission = new PlanPermission(interactivePermission, () => planController.mode === "plan");
   const backendKind = argsBackendKind(args);
+  // `--sandbox strict` demands a real wrapper: refuse to start a normal session
+  // on a host that would otherwise run every shell unsandboxed.
+  if (args.sandbox === "strict" && !sandboxAvailable()) {
+    process.stderr.write(`[sandbox] ${sandboxUnavailableError() ?? "workspace sandbox is unavailable"}\n`);
+    process.exitCode = 2;
+    return;
+  }
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
@@ -1934,7 +1975,7 @@ async function main(): Promise<void> {
           sandbox: {
             mode: "workspace" as const,
             allowNetwork: args.sandboxNetwork === true,
-            ...(args.sandboxReadIsolation ? { isolateReads: true } : {}),
+            ...(args.sandboxReadIsolation || args.sandbox === "strict" ? { isolateReads: true } : {}),
           },
         }
       : {}),

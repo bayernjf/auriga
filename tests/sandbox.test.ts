@@ -12,6 +12,7 @@ import {
   escapeSchemeString,
   findBwrapPath,
   sandboxAvailable,
+  sandboxBackendInfo,
   sandboxUnavailableError,
   wrapShellCommand,
 } from "../src/tools/sandbox.js";
@@ -146,6 +147,29 @@ describe("sandbox profile", () => {
     expect(sandboxAvailable("linux")).toBe(findBwrapPath() !== undefined);
     expect(sandboxAvailable("win32")).toBe(false);
     expect(sandboxAvailable("darwin")).toBe(existsSync(SANDBOX_EXEC));
+  });
+
+  it("describes the sandbox backend for doctor and eval fallback reporting", () => {
+    const present = sandboxBackendInfo("linux", process.execPath);
+    expect(present).toMatchObject({
+      platform: "linux",
+      wrapper: "bubblewrap",
+      available: true,
+      wrapperPath: process.execPath,
+      readIsolationSupported: true,
+    });
+    expect(present.reason).toBeUndefined();
+
+    const missing = sandboxBackendInfo("linux", "/nonexistent/bwrap-for-test");
+    expect(missing.available).toBe(false);
+    expect(missing.readIsolationSupported).toBe(false);
+    expect(missing.reason).toContain("bubblewrap (bwrap) was not found");
+
+    expect(sandboxBackendInfo("win32")).toMatchObject({
+      wrapper: "unsupported",
+      available: false,
+      readIsolationSupported: false,
+    });
   });
 
   it("fails closed with an explicit message on unavailable platforms", () => {

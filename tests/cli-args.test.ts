@@ -120,6 +120,11 @@ describe("parseArgs", () => {
     const legacy = parseArgs(["--sandbox", "workspace", "go"]);
     expect(legacy.backend).toBeUndefined();
     expect(legacy.sandbox).toBe("workspace");
+    const strict = parseArgs(["--sandbox", "strict", "go"]);
+    expect(strict.sandbox).toBe("strict");
+    expect(strict.usageError).toBeUndefined();
+    expect(parseArgs(["--backend", "local", "--sandbox", "strict", "go"]).usageError).toContain("conflicts");
+    expect(parseArgs(["--sandbox", "strict", "--sandbox-read-isolation", "go"]).usageError).toBeUndefined();
   });
 
   it("parses repo map flags and rejects invalid budgets", () => {
