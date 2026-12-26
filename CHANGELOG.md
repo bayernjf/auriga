@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Interactive slash completion improvements (AU-111): typing a lone `/` on a
+  TTY now shows the command menu immediately (same native list as Tab, guarded
+  on readline's internal hook); `/model <TAB>` completes model aliases from
+  the cached catalog and `/skill <TAB>` completes skill names, alongside the
+  existing `/skill:<TAB>` and `@` path completion.
 - MCP protocol completion (AU-110): `initialize` now negotiates the protocol
   version and refuses unsupported or missing versions; servers advertising
   `resources` / `prompts` capabilities get read-only discovery/read tools
