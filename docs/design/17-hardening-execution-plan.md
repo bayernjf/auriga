@@ -225,6 +225,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 
 **实现注记（2026-12-26，AU-102）**：`exportRepoSnapshot` 的 `git archive` 增加 `-- . :!evals`，repo eval 快照不再携带 `evals/`（隐藏测试路径、goldenCommit、allowPaths 等尺子信息）；隐藏测试仍由父进程从宿主仓库的 golden 提交读取并在判分时注入。详见 `docs/iteration/2026-12-26-au-102.md`。
 
+**实现注记（2026-12-26，AU-103）**：`isolateReads` 模式额外 deny `/tmp` 与 `/private/tmp` 的 `file-read-data`，读写白名单只保留工作区、合成 HOME、Node 运行时与显式 `readableDirs`；工作区位于 `/tmp` 下仍由 allow 规则放行。普通 sandbox 行为不变。详见 `docs/iteration/2026-12-26-au-103.md`。
+
 **实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
 
 **实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。

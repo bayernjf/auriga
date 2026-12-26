@@ -43,6 +43,9 @@ All notable changes to this project are documented here. The format follows
   archive (AU-102), hiding case specs (hidden test paths, golden commits and
   allow lists) from the agent workspace while grading still reads tests from
   the host repository.
+- Read-isolated sandbox shells now also deny file reads and writes under the
+  global `/tmp` and `/private/tmp` trees, keeping only the workspace and their
+  per-exec synthetic HOME writable/readable temp area (AU-103).
 
 ### Changed
 
