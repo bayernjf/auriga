@@ -82,6 +82,15 @@ describe("evalChildArgv", () => {
     expect(evalRunSettings({ ...base, planMode: true }, {}).planMode).toBe(true);
   });
 
+  it("forwards sandbox loopback opt-in and records it in settings", () => {
+    const run = { ...base, backend: "sandbox" as const, sandboxLoopback: true };
+    const argv = evalChildArgv(run, "go", "/ws", "/logs/x.jsonl");
+    expect(argv[argv.indexOf("--backend") + 1]).toBe("sandbox");
+    expect(argv).toContain("--sandbox-loopback");
+    expect(evalRunSettings(run, {}).sandboxLoopback).toBe(true);
+    expect(evalRunSettings(base, {}).sandboxLoopback).toBeUndefined();
+  });
+
   it("forwards the pre-request budget flags when configured", () => {
     const argv = evalChildArgv(
       { ...base, contextWindow: 128000, noBudget: true },

@@ -44,11 +44,32 @@ describe("OpenAIAdapter rate-limit retry", () => {
 
     const pending = adapter.generate(messages, tools);
     const caught = pending.catch((e) => e as Error);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     const err = (await caught) as Error;
 
-    expect(calls).toBe(5);
+    expect(calls).toBe(6);
     expect(String(err)).toContain("429");
+  });
+
+  it("waits through a 60s backoff window and succeeds on the sixth attempt without Retry-After", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls <= 5) return new Response("slow down", { status: 429 });
+      return new Response(okBody(), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const adapter = new OpenAIAdapter(config, fetchImpl);
+
+    const pending = adapter.generate(messages, tools);
+    const caught = pending.catch((e) => e as Error);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(calls).toBe(5);
+    await vi.advanceTimersByTimeAsync(2);
+    const result = await caught;
+    expect(result).not.toBeInstanceOf(Error);
+    expect(calls).toBe(6);
+    expect((result as { content?: string }).content).toBe("ok");
   });
 
   it("does not retry a deterministic 400", async () => {

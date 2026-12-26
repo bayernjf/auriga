@@ -17,6 +17,8 @@ import type {
 export interface SandboxBackendOptions {
   workspaceRoot: string;
   allowNetwork: boolean;
+  /** When network is denied, still allow localhost bind/inbound/outbound (local test servers). */
+  allowLoopbackNetwork?: boolean;
   /** Deny host reads except workspace, runtime/system dirs and readableDirs; uses a synthetic HOME for child commands. */
   isolateReads?: boolean;
   /** Override the platform check in tests; defaults to process.platform. */
@@ -71,6 +73,7 @@ export class SandboxBackend implements ExecutionBackend {
   readonly workspaceRoot: string;
   private readonly local: LocalBackend;
   private readonly allowNetwork: boolean;
+  private readonly allowLoopbackNetwork: boolean;
   readonly isolateReads: boolean;
   private readonly home: string | undefined;
   private readonly platform: NodeJS.Platform;
@@ -79,6 +82,7 @@ export class SandboxBackend implements ExecutionBackend {
   constructor(options: SandboxBackendOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
     this.allowNetwork = options.allowNetwork;
+    this.allowLoopbackNetwork = options.allowLoopbackNetwork === true;
     this.isolateReads = options.isolateReads === true;
     this.home = options.home;
     this.platform = options.platform ?? process.platform;
@@ -141,6 +145,7 @@ export class SandboxBackend implements ExecutionBackend {
     const wrapOptions = {
       cwd,
       allowNetwork: this.allowNetwork,
+      ...(this.allowLoopbackNetwork ? { allowLoopbackNetwork: true } : {}),
       platform: this.platform,
       ...(this.bwrapPath !== undefined ? { bwrapPath: this.bwrapPath } : {}),
       ...(this.home !== undefined ? { home: this.home } : {}),

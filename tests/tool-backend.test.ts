@@ -291,15 +291,17 @@ describe("runtime and loop backend wiring", () => {
     const plain = evalChildArgv(base, "go", "/ws", "/logs/x.jsonl");
     expect(plain).not.toContain("--backend");
     expect(plain).not.toContain("--sandbox-network");
+    expect(plain).not.toContain("--sandbox-loopback");
     expect(plain).not.toContain("--sandbox-read-isolation");
     const sandbox = evalChildArgv(
-      { ...base, backend: "sandbox", sandboxNetwork: true, sandboxReadIsolation: true },
+      { ...base, backend: "sandbox", sandboxNetwork: true, sandboxLoopback: true, sandboxReadIsolation: true },
       "go",
       "/ws",
       "/logs/x.jsonl",
     );
     expect(sandbox[sandbox.indexOf("--backend") + 1]).toBe("sandbox");
     expect(sandbox).toContain("--sandbox-network");
+    expect(sandbox).toContain("--sandbox-loopback");
     expect(sandbox).toContain("--sandbox-read-isolation");
   });
 });

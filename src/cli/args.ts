@@ -87,6 +87,8 @@ export interface CliArgs {
   sandbox?: "off" | "workspace" | "strict";
   /** `--sandbox-network`: allow network inside the workspace sandbox. */
   sandboxNetwork?: boolean;
+  /** `--sandbox-loopback`: with network denied, still allow localhost bind/inbound/outbound (local test servers). */
+  sandboxLoopback?: boolean;
   /** `--sandbox-read-isolation`: deny all host reads except the explicit allowlist inside the workspace sandbox. */
   sandboxReadIsolation?: boolean;
   resume?: boolean;
@@ -275,6 +277,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let backendChoice: "local" | "sandbox" | undefined;
   let sandboxMode: "off" | "workspace" | "strict" | undefined;
   let sandboxNetwork = false;
+  let sandboxLoopback = false;
   let sandboxReadIsolation = false;
   let resume = false;
   let resumeId: string | undefined;
@@ -450,6 +453,7 @@ export function parseArgs(argv: string[]): CliArgs {
       else usageError ??= `--sandbox: unknown value "${value}" (expected off | workspace | strict)`;
     }
     else if (a === "--sandbox-network") sandboxNetwork = true;
+    else if (a === "--sandbox-loopback") sandboxLoopback = true;
     else if (a === "--sandbox-read-isolation") sandboxReadIsolation = true;
     else if (a === "--since") since = optionArgv[++i];
     else if (a === "--resume") {
@@ -523,6 +527,9 @@ export function parseArgs(argv: string[]): CliArgs {
   if (sandboxReadIsolation && !sandboxChosen) {
     usageError ??= "--sandbox-read-isolation requires the sandbox execution backend";
   }
+  if (sandboxLoopback && !sandboxChosen) {
+    usageError ??= "--sandbox-loopback requires the sandbox execution backend";
+  }
 
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile, pipelineFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
@@ -567,6 +574,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (backendChoice !== undefined) args.backend = backendChoice;
   if (sandboxMode !== undefined) args.sandbox = sandboxMode;
   if (sandboxNetwork) args.sandboxNetwork = true;
+  if (sandboxLoopback) args.sandboxLoopback = true;
   if (sandboxReadIsolation) args.sandboxReadIsolation = true;
   if (resume) args.resume = true;
   if (resumeId !== undefined) args.resumeId = resumeId;

@@ -88,6 +88,7 @@
 | [`iteration/2026-12-27-au-116.md`](iteration/2026-12-27-au-116.md) | AU-116 pipeline 选择回滚 CLI：`--pipeline-rollback` 追加恢复版本、未知版本列历史、退出码与边界 |
 | [`iteration/2026-12-27-real-eval-repomap-ab.md`](iteration/2026-12-27-real-eval-repomap-ab.md) | 2026-12-27 真实 eval（直连 agnes-cn）六例 3/6 与 repo-map 两任务真实 A/B 结果、归因与后续 |
 | [`iteration/2026-12-27-au-117.md`](iteration/2026-12-27-au-117.md) | AU-117 合成 HOME 清理兜底：`cleanupSandboxHome` 重试与 best effort 吞错、单测与验证门 |
+| [`iteration/2026-12-27-au-118.md`](iteration/2026-12-27-au-118.md) | AU-118 沙箱 loopback 选项与 429 完整 60 秒退避：`--sandbox-loopback` 透传、6 次尝试策略、单测与真实单例验证 |
 
 ## 子目录
 
@@ -95,7 +96,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 63 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 64 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

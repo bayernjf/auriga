@@ -114,6 +114,8 @@ export interface EvalRunOptions {
   backend?: "local" | "sandbox";
   /** Forward `--sandbox-network` for sandbox child runs. */
   sandboxNetwork?: boolean;
+  /** Forward `--sandbox-loopback` so local test servers can bind/connect under a denied-network sandbox. */
+  sandboxLoopback?: boolean;
   /** Forward `--sandbox-read-isolation` so sandboxed child shells cannot read host files. */
   sandboxReadIsolation?: boolean;
   nodeBin?: string;
@@ -158,6 +160,7 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.noBudget) argv.push("--no-budget");
   if (opts.backend !== undefined) argv.push("--backend", opts.backend);
   if (opts.sandboxNetwork) argv.push("--sandbox-network");
+  if (opts.sandboxLoopback) argv.push("--sandbox-loopback");
   if (opts.sandboxReadIsolation) argv.push("--sandbox-read-isolation");
   if (opts.extraArgv) argv.push(...opts.extraArgv);
   // A goal may start with a dash; the separator keeps it out of option parsing.
@@ -305,6 +308,7 @@ export interface EvalRunSettings {
   /** Forward `--lsp` (and optional `--lsp-config`) for post-edit diagnostics. */
   lsp?: { config?: string };
   backend?: "local" | "sandbox";
+  sandboxLoopback?: boolean;
   sandboxReadIsolation?: boolean;
   model?: EvalModelDescriptor;
 }
@@ -416,6 +420,7 @@ export function evalRunSettings(
     ...(run.planMode ? { planMode: true } : {}),
     ...(run.lsp !== undefined ? { lsp: run.lsp } : {}),
     ...(run.backend !== undefined ? { backend: run.backend } : {}),
+    ...(run.sandboxLoopback ? { sandboxLoopback: true } : {}),
     ...(run.sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
     ...(model !== undefined ? { model } : {}),
   };

@@ -19,6 +19,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 export interface SandboxOptions {
   mode: "workspace";
   allowNetwork: boolean;
+  /** Keep external network denied but allow localhost bind/inbound/outbound (local test servers). */
+  allowLoopbackNetwork?: boolean;
   /** Deny host reads except workspace, synthetic HOME, runtime/system dirs (used by eval runs). */
   isolateReads?: boolean;
 }
