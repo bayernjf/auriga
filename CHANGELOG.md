@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sandbox policy observability (AU-109): `auriga doctor` now reports the
+  workspace sandbox backend (`sandbox-exec` on macOS, `bubblewrap` on Linux,
+  read-isolation support, or a warning + reason when unavailable);
+  `--eval` / `--improve` / `--eval-memory-ab` now print why the default fell
+  back to `local`; new `--sandbox strict` demands sandbox + read isolation and
+  exits 2 instead of falling back when the host has no wrapper.
 - CI now installs `bubblewrap` on `ubuntu-latest` and asserts it is available,
   so Linux workspace/read-isolation sandbox and hidden-test grading tests run
   in the Node 22/24 matrix instead of skipping (AU-108).

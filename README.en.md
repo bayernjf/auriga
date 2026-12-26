@@ -27,7 +27,7 @@ long-term goal of an auditable self-improvement loop.
   alias `agnes-flash` upstream is unreachable from this machine; the direct
   `agnes-3.0-flash` endpoint works but is slow/intermittent. See
   `docs/iteration/2026-12-25-real-eval-v080.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-108 (eval timeout
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-109 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
@@ -36,7 +36,9 @@ long-term goal of an auditable self-improvement loop.
   allowlist, trusted dependency refresh before hidden-test grading, sandboxed
   hidden-test grading with a synthetic HOME and loopback-only network,
   Linux bubblewrap workspace/read-isolation sandboxes, CI-enforced bubblewrap
-  sandbox tests on ubuntu-latest, and eval-spec removal from repo snapshots) are
+  sandbox tests on ubuntu-latest, sandbox policy observability (doctor sandbox
+  check, eval fallback reasons, `--sandbox strict`), and eval-spec removal
+  from repo snapshots) are
   recorded under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 
@@ -157,7 +159,10 @@ Security defaults:
   absolute host paths stay unreadable; Linux uses a private tmpfs for
   `/tmp`/`/var/tmp` in default mode). Eval/improve default to sandbox + read
   isolation when a wrapper is available; explicit sandbox fails closed when
-  it is missing (eval falls back to local). `http_fetch` also honors the
+  it is missing (eval falls back to local with a stderr reason unless
+  `--sandbox strict` is set, which exits 2). `auriga doctor` reports the
+  sandbox wrapper and read-isolation support (warn when unavailable).
+  `http_fetch` also honors the
   backend's `network` and `available` capabilities, refusing denied/unavailable
   backends before opening a socket. Do not run D3 on untrusted repositories
   or prompts.
