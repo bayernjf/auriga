@@ -21,7 +21,7 @@ import type { Termination, TokenUsage } from "../types.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
 import type { ModelResolution } from "../model/config.js";
 import { resolveBackendKind } from "../execution/index.js";
-import { sandboxAvailable, sandboxUnavailableError } from "../tools/sandbox.js";
+import { sandboxAvailable, sandboxUnavailableReason } from "../tools/sandbox.js";
 
 /** Safety net for eval cases that do not specify their own timeout. */
 export const DEFAULT_EVAL_CASE_TIMEOUT_MS = 600_000;
@@ -58,7 +58,7 @@ export function evalBackendChoice(
       return {
         backend: "sandbox",
         sandboxReadIsolation: true,
-        strictUnavailable: sandboxUnavailableError(platform) ?? "workspace sandbox is unavailable",
+        strictUnavailable: sandboxUnavailableReason(platform),
       };
     }
     return { backend: "sandbox", sandboxReadIsolation: true };
@@ -66,10 +66,7 @@ export function evalBackendChoice(
   const explicit = args.backend !== undefined || args.sandbox !== undefined;
   if (!explicit) {
     if (!available) {
-      return {
-        backend: "local",
-        fallbackReason: sandboxUnavailableError(platform) ?? "workspace sandbox is unavailable",
-      };
+      return { backend: "local", fallbackReason: sandboxUnavailableReason(platform) };
     }
     return { backend: "sandbox", sandboxReadIsolation: true };
   }

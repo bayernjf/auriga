@@ -48,12 +48,8 @@ export function sandboxAvailable(platform: NodeJS.Platform = process.platform, b
   return false;
 }
 
-/** A workspace sandbox request must never silently become an unsandboxed run. */
-export function sandboxUnavailableError(
-  platform: NodeJS.Platform = process.platform,
-  bwrapPath?: string | null,
-): string | undefined {
-  if (sandboxAvailable(platform, bwrapPath)) return undefined;
+/** Platform-specific message for a host without a workspace sandbox wrapper. */
+export function sandboxUnavailableReason(platform: NodeJS.Platform = process.platform): string {
   if (platform === "darwin") {
     return `workspace sandbox is unavailable: ${SANDBOX_EXEC} was not found; use --sandbox off to explicitly run without isolation`;
   }
@@ -61,6 +57,15 @@ export function sandboxUnavailableError(
     return "workspace sandbox is unavailable: bubblewrap (bwrap) was not found; install bubblewrap or use --sandbox off to explicitly run without isolation";
   }
   return `workspace sandbox is not supported on ${platform}; use --sandbox off to explicitly run without isolation`;
+}
+
+/** A workspace sandbox request must never silently become an unsandboxed run. */
+export function sandboxUnavailableError(
+  platform: NodeJS.Platform = process.platform,
+  bwrapPath?: string | null,
+): string | undefined {
+  if (sandboxAvailable(platform, bwrapPath)) return undefined;
+  return sandboxUnavailableReason(platform);
 }
 
 /** Structured view of the host's workspace sandbox, shared by `doctor` and eval fallback reporting. */
