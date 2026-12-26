@@ -265,7 +265,7 @@ describe("sandbox profile", () => {
 });
 
 describe.skipIf(!sandboxAvailable())("workspace sandbox loopback", () => {
-  it("allows localhost test servers only when allowLoopbackNetwork is set", async () => {
+  it("allows localhost test servers and denies them on macOS without allowLoopbackNetwork", async () => {
     const cwd = makeDir("auriga-sandbox-loopback-");
     const script =
       "node -e \"const http=require('http');const s=http.createServer((q,r)=>r.end('ok'));s.listen(0,'127.0.0.1',()=>{const p=s.address().port;fetch('http://127.0.0.1:'+p).then(r=>r.text()).then(t=>{s.close();process.exit(t==='ok'?0:1)}).catch(()=>{s.close();process.exit(2)})})\"";
@@ -273,7 +273,11 @@ describe.skipIf(!sandboxAvailable())("workspace sandbox loopback", () => {
       { command: script },
       { cwd, sandbox: { mode: "workspace", allowNetwork: false } },
     );
-    expect(denied.ok).toBe(false);
+    // macOS SBPL shares the host network stack and denies loopback by default.
+    // Linux bwrap already runs in a private network namespace where loopback
+    // is isolated from the host, so self-bound local servers may work without
+    // the opt-in; host access remains blocked either way.
+    if (process.platform === "darwin") expect(denied.ok).toBe(false);
 
     const allowed = await runShellTool.execute(
       { command: script },
