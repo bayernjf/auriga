@@ -46,6 +46,21 @@ describe("sandbox profile", () => {
     expect(profile).toContain("(allow file-write*");
   });
 
+  it("can allow localhost network while denying external network", () => {
+    const profile = buildSandboxProfile({
+      cwd: "/work",
+      allowNetwork: false,
+      allowLoopbackNetwork: true,
+      home: "/home/me",
+    });
+    const deny = profile.indexOf("(deny network*)");
+    expect(deny).toBeGreaterThan(-1);
+    expect(profile.indexOf('(allow network-bind (local ip "localhost:*"))')).toBeGreaterThan(deny);
+    expect(profile.indexOf('(allow network-inbound (local ip "localhost:*"))')).toBeGreaterThan(deny);
+    expect(profile.indexOf('(allow network-outbound (remote ip "localhost:*"))')).toBeGreaterThan(deny);
+    expect(profile).not.toContain('(remote ip "*:*")');
+  });
+
   it("escapes quotes and backslashes in paths", () => {
     expect(escapeSchemeString('/tmp/a"b\\c')).toBe('/tmp/a\\"b\\\\c');
     const profile = buildSandboxProfile({ cwd: '/tmp/a"b', allowNetwork: false, home: "/home/me" });

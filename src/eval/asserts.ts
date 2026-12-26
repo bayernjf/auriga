@@ -1,7 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { tmpdir } from "node:os";
 import type { LogEvent } from "../log/events.js";
+import { SANDBOX_EXEC, buildSandboxProfile, sandboxAvailable } from "../tools/sandbox.js";
 import type { CheckResult, EvalContext } from "./types.js";
 import { materializeWorkspaceDirs } from "./workspace.js";
 
@@ -153,6 +155,30 @@ function resolveHiddenTarget(workspace: string, relativePath: string): { target:
   return { target };
 }
 
+/**
+ * Minimal environment for hidden-test grading. Model credentials and other
+ * host secrets in process.env must not leak into code executed by an
+ * agent-modified workspace, so only PATH/locale/CI survive and HOME/TMPDIR
+ * point at a per-test synthetic directory.
+ */
+function hiddenTestEnv(sandboxHome: string): NodeJS.ProcessEnv {
+  const nodeBin = dirname(process.execPath);
+  const env: NodeJS.ProcessEnv = {
+    PATH: [nodeBin, "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
+    HOME: sandboxHome,
+    TMPDIR: sandboxHome,
+    TMP: sandboxHome,
+    TEMP: sandboxHome,
+    NO_COLOR: "1",
+  };
+  for (const key of ["LANG", "LC_ALL", "TZ"]) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  if (process.env.CI !== undefined) env.CI = process.env.CI;
+  return env;
+}
+
 export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTestOutcome {
   const timeoutMs = spec.timeoutMs ?? 180_000;
   const resolved = resolveHiddenTarget(workspace, spec.path);
@@ -160,17 +186,43 @@ export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTe
     return { passed: false, reason: `refusing hidden test injection: ${resolved.error}` };
   }
   const target = resolved.target;
+  const sandboxHome = mkdtempSync(join(tmpdir(), "auriga-hidden-home-"));
+  const env = hiddenTestEnv(sandboxHome);
+  const command = `${spec.command ?? DEFAULT_HIDDEN_TEST_COMMAND} ${spec.path}`;
   try {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, spec.content, "utf8");
-    execFileSync(`${spec.command ?? DEFAULT_HIDDEN_TEST_COMMAND} ${spec.path}`, {
-      cwd: workspace,
-      shell: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      encoding: "utf8",
-      timeout: timeoutMs,
-      maxBuffer: 8 * 1024 * 1024,
-    });
+    if (sandboxAvailable()) {
+      // Agent-modified workspace source executes inside the hidden test. Wrap
+      // the grader in the same default-deny read profile as eval shells so it
+      // cannot read host home, /tmp siblings or other absolute host paths; the
+      // synthetic HOME/TMPDIR gives legitimate temp-dir tests a writable area.
+      const profile = buildSandboxProfile({
+        cwd: workspace,
+        allowNetwork: false,
+        allowLoopbackNetwork: true,
+        isolateReads: true,
+        sandboxHome,
+      });
+      execFileSync(SANDBOX_EXEC, ["-p", profile, "/bin/sh", "-c", command], {
+        cwd: workspace,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        encoding: "utf8",
+        timeout: timeoutMs,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+    } else {
+      execFileSync(command, {
+        cwd: workspace,
+        shell: true,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        encoding: "utf8",
+        timeout: timeoutMs,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+    }
     return { passed: true };
   } catch (err) {
     const e = err as {
@@ -201,6 +253,7 @@ export function runHiddenTest(spec: HiddenTestSpec, workspace: string): HiddenTe
     };
   } finally {
     rmSync(target, { force: true });
+    rmSync(sandboxHome, { recursive: true, force: true });
   }
 }
 

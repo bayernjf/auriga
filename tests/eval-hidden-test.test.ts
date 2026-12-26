@@ -10,6 +10,8 @@ function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "auriga-hidden-test-"));
 }
 
+const macSandbox = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
+
 describe("hidden test diagnostics", () => {
   it("captures exit code and stderr/stdout tail on failure and removes the injected file", () => {
     const ws = tempDir();
@@ -113,6 +115,61 @@ describe("hidden test diagnostics", () => {
       expect(summary.results[0]!.reason).toBe("hidden test failed: tests/hidden.test.ts");
     } finally {
       rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("scrubs host env secrets and gives hidden tests a writable synthetic HOME/TMPDIR", () => {
+    const ws = tempDir();
+    const previous = process.env.AURIGA_HIDDEN_SECRET;
+    process.env.AURIGA_HIDDEN_SECRET = "top-secret";
+    try {
+      const command = `node -e "const fs=require('fs'),os=require('os'),p=require('path'); if (process.env.AURIGA_HIDDEN_SECRET) process.exit(2); const d=fs.mkdtempSync(p.join(os.tmpdir(),'h-')); fs.writeFileSync(p.join(d,'x'),'ok'); process.exit(fs.readFileSync(p.join(d,'x'),'utf8')==='ok'?0:3)"`;
+      const outcome = runHiddenTest(
+        { path: "tests/hidden-env.test.ts", content: "// injected", command, timeoutMs: 15_000 },
+        ws,
+      );
+      expect(outcome.passed).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.AURIGA_HIDDEN_SECRET;
+      else process.env.AURIGA_HIDDEN_SECRET = previous;
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!macSandbox)("allows loopback test servers in the sandboxed hidden-test runner", () => {
+    const ws = tempDir();
+    try {
+      const script =
+        "const http=require('http');const s=http.createServer((q,r)=>r.end('ok'));s.listen(0,'127.0.0.1',()=>{const p=s.address().port;fetch('http://127.0.0.1:'+p).then(r=>r.text()).then(t=>{s.close();process.exit(t==='ok'?0:1)}).catch(()=>{s.close();process.exit(2)})})";
+      const outcome = runHiddenTest(
+        { path: "tests/hidden-net.test.ts", content: "// injected", command: `node -e "${script}"`, timeoutMs: 15_000 },
+        ws,
+      );
+      expect(outcome.passed).toBe(true);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!macSandbox)("denies hidden-test reads of host paths outside the allowlist", () => {
+    const ws = tempDir();
+    const shared = mkdtempSync(join("/Users/Shared", "auriga-hidden-leak-"));
+    try {
+      const secret = join(shared, "secret.txt");
+      writeFileSync(secret, "top-secret", "utf8");
+      const outcome = runHiddenTest(
+        {
+          path: "tests/hidden-read.test.ts",
+          content: "// injected",
+          command: `node -e "process.exit(require('fs').readFileSync('${secret}','utf8')==='top-secret'?0:1)"`,
+          timeoutMs: 15_000,
+        },
+        ws,
+      );
+      expect(outcome.passed).toBe(false);
+    } finally {
+      rmSync(shared, { recursive: true, force: true });
+      rmSync(ws, { recursive: true, force: true });
     }
   });
 

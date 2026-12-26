@@ -44,6 +44,8 @@ export function escapeSchemeString(value: string): string {
 export interface SandboxProfileOptions {
   cwd: string;
   allowNetwork: boolean;
+  /** When network is denied, still allow localhost bind/inbound/outbound (local test servers). */
+  allowLoopbackNetwork?: boolean;
   home?: string;
   /** Extra writable directories (defaults: /tmp, /private/tmp, <home>/.auriga, os.tmpdir()). */
   writableDirs?: string[];
@@ -96,7 +98,16 @@ export function buildSandboxProfile(options: SandboxProfileOptions): string {
       ];
   const writable = options.writableDirs ?? writableDefaults;
   const lines: string[] = ["(version 1)", "(allow default)"];
-  if (!options.allowNetwork) lines.push("(deny network*)");
+  if (!options.allowNetwork) {
+    lines.push("(deny network*)");
+    if (options.allowLoopbackNetwork === true) {
+      // Keep external network denied while letting hidden tests start local
+      // HTTP servers and talk to 127.0.0.1 / localhost.
+      lines.push('(allow network-bind (local ip "localhost:*"))');
+      lines.push('(allow network-inbound (local ip "localhost:*"))');
+      lines.push('(allow network-outbound (remote ip "localhost:*"))');
+    }
+  }
   lines.push("(deny file-write*)");
   const canonical = [...new Set(writable.map(canonicalPath))];
   const allows = ["(literal \"/dev/null\")", ...canonical.map((dir) => `(subpath "${escapeSchemeString(dir)}")`)];
@@ -139,6 +150,7 @@ export function wrapShellCommand(
   options: {
     cwd: string;
     allowNetwork: boolean;
+    allowLoopbackNetwork?: boolean;
     home?: string;
     isolateReads?: boolean;
     sandboxHome?: string;
@@ -148,6 +160,7 @@ export function wrapShellCommand(
   const profile = buildSandboxProfile({
     cwd: options.cwd,
     allowNetwork: options.allowNetwork,
+    ...(options.allowLoopbackNetwork === true ? { allowLoopbackNetwork: true } : {}),
     ...(options.home !== undefined ? { home: options.home } : {}),
     ...(options.isolateReads === true ? { isolateReads: true } : {}),
     ...(options.sandboxHome !== undefined ? { sandboxHome: options.sandboxHome } : {}),
