@@ -194,8 +194,8 @@ Context and improvement:
 
 Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
-  --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
-  --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
+  --eval-repo <path>       Run each case in an isolated snapshot of this repo (default: cwd for real dir)
+  --eval-link <dirs>       Comma-separated dependency dirs copied into each workspace
   --eval-timeout <ms>      Per-case wall-clock cap; overrides case.json timeout when set (default: 600000)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
@@ -1452,7 +1452,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
   };
   try {
-    const set = loadMemoryAbSet(setDir);
+    const set = loadMemoryAbSet(resolve(setDir));
     const modelArgv = args.model !== undefined ? ["--model", args.model] : [];
     const runWith = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--memory-file", set.seedMemoryFile] });
     const runWithout = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--no-memory"] });

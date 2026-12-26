@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHiddenTest, type HiddenTestOutcome } from "./asserts.js";
 import { changedPaths, pathAllowed, realHiddenTestSpec, type RealCaseSpec } from "./real.js";
-import { linkWorkspaceDirs } from "./workspace.js";
+import { materializeWorkspaceDirs } from "./workspace.js";
 
 const PATCH_MAX_BUFFER = 16 * 1024 * 1024;
 
@@ -32,7 +32,7 @@ export function runRealGoldenCheck(spec: RealCaseSpec, repoPath: string): Hidden
       stdio: "ignore",
       timeout: 60_000,
     });
-    linkWorkspaceDirs(repoPath, workspace, ["node_modules"]);
+    materializeWorkspaceDirs(repoPath, workspace, ["node_modules"]);
 
     const goldenChanged = execFileSync(
       "git",

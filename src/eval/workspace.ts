@@ -1,48 +1,38 @@
-import { existsSync, mkdirSync, readdirSync, statSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Link dependency directories from a repo into an eval worktree.
+ * Materialise dependency directories from a repo into an eval workspace.
  *
- * `node_modules` is materialised as a directory of per-entry symlinks instead
- * of one directory symlink so historical worktrees can get compatibility
- * aliases without mutating the real repo's node_modules. Older commits
- * (through 0.4.x) imported `@model-hub/model-kit`; the package now ships as
- * `@bayjf/model-kit`. Linking the old specifier to the installed new package
- * keeps those worktrees buildable in CI with no sibling repo.
+ * Earlier versions symlinked node_modules entries back to the host repo. That
+ * leaked the host repository's absolute path through `readlink` and allowed an
+ * agent editing dependency files to mutate the host checkout. Copying gives
+ * each workspace an independent dependency tree with no symlink to the host.
+ *
+ * Historical commits (through 0.4.x) imported `@model-hub/model-kit`; the
+ * package now ships as `@bayjf/model-kit`. A real copy is placed under the
+ * legacy specifier so those workspaces stay buildable without a sibling repo.
  */
-export function linkWorkspaceDirs(repoPath: string, workspace: string, dirs: string[] = ["node_modules"]): void {
+export function materializeWorkspaceDirs(repoPath: string, workspace: string, dirs: string[] = ["node_modules"]): void {
   for (const dir of dirs) {
     const src = join(repoPath, dir);
     if (!existsSync(src)) continue;
     const dest = join(workspace, dir);
+    rmSync(dest, { recursive: true, force: true });
+    cpSync(src, dest, { recursive: true, verbatimSymlinks: true });
     if (dir === "node_modules" && statSync(src).isDirectory()) {
-      linkNodeModules(src, dest);
-    } else {
-      symlinkSync(src, dest, "dir");
+      addLegacyModelKitAlias(dest);
     }
   }
 }
 
-function linkNodeModules(src: string, dest: string): void {
-  mkdirSync(dest, { recursive: true });
-  for (const entry of readdirSync(src, { withFileTypes: true })) {
-    // The legacy scope is rebuilt below as a real directory; symlinking an
-    // empty repo directory here would write the alias into the repo instead.
-    if (entry.name === "@model-hub") continue;
-    const target = join(src, entry.name);
-    const link = join(dest, entry.name);
-    const type = entry.isDirectory() ? "dir" : "file";
-    try {
-      symlinkSync(target, link, type);
-    } catch {
-      // A concurrent case or pre-existing entry is harmless; keep linking.
-    }
-  }
-  const legacy = join(dest, "@model-hub", "model-kit");
-  const current = join(dest, "@bayjf", "model-kit");
-  if (existsSync(current)) {
-    mkdirSync(join(dest, "@model-hub"), { recursive: true });
-    symlinkSync(current, legacy, "dir");
-  }
+function addLegacyModelKitAlias(nodeModules: string): void {
+  const legacyScope = join(nodeModules, "@model-hub");
+  const current = join(nodeModules, "@bayjf", "model-kit");
+  if (!existsSync(current)) return;
+  // The legacy scope is rebuilt below as a real directory; the copied empty
+  // repo scope must not be reused.
+  rmSync(legacyScope, { recursive: true, force: true });
+  mkdirSync(legacyScope, { recursive: true });
+  cpSync(current, join(legacyScope, "model-kit"), { recursive: true, verbatimSymlinks: true });
 }

@@ -7,7 +7,7 @@ import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
 import { readVerdict } from "./types.js";
-import { linkWorkspaceDirs } from "./workspace.js";
+import { materializeWorkspaceDirs } from "./workspace.js";
 import type { EvalCase } from "./eval-set.js";
 
 /** One executed case: the run outcome, its log, and its wall-clock cost. */
@@ -157,7 +157,7 @@ function makeGitWorkspace(repo: RepoWorkspace, caseName: string, ref?: string): 
       ],
       { stdio: "ignore" },
     );
-    linkWorkspaceDirs(repo.path, dir, linkDirs);
+    materializeWorkspaceDirs(repo.path, dir, linkDirs);
     return dir;
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });

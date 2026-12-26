@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import { FileEventLog } from "../log/file-event-log.js";
 import { loadEvalSet } from "../eval/load.js";
 import { loadRealEvalSet } from "../eval/real.js";
@@ -94,9 +94,9 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.planMode) argv.push("--plan");
   if (opts.lsp) {
     argv.push("--lsp");
-    if (opts.lsp.config !== undefined) argv.push("--lsp-config", opts.lsp.config);
+    if (opts.lsp.config !== undefined) argv.push("--lsp-config", resolve(opts.lsp.config));
   }
-  if (opts.modelConfig !== undefined) argv.push("--model-config", opts.modelConfig);
+  if (opts.modelConfig !== undefined) argv.push("--model-config", resolve(opts.modelConfig));
   if (opts.fallbackModels !== undefined && opts.fallbackModels.length > 0) {
     argv.push("--fallback-models", opts.fallbackModels.join(","));
   }
@@ -152,18 +152,52 @@ export function readChildRun(logFile: string, elapsedMs: number, exitCode: numbe
   }
 }
 
+/**
+ * Environment for an eval child: the workspace is the working directory and
+ * no inherited variable may point back into the host repository. `PWD`,
+ * `OLDPWD`, `INIT_CWD`, npm metadata and PATH entries can otherwise leak the
+ * absolute host checkout path into the agent's process environment.
+ */
+export function evalChildEnv(
+  workspace: string,
+  hostRoot = process.cwd(),
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv, PWD: workspace, AURIGA_USAGE_FEATURE: "eval" };
+  delete env.OLDPWD;
+  delete env.INIT_CWD;
+  const prefix = hostRoot.endsWith(sep) ? hostRoot : `${hostRoot}${sep}`;
+  for (const key of Object.keys(env)) {
+    const value = env[key];
+    if (typeof value !== "string") continue;
+    if (key === "PATH") {
+      env.PATH = value
+        .split(delimiter)
+        .filter((entry) => entry !== hostRoot && !entry.startsWith(prefix))
+        .join(delimiter);
+      continue;
+    }
+    if (value === hostRoot || value.startsWith(prefix)) delete env[key];
+  }
+  return env;
+}
+
 /** Spawn one child run per case; an abort signal kills the child. */
 export function buildEvalRun(opts: EvalRunOptions): RunCase {
   return async (goal, workspace, signal) => {
-    mkdirSync(opts.logDir, { recursive: true });
-    const logFile = join(opts.logDir, `${basename(workspace)}.jsonl`);
+    const logDir = resolve(opts.logDir);
+    mkdirSync(logDir, { recursive: true });
+    const logFile = join(logDir, `${basename(workspace)}.jsonl`);
     const started = Date.now();
-    const child = spawn(opts.nodeBin ?? process.execPath, evalChildArgv(opts, goal, workspace, logFile), {
+    const argv = evalChildArgv({ ...opts, cliEntry: resolve(opts.cliEntry) }, goal, workspace, logFile);
+    const child = spawn(opts.nodeBin ?? process.execPath, argv, {
+      cwd: workspace,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       // The child is still a normal CLI session, but its spend belongs to the
-      // eval feature, not to interactive chat.
-      env: { ...process.env, AURIGA_USAGE_FEATURE: "eval" },
+      // eval feature, not to interactive chat. Its cwd and env must not expose
+      // the host checkout path.
+      env: evalChildEnv(workspace),
     });
     const stderr = new BoundedTextBuffer();
     child.stderr.on("data", (d: Buffer) => {

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import {
   buildEvalRun,
   compareEvalRuns,
   evalChildArgv,
+  evalChildEnv,
   evalExitCode,
   evalRunSettings,
   finishEvalRun,
@@ -129,12 +130,80 @@ describe("buildEvalRun", () => {
     );
     const controller = new AbortController();
     const run = buildEvalRun({ ...base, cliEntry: script, logDir: join(dir, "logs") });
-    const pending = run("go", join(dir, "workspace"), controller.signal);
+    const workspace = join(dir, "workspace");
+    mkdirSync(workspace, { recursive: true });
+    const pending = run("go", workspace, controller.signal);
     setTimeout(() => controller.abort(), 100);
     await pending;
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     expect(existsSync(marker)).toBe(false);
   }, 30_000);
+
+  it("runs the child in the workspace and scrubs host repository paths from its environment", async () => {
+    const dir = tempDir();
+    const workspace = join(dir, "workspace");
+    mkdirSync(workspace, { recursive: true });
+    const out = join(dir, "child-env.json");
+    const script = join(dir, "env-child.cjs");
+    writeFileSync(
+      script,
+      `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({` +
+        `cwd: process.cwd(), pwd: process.env.PWD, oldpwd: process.env.OLDPWD ?? null, initCwd: process.env.INIT_CWD ?? null, ` +
+        `npmPackage: process.env.npm_package_json ?? null, path: process.env.PATH ?? "" }));\n`,
+      "utf8",
+    );
+    const hostRoot = process.cwd();
+    const saved = {
+      INIT_CWD: process.env.INIT_CWD,
+      OLDPWD: process.env.OLDPWD,
+      npm_package_json: process.env.npm_package_json,
+      PATH: process.env.PATH,
+    };
+    try {
+      process.env.INIT_CWD = hostRoot;
+      process.env.OLDPWD = hostRoot;
+      process.env.npm_package_json = join(hostRoot, "package.json");
+      process.env.PATH = `${join(hostRoot, "node_modules", ".bin")}${delimiter}${saved.PATH ?? ""}`;
+      const run = buildEvalRun({ ...base, cliEntry: script, logDir: join(dir, "logs") });
+      await run("go", workspace);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    const seen = JSON.parse(readFileSync(out, "utf8")) as {
+      cwd: string;
+      pwd: string;
+      oldpwd: string | null;
+      initCwd: string | null;
+      npmPackage: string | null;
+      path: string;
+    };
+    expect(seen.cwd).toBe(realpathSync(workspace));
+    expect(seen.pwd).toBe(workspace);
+    expect(seen.oldpwd).toBeNull();
+    expect(seen.initCwd).toBeNull();
+    expect(seen.npmPackage).toBeNull();
+    expect(seen.path.split(delimiter)).not.toContain(join(hostRoot, "node_modules", ".bin"));
+  }, 30_000);
+
+  it("builds a scrubbed eval child environment from an explicit base env", () => {
+    const env = evalChildEnv("/tmp/auriga-ws", "/repo", {
+      PWD: "/repo",
+      OLDPWD: "/repo",
+      INIT_CWD: "/repo",
+      npm_package_json: "/repo/package.json",
+      PATH: "/repo/node_modules/.bin:/usr/bin",
+      KEEP: "/elsewhere",
+    });
+    expect(env).toEqual({
+      PWD: "/tmp/auriga-ws",
+      PATH: "/usr/bin",
+      KEEP: "/elsewhere",
+      AURIGA_USAGE_FEATURE: "eval",
+    });
+  });
 });
 
 describe("readChildRun", () => {
