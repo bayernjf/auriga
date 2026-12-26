@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- LLM strategy proposal generator (AU-113): `ModelStrategyProposalGenerator`
+  asks the model for a complete validated `ImprovementStrategy` JSON and turns
+  it into a `kind: "strategy"` proposal (falling back to the current strategy
+  when the reply is unusable); new `--improve-proposal prompt|strategy` flag
+  selects it for `--improve` (default `prompt`).
 - ACP sessions now accept Streamable HTTP MCP servers (AU-112): `session/new`,
   `session/load` and `session/resume` accept `mcpServers` entries with
   `type: "http"` and `headers: [{name, value}]`, reusing the AU-110 HTTP
