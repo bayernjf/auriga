@@ -27,7 +27,7 @@ long-term goal of an auditable self-improvement loop.
   alias `agnes-flash` upstream is unreachable from this machine; the direct
   `agnes-3.0-flash` endpoint works but is slow/intermittent. See
   `docs/iteration/2026-12-25-real-eval-v080.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-111 (eval timeout
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-112 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
@@ -40,7 +40,8 @@ long-term goal of an auditable self-improvement loop.
   check, eval fallback reasons, `--sandbox strict`), MCP protocol completion
   (version negotiation, resources/prompts read tools, Streamable HTTP),
   interactive slash completion (auto command menu, model/skill argument
-  completion), and eval-spec removal from repo snapshots) are
+  completion), Streamable HTTP MCP servers in ACP sessions, and eval-spec
+  removal from repo snapshots) are
   recorded under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 

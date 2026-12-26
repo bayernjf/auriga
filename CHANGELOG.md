@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- ACP sessions now accept Streamable HTTP MCP servers (AU-112): `session/new`,
+  `session/load` and `session/resume` accept `mcpServers` entries with
+  `type: "http"` and `headers: [{name, value}]`, reusing the AU-110 HTTP
+  transport; legacy `type: "sse"` is rejected with `-32602`.
 - Interactive slash completion improvements (AU-111): typing a lone `/` on a
   TTY now shows the command menu immediately (same native list as Tab, guarded
   on readline's internal hook); `/model <TAB>` completes model aliases from
