@@ -323,6 +323,15 @@ describe.skipIf(!macSandbox)("sandbox-exec integration", () => {
   }, 60_000);
 });
 
+describe.runIf(process.env.CI === "true" && process.platform === "linux")(
+  "CI sandbox availability",
+  () => {
+    it("requires bubblewrap on Linux CI", () => {
+      expect(sandboxAvailable("linux")).toBe(true);
+    });
+  },
+);
+
 const linuxBwrap = process.platform === "linux" && sandboxAvailable("linux");
 
 describe.skipIf(!linuxBwrap)("bubblewrap integration", () => {
