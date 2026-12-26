@@ -83,7 +83,7 @@ import { renderDiff } from "./ui/diff.js";
 import { formatElapsed, renderOutputPreview, renderToolSettle, renderToolStart } from "./ui/tool-card.js";
 import { TerminalWriter } from "./ui/terminal.js";
 import { themeForStream } from "./ui/theme.js";
-import { completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
+import { completeCommandArg, completeSkillToken, completeSlash, findCommand, formatCommands, parseSlash } from "./ui/commands.js";
 import { atToken, completeAt } from "./ui/complete.js";
 import type { DangerLevel, Permission } from "./types.js";
 
@@ -502,34 +502,87 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
   } catch {
     history = [];
   }
+  let currentModel = options.resolved.kind === "mock" ? "mock" : options.resolved.model ?? "default";
+  const catalog = modelCatalog(options.resolved);
+  let modelValues: string[] = [currentModel];
+  let modelLoadedAt = 0;
+  let modelRefresh: Promise<string[]> | undefined;
+  const rememberModels = (values: readonly string[]): void => {
+    modelValues = [...new Set(values.filter((value) => value.length > 0))];
+    modelLoadedAt = Date.now();
+  };
+  const refreshModels = (): Promise<string[]> => {
+    if (modelLoadedAt > 0 && Date.now() - modelLoadedAt < 30_000) return Promise.resolve(modelValues);
+    if (modelRefresh === undefined) {
+      modelRefresh = catalog
+        .load()
+        .then((list) => {
+          rememberModels(list.options.map((option) => option.value));
+          return modelValues;
+        })
+        .catch(() => modelValues)
+        .finally(() => {
+          modelRefresh = undefined;
+        });
+    }
+    return modelRefresh;
+  };
+  void refreshModels();
+
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: interactive,
     history,
     historySize: 200,
-    completer: (line: string): [string[], string] => {
+    completer: (line: string, callback: (err: Error | null, result: [string[], string]) => void): void => {
       const typed = line.trimStart();
-      // Only the command word itself is completed; arguments are free text.
-      if (typed.startsWith("/skill:") && !typed.includes(" ")) {
-        const prefix = typed.slice("/skill:".length);
-        const names = options.skills
-          .list()
-          .map((skill) => skill.name)
-          .filter((name) => name.startsWith(prefix))
-          .sort()
-          .map((name) => `/skill:${name}`);
-        return [names, typed];
+      const skillNames = options.skills.list().map((skill) => skill.name);
+      const skillToken = completeSkillToken(typed, skillNames);
+      if (skillToken) {
+        callback(null, [skillToken.hits, skillToken.replace]);
+        return;
       }
-      if (typed.startsWith("/") && !typed.includes(" ")) return [completeSlash(typed), typed];
+      if (typed.startsWith("/model ")) {
+        // Answer with the cached aliases now; a stale cache refreshes in the
+        // background so Tab never waits on a slow hub round trip.
+        const result = completeCommandArg(typed, "/model", modelValues);
+        void refreshModels();
+        callback(null, result ? [result.hits, result.replace] : [[], typed]);
+        return;
+      }
+      const skillArg = completeCommandArg(typed, "/skill", skillNames);
+      if (skillArg) {
+        callback(null, [skillArg.hits, skillArg.replace]);
+        return;
+      }
+      if (typed.startsWith("/") && !typed.includes(" ")) {
+        callback(null, [completeSlash(typed), typed]);
+        return;
+      }
       // `@` completes a workspace path wherever it appears in the goal.
       if (atToken(line) !== null) {
         const at = completeAt(line, cwd);
-        if (at) return [at.hits, at.replace];
+        if (at) {
+          callback(null, [at.hits, at.replace]);
+          return;
+        }
       }
-      return [[], line];
+      callback(null, [[], line]);
     },
   });
+  // Node readline only calls the completer on Tab (twice for a full list).
+  // Show the command menu as soon as the line becomes exactly "/" on a TTY,
+  // using the same internal hook Tab uses; guarded for Node versions without it.
+  const showSlashMenu = (): void => {
+    if (!interactive || rl.line !== "/" || rl.cursor !== 1) return;
+    const tabComplete = (rl as unknown as { _tabComplete?: (last: boolean) => void })._tabComplete;
+    if (typeof tabComplete === "function") tabComplete.call(rl, true);
+  };
+  const onSlashKeypress = (str: string | undefined): void => {
+    if (str === "/" && rl.line === "/" && rl.cursor === 1) setImmediate(showSlashMenu);
+  };
+  if (interactive) process.stdin.on("keypress", onSlashKeypress);
   if (options.usingMock) out.note("no model configured — running the scripted demo");
   out.note("type to steer mid-run · a line after completion is the next goal · /help · /exit to quit");
   out.note("end a line with \\ for multi-line · Ctrl+C twice stops a running turn");
@@ -593,8 +646,6 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     }
   };
   let maxDanger = options.dangerLevel;
-  let currentModel = options.resolved.kind === "mock" ? "mock" : options.resolved.model ?? "default";
-  const catalog = modelCatalog(options.resolved);
   const totals = { prompt: 0, completion: 0, total: 0, goals: 0 };
   const tokens = (count: number) => count.toLocaleString("en-US");
 
@@ -633,6 +684,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
 
   const listModels = async () => {
     const list = await catalog.load();
+    rememberModels(list.options.map((option) => option.value));
     const width = Math.max(...list.options.map((option) => option.value.length));
     for (const option of list.options) {
       const mark = option.value === list.current ? style.cyan("*") : " ";
@@ -674,6 +726,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
         return;
       }
       const list = await catalog.load();
+      rememberModels(list.options.map((option) => option.value));
       if (!list.options.some((option) => option.value === alias)) {
         out.note(`no model "${alias}" in the catalog; use /model to list them`);
         showPrompt();
@@ -842,6 +895,7 @@ async function runInteractive(initialGoal: string, deps: LoopDeps, options: Inte
     handleInput(text);
   });
   rl.on("close", () => {
+    if (interactive) process.stdin.removeListener("keypress", onSlashKeypress);
     exiting = true;
     // Nobody is left to answer: a pending question becomes a refusal.
     if (pendingAsk) {

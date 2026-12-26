@@ -59,6 +59,43 @@ export function completeSlash(prefix: string): string[] {
   return [...COMMANDS.keys()].filter((name) => name.startsWith(prefix)).sort();
 }
 
+/** One completion result: replacement candidates plus the suffix they replace. */
+export interface SlashCompletion {
+  hits: string[];
+  replace: string;
+}
+
+/** `/skill:<prefix>` → matching skill invocation tokens. */
+export function completeSkillToken(typed: string, skills: readonly string[]): SlashCompletion | null {
+  if (!typed.startsWith("/skill:") || typed.includes(" ")) return null;
+  const prefix = typed.slice("/skill:".length);
+  const hits = [...new Set(skills)]
+    .filter((name) => name.startsWith(prefix))
+    .sort()
+    .map((name) => `/skill:${name}`);
+  return { hits, replace: typed };
+}
+
+/**
+ * First-argument completion for `/model` and `/skill`: `/model <alias>`,
+ * `/skill <name>`. Arguments after the first one stay free text.
+ */
+export function completeCommandArg(
+  typed: string,
+  command: "/model" | "/skill",
+  values: readonly string[],
+): SlashCompletion | null {
+  const head = `${command} `;
+  if (!typed.startsWith(head)) return null;
+  const arg = typed.slice(head.length);
+  if (/\s/.test(arg)) return null;
+  const hits = [...new Set(values)]
+    .filter((value) => value.startsWith(arg))
+    .sort()
+    .map((value) => `${head}${value}`);
+  return { hits, replace: typed };
+}
+
 /** The help body: usage column padded so the summaries line up. */
 export function formatCommands(theme: Theme): string {
   const rows = SLASH_COMMANDS.map((command) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeSlash, findCommand, formatCommands, parseSlash, SLASH_COMMANDS } from "../src/ui/commands.js";
+import { completeCommandArg, completeSkillToken, completeSlash, findCommand, formatCommands, parseSlash, SLASH_COMMANDS } from "../src/ui/commands.js";
 import { plainTheme } from "../src/ui/theme.js";
 
 describe("parseSlash", () => {
@@ -36,6 +36,32 @@ describe("command table", () => {
     expect(completeSlash("/m")).toEqual(["/model"]);
     expect(completeSlash("/")).toHaveLength(SLASH_COMMANDS.length);
     expect(completeSlash("m")).toEqual([]);
+  });
+
+  it("completes skill names for both invocation forms", () => {
+    expect(completeSkillToken("/skill:de", ["demo", "other"])).toEqual({
+      hits: ["/skill:demo"],
+      replace: "/skill:de",
+    });
+    expect(completeSkillToken("/skill:", ["demo", "other"])?.hits).toEqual(["/skill:demo", "/skill:other"]);
+    expect(completeSkillToken("/skill:de now", ["demo"])).toBeNull();
+  });
+
+  it("completes model aliases and /skill first arguments", () => {
+    expect(completeCommandArg("/model ", "/model", ["agnes-flash", "agnes-code"])).toEqual({
+      hits: ["/model agnes-code", "/model agnes-flash"],
+      replace: "/model ",
+    });
+    expect(completeCommandArg("/model ag", "/model", ["agnes-flash", "agnes-code"])).toEqual({
+      hits: ["/model agnes-code", "/model agnes-flash"],
+      replace: "/model ag",
+    });
+    expect(completeCommandArg("/model ag extra", "/model", ["agnes-flash"])).toBeNull();
+    expect(completeCommandArg("/skill de", "/skill", ["demo", "other"])).toEqual({
+      hits: ["/skill demo"],
+      replace: "/skill de",
+    });
+    expect(completeCommandArg("/skill de do", "/skill", ["demo"])).toBeNull();
   });
 
   it("formats usage and summary in aligned columns", () => {
