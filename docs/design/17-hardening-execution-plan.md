@@ -219,8 +219,30 @@ async function applyBudget(input): Promise<BudgetDecision>
 - CLI `--eval <path>`：`path` 是目录时走 `loadRealEvalSet`，并默认以 `--eval-repo` 或当前目录作为 git 仓库；`--eval-repo` 必填时可省略（默认 cwd）；帮助文本更新。
 - **实现注记（2026-12-24）**：harness 在 worktree 里软链 `node_modules`，`.gitignore` 的 `node_modules/` 不匹配软链，`git status --porcelain` 会报 `?? node_modules`；`changedPaths` 因此忽略未跟踪的软链（`tests/eval-real.test.ts` 固定）。
 
+**实现注记（2026-12-26，AU-100）**：eval 工作区依赖目录改为完整复制（不再软链宿主 `node_modules`），旧 `@model-hub/model-kit` 别名改为真实复制；eval 子进程以工作区为 cwd，并清理 `PWD`/`OLDPWD`/`INIT_CWD`、宿主路径环境变量与 PATH 条目。local 后端仍非文件系统沙箱，彻底宿主隔离待后续。详见 `docs/iteration/2026-12-26-au-100.md`。
+
+**实现注记（2026-12-26，AU-101）**：workspace sandbox 增加 `--sandbox-read-isolation`：按 SBPL 最后匹配规则先 deny canonical HOME 的 `file-read-data`，再 allow 工作区、`/tmp`、`/private/tmp`、合成 HOME 与 Node 运行时；读隔离 shell 每次执行创建临时合成 HOME/TMPDIR 并清理 npm/XDG/Git 配置指针，结束后删除。eval/improve/memory-ab 在支持 `sandbox-exec` 的平台默认 sandbox + 读隔离，显式 `--backend local` 可退出；HOME 外绝对路径与 Linux/容器级隔离仍为后续工作。详见 `docs/iteration/2026-12-26-au-101.md`。
+
+**实现注记（2026-12-26，AU-102）**：`exportRepoSnapshot` 的 `git archive` 增加 `-- . :!evals`，repo eval 快照不再携带 `evals/`（隐藏测试路径、goldenCommit、allowPaths 等尺子信息）；隐藏测试仍由父进程从宿主仓库的 golden 提交读取并在判分时注入。详见 `docs/iteration/2026-12-26-au-102.md`。
+
+**实现注记（2026-12-26，AU-103）**：`isolateReads` 模式额外 deny `/tmp` 与 `/private/tmp` 的 `file-read-data`，读写白名单只保留工作区、合成 HOME、Node 运行时与显式 `readableDirs`；工作区位于 `/tmp` 下仍由 allow 规则放行。普通 sandbox 行为不变。详见 `docs/iteration/2026-12-26-au-103.md`。
+
+**实现注记（2026-12-26，AU-104）**：`isolateReads` 的读规则改为全局 `(deny file-read-data)` + 窄白名单：`(literal "/")`、系统运行时目录（`/System`、`/usr`、`/bin`、`/sbin`、`/Library`、`/private/etc`、`/dev`、`/private/var/db`）、存在时的 `/Applications/Xcode.app`/`/opt/homebrew`/`/usr/local`、工作区、合成 HOME、Node 运行时与显式 `readableDirs`；所有路径 realpath 规范化去重。宿主 HOME、全局 `/tmp`、`/Volumes`、`/Users/Shared` 等绝对路径不可读；`node`/`npm`/`git` 仍可用（`git` 经 xcrun 会打印 Temp 缓存 warning 但退出 0）。普通 workspace sandbox 不变；Linux 无 sandbox-exec、local 非文件系统沙箱与隐藏测试宿主父进程执行仍是后续边界。详见 `docs/iteration/2026-12-26-au-104.md`。
+
+**实现注记（2026-12-26，AU-105）**：repo-based eval 的 `EvalContext` 新增 `trustedDeps`（宿主 repoPath + 依赖目录），`hiddenTest` 在判分前从宿主检出重新复制 `node_modules` 等依赖目录，封堵 agent 篡改 gitignored 依赖（替换 vitest/插件）绕过判分；`runHiddenTest` 的 `resolveHiddenTarget` 逐段 `lstat` 拒绝符号链接/非目录父级、绝对路径/`..` 与逃逸目标。隐藏测试在 AU-105 后仍由宿主父进程在非沙箱环境中执行，AU-106 补齐 macOS 沙箱化，AU-107 补齐 Linux bwrap 路径。详见 `docs/iteration/2026-12-26-au-105.md`。
+
+**实现注记（2026-12-26，AU-106）**：`runHiddenTest` 每次判分创建合成 `HOME`/`TMPDIR` 并用最小环境（PATH/locale/CI/NO_COLOR，清除模型密钥等宿主变量）；macOS 下经 `sandbox-exec` 运行，profile 为 `isolateReads` 默认拒绝宿主读，并新增 `allowLoopbackNetwork` 仅放行 localhost 的 bind/inbound/outbound（外部网络仍拒绝，本地 HTTP 测试服务器可用）。非 macOS 在 AU-107 前仅清洗环境与合成临时目录（AU-107 已补 Linux bubblewrap 路径）。详见 `docs/iteration/2026-12-26-au-106.md`。
+
+**实现注记（2026-12-26，AU-107）**：新增 Linux `bubblewrap (bwrap)` 沙箱：`--backend sandbox` / `--sandbox workspace` 默认 `--ro-bind / /` + 私有 `--tmpfs /tmp`/`--tmpfs /var/tmp` + 工作区/`~/.auriga`/沙箱 HOME 读写绑定；`--sandbox-read-isolation` 从空 tmpfs 根只读绑定 `/usr`、`/bin`、`/sbin`、`/lib*`、`/etc`、Node 运行时与显式 readableDirs，读写绑定工作区与合成 HOME（宿主 HOME/全局 `/tmp` 不可见）；`allowNetwork` 用 `--share-net`，隐藏测试 loopback 预置 `ip/ifconfig lo up`，外部网络仍拒绝。`SandboxBackend`、`runHiddenTest`、eval/improve 在 Linux 有 bwrap 时自动同路径沙箱化，缺失时显式 sandbox fail closed。已在 Linux 容器（bubblewrap 0.8.0）实测全量与 golden 6/6。详见 `docs/iteration/2026-12-26-au-107.md`。
+
+**实现注记（2026-12-26，AU-108）**：GitHub Actions `ubuntu-latest` 在测试前安装 `bubblewrap` 并打印 `bwrap --version`；`tests/sandbox.test.ts` 新增 `CI sandbox availability`，在 `CI=true && linux` 断言 `sandboxAvailable("linux")` 为真，确保 Linux workspace/读隔离/隐藏测试沙箱集成测试在 Node 22/24 矩阵实际运行而非静默跳过（run 51948574099 全绿）。详见 `docs/iteration/2026-12-26-au-108.md`。
+
+**实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
+
+**实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。
+
 **验收与证据**：
-- 单测：loader 校验（坏字段 / 不存在 baseCommit / 不存在 testFile 报错）、`allowPaths` 判定、`git status` 解析。
+- 单测：loader 校验（坏字段 / 不存在 baseCommit / 不存在 goldenCommit / 不存在 testFile 报错）、`allowPaths` 判定、`git status` 解析。
 - 手动三向验证（记录在 iteration 文档）：每个 case 在 `baseCommit` worktree 上判分失败；在 `HEAD` worktree 上判分通过（`testFile` 来自 HEAD）；`git worktree list` 无残留。
 - 真实模型 6 例串行跑一次并记录（若无模型凭据/预算则记录未执行原因，不伪造结果）。
 

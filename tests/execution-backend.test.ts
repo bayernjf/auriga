@@ -9,7 +9,7 @@ import {
   createExecutionBackend,
   resolveBackendKind,
 } from "../src/execution/index.js";
-import { SANDBOX_EXEC } from "../src/tools/sandbox.js";
+import { sandboxAvailable } from "../src/tools/sandbox.js";
 
 const dirs: string[] = [];
 function makeDir(prefix = "auriga-backend-"): string {
@@ -47,9 +47,14 @@ describe("execution backend capabilities (AU-91)", () => {
     });
   });
 
-  it("declares sandbox unavailability and fails closed on unsupported platforms", async () => {
-    const backend = new SandboxBackend({ workspaceRoot: makeDir(), allowNetwork: false, platform: "linux" });
-    expect(backend.capabilities).toMatchObject({
+  it("declares sandbox unavailability and fails closed when bubblewrap or platform support is missing", async () => {
+    const missingLinux = new SandboxBackend({
+      workspaceRoot: makeDir(),
+      allowNetwork: false,
+      platform: "linux",
+      bwrapPath: "/nonexistent/bwrap-for-test",
+    });
+    expect(missingLinux.capabilities).toMatchObject({
       kind: "sandbox",
       local: true,
       localFiles: true,
@@ -60,11 +65,24 @@ describe("execution backend capabilities (AU-91)", () => {
       inheritsHostEnvironment: false,
       network: "denied",
     });
-    expect(backend.capabilities.unavailableReason).toContain("not supported on linux");
-    const result = await backend.exec({ command: "echo should-not-run" });
+    expect(missingLinux.capabilities.unavailableReason).toContain("bubblewrap (bwrap) was not found");
+    const result = await missingLinux.exec({ command: "echo should-not-run" });
     expect(result.ok).toBe(false);
     expect(result.backend).toBe("sandbox");
-    expect(result.error).toContain("not supported on linux");
+    expect(result.error).toContain("bubblewrap (bwrap) was not found");
+
+    const win32 = new SandboxBackend({ workspaceRoot: makeDir(), allowNetwork: false, platform: "win32" });
+    expect(win32.capabilities.available).toBe(false);
+    expect(win32.capabilities.unavailableReason).toContain("not supported on win32");
+
+    const fakeLinux = new SandboxBackend({
+      workspaceRoot: makeDir(),
+      allowNetwork: false,
+      platform: "linux",
+      bwrapPath: process.execPath,
+    });
+    expect(fakeLinux.capabilities.available).toBe(true);
+    expect(fakeLinux.capabilities.exec).toBe(true);
   });
 
   it("declares sandbox network and environment policy on darwin", () => {
@@ -81,7 +99,7 @@ describe("execution backend capabilities (AU-91)", () => {
       inheritsHostEnvironment: false,
       network: "allowed",
     });
-    expect(backend.capabilities.available).toBe(existsSync(SANDBOX_EXEC));
+    expect(backend.capabilities.available).toBe(sandboxAvailable("darwin"));
   });
 
   it("creates the backend selected by factory options and rejects conflicts", () => {
@@ -300,9 +318,9 @@ describe("LocalBackend file operations", () => {
   });
 });
 
-const macSandbox = process.platform === "darwin" && existsSync(SANDBOX_EXEC);
+const nativeSandbox = sandboxAvailable();
 
-describe.skipIf(!macSandbox)("SandboxBackend integration", () => {
+describe.skipIf(!nativeSandbox)("SandboxBackend integration", () => {
   it("runs shell and argv commands inside the workspace sandbox with filtered env", async () => {
     const base = makeDir();
     const root = join(base, "ws");

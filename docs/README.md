@@ -67,6 +67,17 @@
 | [`iteration/2026-12-25-stream-idle-timeout.md`](iteration/2026-12-25-stream-idle-timeout.md) | 流式空闲超时：`streamIdleTimeoutMs` 在首响后按 chunk 间静默中止，`stream_idle` phase，已有部分输出时快速失败不重试/fallback |
 | [`iteration/2026-12-25-fallback-endpoints.md`](iteration/2026-12-25-fallback-endpoints.md) | fallback 独立端点：`fallbackModels` 支持带独立 `baseUrl`/`apiKey` 与超时覆盖的对象，可跨 provider 切换；校验、CLI 测试与限制 |
 | [`iteration/2026-12-25-http-fetch-network-policy.md`](iteration/2026-12-25-http-fetch-network-policy.md) | http_fetch 网络策略：遵守执行后端 `available` / `network` 能力，禁网或后端不可用时 fail closed，覆盖 AU-91 遗留缺口 |
+| [`iteration/2026-12-26-au-98.md`](iteration/2026-12-26-au-98.md) | AU-98 real eval 判分可信度：`goldenCommit` 与六例 golden PASS 门禁、隐藏测试改读 golden 版本、历史 worktree 旧包名兼容链接、隐藏测试失败 detail 诊断与限制 |
+| [`iteration/2026-12-26-au-99.md`](iteration/2026-12-26-au-99.md) | AU-99 repo eval 隔离快照与 credential goal 收口：`git archive` 单提交快照替代共享 `.git` worktree、`credential-paths` 限制修改范围、残留宿主路径说明 |
+| [`iteration/2026-12-26-au-100.md`](iteration/2026-12-26-au-100.md) | AU-100 eval 工作区依赖物化与子进程环境清理：`node_modules` 复制替代宿主软链、旧包别名真实复制、eval 子进程 cwd 与 env 去除宿主路径 |
+| [`iteration/2026-12-26-au-101.md`](iteration/2026-12-26-au-101.md) | AU-101 eval 执行级宿主读隔离：`--sandbox-read-isolation`、合成 HOME/TMPDIR、eval 默认 sandbox + 读隔离与跨平台/路径边界 |
+| [`iteration/2026-12-26-au-102.md`](iteration/2026-12-26-au-102.md) | AU-102 eval 快照隐藏评测规格：`git archive` 排除 `evals/`、隐藏测试从宿主 golden 提交注入、排除 evals 的副作用与限制 |
+| [`iteration/2026-12-26-au-103.md`](iteration/2026-12-26-au-103.md) | AU-103 读隔离临时目录收紧：显式拒绝 `/tmp`、`/private/tmp` 读写、仅保留工作区与合成 HOME、普通 sandbox 行为不变 |
+| [`iteration/2026-12-26-au-104.md`](iteration/2026-12-26-au-104.md) | AU-104 读隔离默认拒绝宿主读：全局 `file-read-data` deny + 窄白名单（工作区/合成 HOME/Node 运行时/系统与工具链目录）、`/Users/Shared` 等绝对路径拒绝与剩余边界 |
+| [`iteration/2026-12-26-au-105.md`](iteration/2026-12-26-au-105.md) | AU-105 判分前刷新可信依赖与拒绝符号链接注入：`trustedDeps`、隐藏测试前重拷 `node_modules`、`runHiddenTest` 目标路径逃逸防护与回归测试 |
+| [`iteration/2026-12-26-au-106.md`](iteration/2026-12-26-au-106.md) | AU-106 隐藏测试判分沙箱化：合成 HOME/TMPDIR 与最小环境、macOS `sandbox-exec` 默认拒绝读、`allowLoopbackNetwork` 仅放行 localhost、外部网络仍拒绝与残留边界 |
+| [`iteration/2026-12-26-au-107.md`](iteration/2026-12-26-au-107.md) | AU-107 Linux bubblewrap 沙箱后端：只读根 + 私有 tmpfs、空根读隔离绑定、`--share-net` 与 loopback 预置、隐藏测试/eval 同路径沙箱化、Linux 容器 bubblewrap 0.8.0 实测与边界 |
+| [`iteration/2026-12-26-au-108.md`](iteration/2026-12-26-au-108.md) | AU-108 CI 强制 Linux bubblewrap 沙箱回归：ubuntu-latest 安装 bubblewrap、CI Linux 可用性断言、Node 22/24 矩阵实测 |
 
 ## 子目录
 
@@ -74,7 +85,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 42 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 53 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

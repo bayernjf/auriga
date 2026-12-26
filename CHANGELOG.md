@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- CI now installs `bubblewrap` on `ubuntu-latest` and asserts it is available,
+  so Linux workspace/read-isolation sandbox and hidden-test grading tests run
+  in the Node 22/24 matrix instead of skipping (AU-108).
+- Linux workspace sandbox via bubblewrap (AU-107): `--backend sandbox` /
+  `--sandbox workspace` and `--sandbox-read-isolation` now work on Linux when
+  `bwrap` is installed (read-only root plus private tmpfs `/tmp` in default
+  mode; empty-root read isolation binding only runtime/system dirs, workspace,
+  synthetic HOME and readable dirs). Hidden-test grading and eval/improve use
+  the same wrapper on Linux when available; unsupported hosts fail closed.
+- Hidden-test grading now runs under the read-isolation sandbox on macOS
+  (AU-106): a per-test synthetic HOME/TMPDIR, a minimal sanitized environment
+  without host/model secrets, default-deny host reads and loopback-only
+  network (external network stays denied) so local HTTP test servers still
+  work while agent-modified workspace source cannot read host files.
+- Hidden-test grading now refreshes trusted dependency dirs from the host
+  checkout before running repo-based eval checks (AU-105), closing gitignored
+  `node_modules` tampering (e.g. replacing vitest) that `git status` cannot
+  see. Hidden-test injection also refuses symlink path components or targets
+  that escape the workspace.
 - Model timeout guards (AU-94/AU-95): optional `firstResponseTimeoutMs`
   (deadline before the first streaming delta or a complete non-streaming
   response) and `streamIdleTimeoutMs` (maximum silence between streaming
@@ -18,9 +37,56 @@ All notable changes to this project are documented here. The format follows
   with `model`, paired `baseUrl`/`apiKey`, and optional `requestTimeoutMs`,
   `firstResponseTimeoutMs`, `streamIdleTimeoutMs`, enabling cross-provider
   fallback while keeping string entries compatible.
+- Real eval golden PASS gate (AU-98): each `evals/real/*/case.json` now
+  declares its `goldenCommit`; loading validates the commit and that the test
+  file exists there. The golden gate applies only the golden commit's diffs
+  under `allowPaths`, enforces the same path allow list, and requires the
+  hidden test to pass against a temporary `baseCommit` worktree.
+- Hidden-test diagnostics (AU-98): failed hidden tests now carry `detail` with
+  exit/signal or timeout reason and a bounded ANSI-stripped stdout/stderr tail;
+  the field flows through `CheckResult`, runner results, samples and JSON eval
+  reports alongside `reason`.
+- Repo-based eval workspaces now export an isolated one-commit snapshot with
+  `git archive` instead of a shared-object `git worktree`, so agents cannot
+  read later commits or hidden tests through the host repository's refs
+  (AU-99). The `credential-paths` goal now explicitly limits edits to its
+  three allowed source files and forbids changing tests.
+- Host-home read isolation for the workspace sandbox (AU-101): the new
+  `--sandbox-read-isolation` flag denies `file-read-data` under the canonical
+  home directory except the workspace, temp dirs, a synthetic HOME and the
+  Node runtime, with npm/XDG/Git config environment pointers cleared. Eval,
+  improve and memory-ab runs default to the sandbox + read isolation on
+  platforms with `sandbox-exec`; explicit `--backend local` remains the
+  opt-out.
+- Repo eval snapshots now exclude the tracked `evals/` tree from the exported
+  archive (AU-102), hiding case specs (hidden test paths, golden commits and
+  allow lists) from the agent workspace while grading still reads tests from
+  the host repository.
+- Read-isolated sandbox shells now use a default-deny read profile (AU-104):
+  a global `file-read-data` deny is followed by a narrow allowlist for the
+  workspace, synthetic HOME, Node runtime, system runtime dirs, present
+  Xcode/Homebrew/local toolchains and explicit readable directories, keeping
+  host home, global `/tmp`, `/Volumes`, `/Users/Shared` and other absolute
+  host paths unreadable while `node`/`npm`/`git` stay usable.
+
+- Read-isolated sandbox shells now also deny file reads and writes under the
+  global `/tmp` and `/private/tmp` trees, keeping only the workspace and their
+  per-exec synthetic HOME writable/readable temp area (AU-103).
 
 ### Changed
 
+- Real eval hidden tests now read the test file as of each case's
+  `goldenCommit` instead of HEAD, so tests added by later features no longer
+  grade older fixes (caught by the golden gate for `credential-paths` and
+  `usage-gaps`). Eval workspaces alias the legacy `@model-hub/model-kit`
+  specifier to the installed `@bayjf/model-kit` package for older base
+  commits without mutating the host repository (AU-98).
+- Eval workspaces now copy dependency directories instead of symlinking
+  entries back to the host checkout, and the legacy model-kit alias is a real
+  copy, so no workspace symlink exposes the host path or shares writable
+  files. Eval children spawn with the workspace as cwd and a sanitized
+  environment with host-repository paths removed from PWD/OLDPWD/INIT_CWD,
+  npm metadata, and PATH (AU-100).
 - Explicit `--eval-timeout` now overrides per-case timeouts, including
   `case.json` `timeoutSec` in real eval sets, across `--eval`, `--improve`,
   and `regression`; omitting the flag preserves the existing per-case timeout

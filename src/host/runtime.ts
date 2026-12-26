@@ -19,7 +19,7 @@ import type { DangerLevel, Permission } from "../types.js";
 import type { Hook, Plugin } from "../plugin/types.js";
 import type { HostHooks } from "./hooks/types.js";
 import type { SandboxOptions } from "../tools/sandbox.js";
-import { createExecutionBackend, type ConfiguredBackendKind, type ExecutionBackend } from "../execution/index.js";
+import { SandboxBackend, createExecutionBackend, type ConfiguredBackendKind, type ExecutionBackend } from "../execution/index.js";
 
 export interface RegistryOptions {
   skills?: Skill[];
@@ -114,7 +114,11 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
   const effectiveSandbox =
     options.sandbox ??
     (backend.capabilities.kind === "sandbox"
-      ? { mode: "workspace" as const, allowNetwork: backend.capabilities.network === "allowed" }
+      ? {
+          mode: "workspace" as const,
+          allowNetwork: backend.capabilities.network === "allowed",
+          ...(backend instanceof SandboxBackend && backend.isolateReads ? { isolateReads: true } : {}),
+        }
       : undefined);
   const config: SessionConfig = {
     cwd: options.cwd,

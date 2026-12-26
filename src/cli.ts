@@ -38,17 +38,7 @@ import { DEFAULT_IMPROVEMENT_STRATEGY } from "./improvement/strategy.js";
 import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
 import type { ImprovementSuiteOptions } from "./improvement/pipeline.js";
-import {
-  buildEvalRun,
-  evalRunSettings,
-  finishEvalRun,
-  formatEvalComparison,
-  loadEvalReport,
-  modelDescriptor,
-  resolveEvalCaseTimeout,
-  runEvalSuite,
-  writeEvalReport,
-} from "./cli/eval.js";
+import { buildEvalRun, evalBackendChoice, evalRunSettings, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
 import { SkillCatalog } from "./skill/catalog.js";
 import { renderSkillInvocation } from "./skill/invoke.js";
 import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
@@ -171,8 +161,10 @@ Context and improvement:
   --no-budget              Disable the pre-request token budget
   --backend <kind>         Execution backend: local | sandbox (default: local)
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace (default: off;
-                           --backend sandbox is equivalent to --sandbox workspace)
+                           sandbox-exec on macOS, bubblewrap on Linux; --backend sandbox
+                           is equivalent to --sandbox workspace)
   --sandbox-network        Allow network inside the sandbox (default: denied)
+  --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
                            A/B cases run as child processes: --eval-repo,
@@ -194,8 +186,8 @@ Context and improvement:
 
 Eval (runs each case against a real model, reports pass rate + cost):
   --eval <path>            Eval set JSON or real-eval directory to run
-  --eval-repo <path>       Run each case in a git worktree of this repo (default: cwd for real dir)
-  --eval-link <dirs>       Comma-separated dirs symlinked into each worktree
+  --eval-repo <path>       Run each case in an isolated snapshot of this repo (default: cwd for real dir)
+  --eval-link <dirs>       Comma-separated dependency dirs copied into each workspace
   --eval-timeout <ms>      Per-case wall-clock cap; overrides case.json timeout when set (default: 600000)
   --eval-retries <n>       Extra attempts for retryable run errors (default: 0)
   --eval-runs <n>          Sample each case n times and report the spread (default: 1)
@@ -1016,8 +1008,10 @@ function argsBackendKind(args: CliArgs): "local" | "sandbox" {
   });
 }
 
+
+
 async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: boolean): Promise<void> {
-  const backendKind = argsBackendKind(args);
+  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
   if (usingMock) {
     process.stderr.write("--improve requires a real model (MODEL_HUB_URL+MODEL_HUB_TOKEN or MODEL_HUB_BASE_URL+MODEL_HUB_API_KEY+MODEL_NAME): the eval A/B must execute real tool calls.\n");
     process.exitCode = 2;
@@ -1114,6 +1108,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       ...(args.noBudget ? { noBudget: true } : {}),
       backend: backendKind,
       ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
+      ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
       // Absolute: the child runs with -C <workspace>, so a relative prompt path
       // would resolve inside the case's workspace instead of here.
       extraArgv: ["--prompt-file", resolve(promptPath)],
@@ -1334,7 +1329,7 @@ async function runStrategyRollbackCommand(args: CliArgs): Promise<void> {
  * its own workspace, so a per-case timeout can actually kill the run.
  */
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
-  const backendKind = argsBackendKind(args);
+  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1363,6 +1358,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(args.noBudget ? { noBudget: true } : {}),
     backend: backendKind,
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
+    ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
   };
   const suite = {
     setPath,
@@ -1426,7 +1422,7 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 
 /** `--eval-memory-ab <dir>`: run a memory A/B set (with vs without memory). */
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
-  const backendKind = argsBackendKind(args);
+  const { backend: backendKind, sandboxReadIsolation } = evalBackendChoice(args);
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1450,9 +1446,10 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(args.noBudget ? { noBudget: true } : {}),
     backend: backendKind,
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
+    ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
   };
   try {
-    const set = loadMemoryAbSet(setDir);
+    const set = loadMemoryAbSet(resolve(setDir));
     const modelArgv = args.model !== undefined ? ["--model", args.model] : [];
     const runWith = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--memory-file", set.seedMemoryFile] });
     const runWithout = buildEvalRun({ ...base, extraArgv: [...modelArgv, "--no-memory"] });
@@ -1933,7 +1930,13 @@ async function main(): Promise<void> {
     ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
     backend: backendKind,
     ...(backendKind === "sandbox"
-      ? { sandbox: { mode: "workspace" as const, allowNetwork: args.sandboxNetwork === true } }
+      ? {
+          sandbox: {
+            mode: "workspace" as const,
+            allowNetwork: args.sandboxNetwork === true,
+            ...(args.sandboxReadIsolation ? { isolateReads: true } : {}),
+          },
+        }
       : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });

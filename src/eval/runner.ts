@@ -1,12 +1,13 @@
-import { mkdtempSync, rmSync, existsSync, symlinkSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
-import { readVerdict } from "./types.js";
+import { readVerdict, type TrustedEvalDeps } from "./types.js";
+import { materializeWorkspaceDirs } from "./workspace.js";
 import type { EvalCase } from "./eval-set.js";
 
 /** One executed case: the run outcome, its log, and its wall-clock cost. */
@@ -43,6 +44,8 @@ export interface EvalResult {
   usage?: TokenUsage;
   /** Termination reason of the recorded attempt, when there was one. */
   reason?: string;
+  /** Diagnostic details from a failed check (e.g. hidden-test stderr/stdout tail). */
+  detail?: string;
   /** Tail of the run's final output; the first thing worth reading on a FAIL. */
   lastOutput?: string;
   /** Share of samples that passed; present only when the case was sampled more than once. */
@@ -93,7 +96,7 @@ export interface EvalSuiteOptions {
   makeWorkspace?: (caseName: string) => string;
   /** Remove a case workspace afterwards (defaults to recursive removal). */
   cleanupWorkspace?: (dir: string) => void;
-  /** Checkout each case's workspace from a real git repo (real-codebase eval). */
+  /** Snapshot each case's workspace from a real git repo (real-codebase eval). */
   repo?: RepoWorkspace;
 }
 
@@ -104,29 +107,68 @@ const defaultCleanupWorkspace = (dir: string): void => {
   rmSync(dir, { recursive: true, force: true });
 };
 
-/** Checkout a detached worktree from a local git repo, then symlink heavy dirs. */
-function makeGitWorkspace(repo: RepoWorkspace, caseName: string, ref?: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `auriga-eval-${caseName.replace(/[^a-z0-9-]/gi, "-")}-`));
-  const args = ["-C", repo.path, "worktree", "add", "--detach", dir];
-  const target = ref ?? repo.ref;
-  if (target) args.push(target);
-  execFileSync("git", args, { stdio: "ignore" });
-  for (const d of repo.linkDirs ?? ["node_modules"]) {
-    const src = join(repo.path, d);
-    if (existsSync(src)) symlinkSync(src, join(dir, d), "dir");
+const ARCHIVE_MAX_BUFFER = 256 * 1024 * 1024;
+
+/** Ruler/spec paths excluded so the agent cannot read test locations or golden refs. */
+const SNAPSHOT_EXCLUDED_PATHS = ["evals"];
+
+/**
+ * Extract a git ref's tracked tree and initialise a fresh one-commit repo.
+ * Unlike `git worktree add`, this snapshot shares no `.git` objects, refs,
+ * remotes or worktree metadata with the host repository, so an agent cannot
+ * read later commits (or hidden tests from them) through `git log/show`.
+ * The `evals/` tree is excluded from the archive itself, hiding case specs
+ * (test file paths, golden commits, allow lists) from the agent workspace.
+ */
+function exportRepoSnapshot(repoPath: string, dir: string, ref: string): void {
+  const excludes = SNAPSHOT_EXCLUDED_PATHS.map((path) => `:!${path}`);
+  const archive = spawnSync("git", ["-C", repoPath, "archive", "--format=tar", ref, "--", ".", ...excludes], {
+    maxBuffer: ARCHIVE_MAX_BUFFER,
+  });
+  if (archive.error) throw archive.error;
+  if (archive.status !== 0) {
+    throw new Error(`git archive ${ref} failed: ${archive.stderr?.toString("utf8").trim() ?? ""}`);
   }
-  return dir;
+  const extract = spawnSync("tar", ["-x", "-C", dir], { input: archive.stdout, maxBuffer: ARCHIVE_MAX_BUFFER });
+  if (extract.error) throw extract.error;
+  if (extract.status !== 0) {
+    throw new Error(`tar extract failed: ${extract.stderr?.toString("utf8").trim() ?? ""}`);
+  }
 }
 
-function cleanupGitWorkspace(repo: RepoWorkspace): (dir: string) => void {
-  return (dir: string): void => {
-    try {
-      execFileSync("git", ["-C", repo.path, "worktree", "remove", "--force", dir], { stdio: "ignore" });
-    } catch {
-      // Best-effort: the tmpdir removal below still cleans the files.
-    }
+/** Snapshot a local git repo at the case ref into an isolated directory. */
+function makeGitWorkspace(repo: RepoWorkspace, caseName: string, ref?: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `auriga-eval-${caseName.replace(/[^a-z0-9-]/gi, "-")}-`));
+  const linkDirs = repo.linkDirs ?? ["node_modules"];
+  try {
+    exportRepoSnapshot(repo.path, dir, ref ?? repo.ref ?? "HEAD");
+    execFileSync("git", ["-C", dir, "init", "-q"], { stdio: "ignore" });
+    writeFileSync(join(dir, ".git", "info", "exclude"), `${linkDirs.join("\n")}\n`, "utf8");
+    execFileSync("git", ["-C", dir, "add", "-A"], { stdio: "ignore" });
+    execFileSync(
+      "git",
+      [
+        "-C",
+        dir,
+        "-c",
+        "user.name=auriga-eval",
+        "-c",
+        "user.email=eval@auriga.local",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "eval workspace snapshot",
+      ],
+      { stdio: "ignore" },
+    );
+    materializeWorkspaceDirs(repo.path, dir, linkDirs);
+    return dir;
+  } catch (err) {
     rmSync(dir, { recursive: true, force: true });
-  };
+    throw err;
+  }
 }
 
 const RETRYABLE_ERROR =
@@ -189,6 +231,7 @@ interface CaseRunner {
   caseTimeoutOverrideMs: number | undefined;
   retries: number;
   retryable: (term: Termination) => boolean;
+  trustedDeps?: TrustedEvalDeps;
 }
 
 /** One sample of a case: attempt it until a verdict is recorded. */
@@ -213,7 +256,14 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
       const usage = run.usage ?? run.term.usage;
       // Charged before grading: a run that fails its check still cost the budget.
       r.tracker?.consume(run.term.turns, run.elapsedMs, usage?.totalTokens);
-      const verdict = readVerdict(await c.check({ term: run.term, events: run.events, workspace }));
+      const verdict = readVerdict(
+        await c.check({
+          term: run.term,
+          events: run.events,
+          workspace,
+          ...(r.trustedDeps !== undefined ? { trustedDeps: r.trustedDeps } : {}),
+        }),
+      );
       // A case that names its own failure classifies better than the run's
       // termination reason, which is "completed" whenever the agent just stopped.
       const sample: EvalSample = {
@@ -223,6 +273,7 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
         attempts,
         timedOut: false,
         reason: !verdict.passed && verdict.reason !== undefined ? verdict.reason : run.term.reason,
+        ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}),
         lastOutput: run.term.lastOutput.slice(-500),
         ...(usage !== undefined ? { usage } : {}),
       };
@@ -282,6 +333,7 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
     timedOut: samples.some((s) => s.timedOut),
     ...(usage !== undefined ? { usage } : {}),
     ...(explain?.reason !== undefined ? { reason: explain.reason } : {}),
+    ...(explain?.detail !== undefined ? { detail: explain.detail } : {}),
     ...(explain?.lastOutput !== undefined ? { lastOutput: explain.lastOutput } : {}),
     samples,
   };
@@ -448,7 +500,7 @@ export async function runEvalSet(
     : options.repo
       ? (c) => makeGitWorkspace(options.repo!, c.name, c.repoRef)
       : (c) => defaultMakeWorkspace(c.name);
-  const cleanup = options.cleanupWorkspace ?? (options.repo ? cleanupGitWorkspace(options.repo) : defaultCleanupWorkspace);
+  const cleanup = options.cleanupWorkspace ?? defaultCleanupWorkspace;
   const runs = resolveRuns(options.runs);
   const runner: CaseRunner = {
     run,
@@ -459,6 +511,14 @@ export async function runEvalSet(
     caseTimeoutOverrideMs: options.caseTimeoutOverrideMs,
     retries: options.retries ?? 0,
     retryable: options.retryable ?? isRetryableError,
+    ...(options.repo !== undefined
+      ? {
+          trustedDeps: {
+            repoPath: options.repo.path,
+            dirs: options.repo.linkDirs ?? ["node_modules"],
+          },
+        }
+      : {}),
   };
   const results: EvalResult[] = [];
   const samplesOf: EvalSample[][] = cases.map(() => []);

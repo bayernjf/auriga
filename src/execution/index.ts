@@ -24,6 +24,7 @@ export function createExecutionBackend(options: CreateExecutionBackendOptions): 
     return new SandboxBackend({
       workspaceRoot: options.workspaceRoot,
       allowNetwork: options.sandbox?.allowNetwork ?? false,
+      ...(options.sandbox?.isolateReads === true ? { isolateReads: true } : {}),
     });
   }
   if (options.sandbox?.mode === "workspace") {
@@ -40,7 +41,11 @@ export function backendForContext(ctx: {
 }): ExecutionBackend {
   if (ctx.backend !== undefined) return ctx.backend;
   if (ctx.sandbox?.mode === "workspace") {
-    return new SandboxBackend({ workspaceRoot: ctx.cwd, allowNetwork: ctx.sandbox.allowNetwork });
+    return new SandboxBackend({
+      workspaceRoot: ctx.cwd,
+      allowNetwork: ctx.sandbox.allowNetwork,
+      ...(ctx.sandbox.isolateReads === true ? { isolateReads: true } : {}),
+    });
   }
   return new LocalBackend({ workspaceRoot: ctx.cwd });
 }
