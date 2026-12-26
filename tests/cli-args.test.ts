@@ -87,6 +87,11 @@ describe("parseArgs", () => {
     expect(parseArgs(["--improve-pipeline"]).usageError).toContain("--improve-pipeline requires a value");
   });
 
+  it("defaults and parses --pipeline-file", () => {
+    expect(parseArgs(["--improve"]).pipelineFile).toBe(".auriga/pipeline.json");
+    expect(parseArgs(["--pipeline-file", "/tmp/pipe.json", "--improve"]).pipelineFile).toBe("/tmp/pipe.json");
+  });
+
   it("parses the --improve-budget-* flags", () => {
     const args = parseArgs([
       "--improve",

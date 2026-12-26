@@ -6,6 +6,7 @@ import { judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verd
 import type { EvalCase } from "../eval/eval-set.js";
 import type { ImprovementBudget } from "./budget.js";
 import type { VersionedPrompt } from "./versioned-prompt.js";
+import type { VersionedPipeline } from "./versioned-pipeline.js";
 import type { VersionedStrategy } from "./versioned-strategy.js";
 
 /**
@@ -33,6 +34,8 @@ export interface ImprovementPipelineInput {
   budget: ImprovementBudget;
   prompt: VersionedPrompt;
   strategy?: VersionedStrategy;
+  /** Versioned pipeline selection; mutated when a kind="pipeline" proposal is approved. */
+  pipelineSelection?: VersionedPipeline;
   /** Cost tolerance for the A/B verdict; defaults to DEFAULT_COST_POLICY. */
   costPolicy?: CostPolicy;
   /** Suite options for both sides (repo workspace, timeout, retries, sampling). */
@@ -63,9 +66,9 @@ export class DefaultImprovementPipeline implements ImprovementPipeline {
     const proposal = await input.propose.generate(input.failure);
 
     let diff: EvalDiff;
-    if (proposal.kind === "strategy") {
-      // Strategy proposals skip A/B eval: a strategy change is reviewed
-      // directly, and its benefit only shows up through later proposals.
+    if (proposal.kind === "strategy" || proposal.kind === "pipeline") {
+      // Strategy and pipeline proposals skip A/B eval: a flow change is
+      // reviewed directly, and its benefit only shows up through later proposals.
       const empty: EvalSummary = { passRate: 0, totalTurns: 0, totalElapsedMs: 0, results: [] };
       diff = { baseline: empty, candidate: empty, passRateDelta: 0, turnsDelta: 0, elapsedMsDelta: 0 };
     } else {
@@ -81,7 +84,14 @@ export class DefaultImprovementPipeline implements ImprovementPipeline {
     }
 
     const judgement = judgeEvalDiff(diff, input.costPolicy);
-    const outcome = await reviewAndApply(proposal, diff, input.reviewer, input.prompt, input.strategy);
+    const outcome = await reviewAndApply(
+      proposal,
+      diff,
+      input.reviewer,
+      input.prompt,
+      input.strategy,
+      input.pipelineSelection,
+    );
 
     const result: ImprovementPipelineResult = { proposal, diff, judgement, approval: outcome.approval };
     if (outcome.appliedVersion !== undefined) result.appliedVersion = outcome.appliedVersion;

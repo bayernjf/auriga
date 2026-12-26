@@ -40,6 +40,8 @@ export interface CliArgs {
   /** `--session-id`: create the session under this UUID instead of a random one. */
   sessionId?: string;
   promptFile: string;
+  /** Versioned pipeline selection JSON (`--pipeline-file`, default .auriga/pipeline.json). */
+  pipelineFile: string;
   evalSet?: string;
   eval?: string;
   evalRepo?: string;
@@ -163,6 +165,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--strategy",
   "--improve-proposal",
   "--improve-pipeline",
+  "--pipeline-file",
   "--strategy-rollback",
   "--improve-budget-runs",
   "--improve-budget-turns",
@@ -242,6 +245,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let logFile: string | undefined;
   let sessionId: string | undefined;
   let promptFile = ".auriga/prompt.json";
+  let pipelineFile = ".auriga/pipeline.json";
   let evalSet: string | undefined;
   let evalPath: string | undefined;
   let evalRepo: string | undefined;
@@ -362,6 +366,7 @@ export function parseArgs(argv: string[]): CliArgs {
       if (value === undefined || value.length === 0) usageError ??= "--improve-pipeline requires a value: a JS module path";
       else improvePipeline = value;
     }
+    else if (a === "--pipeline-file") pipelineFile = optionArgv[++i] ?? pipelineFile;
     else if (a === "--improve-budget-runs" || a === "--improve-budget-turns" || a === "--improve-budget-time" || a === "--improve-budget-tokens") {
       // A budget flag that is silently ignored would weaken the hard stop, so a
       // bad value is a usage error instead of a fallback to the default.
@@ -510,7 +515,7 @@ export function parseArgs(argv: string[]): CliArgs {
     usageError ??= "--sandbox-read-isolation requires the sandbox execution backend";
   }
 
-  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile };
+  const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile, pipelineFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
   if (command !== undefined) args.command = command;
   if (outputFormat !== undefined) args.outputFormat = outputFormat;

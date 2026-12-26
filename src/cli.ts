@@ -39,6 +39,7 @@ import { VersionedStrategy } from "./improvement/versioned-strategy.js";
 import { runImprove } from "./cli/improve.js";
 import type { ImprovementPipeline, ImprovementSuiteOptions } from "./improvement/pipeline.js";
 import { loadImprovementPipeline } from "./improvement/pipeline-loader.js";
+import { loadPipelineFile, savePipelineFile } from "./improvement/pipeline-store.js";
 import { buildEvalRun, evalBackendChoice, evalRunSettings, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
 import { SkillCatalog } from "./skill/catalog.js";
 import { renderSkillInvocation } from "./skill/invoke.js";
@@ -179,6 +180,7 @@ Context and improvement:
   --strategy <path>        Strategy JSON for --improve
   --improve-proposal <kind> Proposal generator for --improve: prompt | strategy (default: prompt)
   --improve-pipeline <path> Custom improvement pipeline JS module (default export object/factory)
+  --pipeline-file <path>   Versioned pipeline selection JSON (default: .auriga/pipeline.json)
   --strategy-rollback <v>  Restore --strategy <path> to an earlier version (saves as a new version)
   --improve-budget-runs <n>    Max eval runs per A/B side (default: 20)
   --improve-budget-turns <n>   Max turns in one run (default: 50)
@@ -1118,10 +1120,21 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
   // refuse before the first model call instead. Checked after the budget
   // review: a plan that cannot fit is worth reporting even without a terminal.
   const prompt = loadPromptFile(args.promptFile);
+  let pipelineSelection;
+  try {
+    pipelineSelection = loadPipelineFile(args.pipelineFile);
+  } catch (err) {
+    process.stderr.write(`[improve] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  // An explicit --improve-pipeline overrides the persisted selection for this
+  // run only; otherwise the latest approved kind="pipeline" proposal applies.
+  const activePipelinePath = args.improvePipeline ?? pipelineSelection.current();
   let customPipeline: ImprovementPipeline | undefined;
-  if (args.improvePipeline !== undefined) {
+  if (activePipelinePath !== undefined) {
     try {
-      customPipeline = await loadImprovementPipeline(args.improvePipeline, args.cwd ?? process.cwd());
+      customPipeline = await loadImprovementPipeline(activePipelinePath, args.cwd ?? process.cwd());
     } catch (err) {
       process.stderr.write(`[improve] ${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 2;
@@ -1253,6 +1266,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       budget,
       suite,
       ...(customPipeline !== undefined ? { pipeline: customPipeline } : {}),
+      pipelineSelection,
     });
 
     if (!result.failure.failed) {
@@ -1262,7 +1276,22 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
 
     process.stdout.write(`\n[improve] proposal ${result.proposal?.id ?? ""} ${result.approved ? "approved" : "rejected"}\n`);
     if (result.approved) {
-      if (result.proposal?.kind === "strategy") {
+      if (result.proposal?.kind === "pipeline") {
+        const modulePath = result.proposal.pipelineModule;
+        try {
+          if (!modulePath) throw new Error("pipeline proposal is missing the pipeline module path");
+          await loadImprovementPipeline(modulePath, args.cwd ?? process.cwd());
+          savePipelineFile(args.pipelineFile, pipelineSelection);
+          process.stdout.write(
+            `[improve] applied pipeline version ${result.appliedVersion ?? "?"} → ${args.pipelineFile} (${modulePath})\n`,
+          );
+        } catch (err) {
+          process.stderr.write(
+            `[improve] pipeline proposal not persisted: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+          process.exitCode = 2;
+        }
+      } else if (result.proposal?.kind === "strategy") {
         if (args.strategy) saveStrategyFile(args.strategy, strategy);
         process.stdout.write(`[improve] applied strategy version ${result.appliedVersion ?? "?"} → ${args.strategy ?? "(in-memory)"}\n`);
       } else {

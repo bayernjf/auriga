@@ -6,6 +6,7 @@ import type { EvalCase } from "../src/eval/eval-set.js";
 import type { RunCase } from "../src/eval/runner.js";
 import type { ImprovementBudget } from "../src/improvement/budget.js";
 import { DefaultImprovementPipeline, type ImprovementPipeline } from "../src/improvement/pipeline.js";
+import { VersionedPipeline } from "../src/improvement/versioned-pipeline.js";
 import { VersionedPrompt } from "../src/improvement/versioned-prompt.js";
 import type { LogEvent } from "../src/log/events.js";
 import { runImprove } from "../src/cli/improve.js";
@@ -92,6 +93,40 @@ describe("DefaultImprovementPipeline", () => {
     });
     expect(result.approval.decision).toBe("rejected");
     expect(result.appliedVersion).toBeUndefined();
+    expect(prompt.current()).toBe("base");
+  });
+
+  it("skips A/B eval for pipeline proposals and applies the selection", async () => {
+    const prompt = new VersionedPrompt("base");
+    const pipelineSelection = new VersionedPipeline();
+    const pipelineProposal: ProposalGenerator = {
+      generate: async (f) => ({
+        id: "p-flow",
+        kind: "pipeline",
+        summary: "switch flow",
+        target: "pipeline",
+        patch: "pipeline ./flows/next.mjs",
+        pipelineModule: "./flows/next.mjs",
+        from: { category: f.category, evidence: f.evidence },
+        createdAt: "now",
+      }),
+    };
+    const result = await new DefaultImprovementPipeline().run({
+      failure: failure(),
+      cases,
+      propose: pipelineProposal,
+      makeRun: () => {
+        throw new Error("pipeline proposals must not run A/B eval");
+      },
+      reviewer: approved,
+      budget,
+      prompt,
+      pipelineSelection,
+    });
+    expect(result.diff.passRateDelta).toBe(0);
+    expect(result.approval.decision).toBe("approved");
+    expect(result.appliedVersion).toBe(2);
+    expect(pipelineSelection.current()).toBe("./flows/next.mjs");
     expect(prompt.current()).toBe("base");
   });
 
