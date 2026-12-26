@@ -18,9 +18,25 @@ All notable changes to this project are documented here. The format follows
   with `model`, paired `baseUrl`/`apiKey`, and optional `requestTimeoutMs`,
   `firstResponseTimeoutMs`, `streamIdleTimeoutMs`, enabling cross-provider
   fallback while keeping string entries compatible.
+- Real eval golden PASS gate (AU-98): each `evals/real/*/case.json` now
+  declares its `goldenCommit`; loading validates the commit and that the test
+  file exists there. The golden gate applies only the golden commit's diffs
+  under `allowPaths`, enforces the same path allow list, and requires the
+  hidden test to pass against a temporary `baseCommit` worktree.
+- Hidden-test diagnostics (AU-98): failed hidden tests now carry `detail` with
+  exit/signal or timeout reason and a bounded ANSI-stripped stdout/stderr tail;
+  the field flows through `CheckResult`, runner results, samples and JSON eval
+  reports alongside `reason`.
 
 ### Changed
 
+- Real eval hidden tests now read the test file as of each case's
+  `goldenCommit` instead of HEAD, so tests added by later features no longer
+  grade older fixes (caught by the golden gate for `credential-paths` and
+  `usage-gaps`). Eval worktrees materialise `node_modules` as per-entry
+  symlinks and alias the legacy `@model-hub/model-kit` specifier to the
+  installed `@bayjf/model-kit` package for older base commits without
+  mutating the host repository (AU-98).
 - Explicit `--eval-timeout` now overrides per-case timeouts, including
   `case.json` `timeoutSec` in real eval sets, across `--eval`, `--improve`,
   and `regression`; omitting the flag preserves the existing per-case timeout

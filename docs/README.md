@@ -67,6 +67,7 @@
 | [`iteration/2026-12-25-stream-idle-timeout.md`](iteration/2026-12-25-stream-idle-timeout.md) | 流式空闲超时：`streamIdleTimeoutMs` 在首响后按 chunk 间静默中止，`stream_idle` phase，已有部分输出时快速失败不重试/fallback |
 | [`iteration/2026-12-25-fallback-endpoints.md`](iteration/2026-12-25-fallback-endpoints.md) | fallback 独立端点：`fallbackModels` 支持带独立 `baseUrl`/`apiKey` 与超时覆盖的对象，可跨 provider 切换；校验、CLI 测试与限制 |
 | [`iteration/2026-12-25-http-fetch-network-policy.md`](iteration/2026-12-25-http-fetch-network-policy.md) | http_fetch 网络策略：遵守执行后端 `available` / `network` 能力，禁网或后端不可用时 fail closed，覆盖 AU-91 遗留缺口 |
+| [`iteration/2026-12-26-au-98.md`](iteration/2026-12-26-au-98.md) | AU-98 real eval 判分可信度：`goldenCommit` 与六例 golden PASS 门禁、隐藏测试改读 golden 版本、历史 worktree 旧包名兼容链接、隐藏测试失败 detail 诊断与限制 |
 
 ## 子目录
 
@@ -74,7 +75,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 42 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 43 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
