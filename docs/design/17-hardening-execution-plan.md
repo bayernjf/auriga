@@ -223,6 +223,8 @@ async function applyBudget(input): Promise<BudgetDecision>
 
 **实现注记（2026-12-26，AU-101）**：workspace sandbox 增加 `--sandbox-read-isolation`：按 SBPL 最后匹配规则先 deny canonical HOME 的 `file-read-data`，再 allow 工作区、`/tmp`、`/private/tmp`、合成 HOME 与 Node 运行时；读隔离 shell 每次执行创建临时合成 HOME/TMPDIR 并清理 npm/XDG/Git 配置指针，结束后删除。eval/improve/memory-ab 在支持 `sandbox-exec` 的平台默认 sandbox + 读隔离，显式 `--backend local` 可退出；HOME 外绝对路径与 Linux/容器级隔离仍为后续工作。详见 `docs/iteration/2026-12-26-au-101.md`。
 
+**实现注记（2026-12-26，AU-102）**：`exportRepoSnapshot` 的 `git archive` 增加 `-- . :!evals`，repo eval 快照不再携带 `evals/`（隐藏测试路径、goldenCommit、allowPaths 等尺子信息）；隐藏测试仍由父进程从宿主仓库的 golden 提交读取并在判分时注入。详见 `docs/iteration/2026-12-26-au-102.md`。
+
 **实现注记（2026-12-26，AU-99）**：repo-based eval 工作区改为 `git archive` 导出的单提交隔离快照（无宿主 `.git` refs/objects/remotes，替代共享 worktree）；`credential-paths` goal 明确只允许修改三个允许路径且不得改测试。详见 `docs/iteration/2026-12-26-au-99.md`。
 
 **实现注记（2026-12-26，AU-98）**：`case.json` 增加 `goldenCommit`，loader 校验 golden 提交可解析且 `testFile` 存在于该提交；隐藏测试内容改为读取 `goldenCommit` 版本（不再读 HEAD，避免后续功能测试误判旧修复）；`npm test` 增加六例 golden PASS 门禁（临时 worktree 套 golden 允许路径 diff 后跑隐藏测试），详见 `docs/iteration/2026-12-26-au-98.md`。

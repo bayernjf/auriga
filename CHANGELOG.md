@@ -39,6 +39,10 @@ All notable changes to this project are documented here. The format follows
   improve and memory-ab runs default to the sandbox + read isolation on
   platforms with `sandbox-exec`; explicit `--backend local` remains the
   opt-out.
+- Repo eval snapshots now exclude the tracked `evals/` tree from the exported
+  archive (AU-102), hiding case specs (hidden test paths, golden commits and
+  allow lists) from the agent workspace while grading still reads tests from
+  the host repository.
 
 ### Changed
 

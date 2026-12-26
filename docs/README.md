@@ -71,6 +71,7 @@
 | [`iteration/2026-12-26-au-99.md`](iteration/2026-12-26-au-99.md) | AU-99 repo eval 隔离快照与 credential goal 收口：`git archive` 单提交快照替代共享 `.git` worktree、`credential-paths` 限制修改范围、残留宿主路径说明 |
 | [`iteration/2026-12-26-au-100.md`](iteration/2026-12-26-au-100.md) | AU-100 eval 工作区依赖物化与子进程环境清理：`node_modules` 复制替代宿主软链、旧包别名真实复制、eval 子进程 cwd 与 env 去除宿主路径 |
 | [`iteration/2026-12-26-au-101.md`](iteration/2026-12-26-au-101.md) | AU-101 eval 执行级宿主读隔离：`--sandbox-read-isolation`、合成 HOME/TMPDIR、eval 默认 sandbox + 读隔离与跨平台/路径边界 |
+| [`iteration/2026-12-26-au-102.md`](iteration/2026-12-26-au-102.md) | AU-102 eval 快照隐藏评测规格：`git archive` 排除 `evals/`、隐藏测试从宿主 golden 提交注入、排除 evals 的副作用与限制 |
 
 ## 子目录
 
@@ -78,7 +79,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 46 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 47 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
