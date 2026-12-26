@@ -168,6 +168,20 @@ export function realHiddenTestSpec(spec: RealCaseSpec, repoPath: string): Hidden
   };
 }
 
+/**
+ * The goal shown to the agent for a real case. Grading rejects any changed
+ * path outside `allowPaths`, so make that contract explicit in the prompt
+ * unless the case author already stated it.
+ */
+export function realCaseGoal(spec: Pick<RealCaseSpec, "goal" | "allowPaths">): string {
+  const alreadyScoped =
+    /\bonly modify\b/i.test(spec.goal) &&
+    /\bdo not modify\b/i.test(spec.goal) &&
+    spec.allowPaths.every((p) => spec.goal.includes(p));
+  if (alreadyScoped) return spec.goal;
+  return `${spec.goal}\n\nScope: only modify these paths: ${spec.allowPaths.join(", ")}. Do not modify tests or any other files.`;
+}
+
 /** Load `evals/real/` (one subdirectory per case with `case.json`). */
 export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
   const specs = loadRealCaseSpecs(dir, repoPath);
@@ -176,7 +190,7 @@ export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
     const runTest = hiddenTest(realHiddenTestSpec(spec, repoPath));
     const result: EvalCase = {
       name: spec.name,
-      goal: spec.goal,
+      goal: realCaseGoal(spec),
       repoRef: spec.baseCommit,
       timeoutMs: spec.timeoutSec * 1000,
       check: async (ctx) => {
