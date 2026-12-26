@@ -75,6 +75,7 @@
 | [`iteration/2026-12-26-au-103.md`](iteration/2026-12-26-au-103.md) | AU-103 读隔离临时目录收紧：显式拒绝 `/tmp`、`/private/tmp` 读写、仅保留工作区与合成 HOME、普通 sandbox 行为不变 |
 | [`iteration/2026-12-26-au-104.md`](iteration/2026-12-26-au-104.md) | AU-104 读隔离默认拒绝宿主读：全局 `file-read-data` deny + 窄白名单（工作区/合成 HOME/Node 运行时/系统与工具链目录）、`/Users/Shared` 等绝对路径拒绝与剩余边界 |
 | [`iteration/2026-12-26-au-105.md`](iteration/2026-12-26-au-105.md) | AU-105 判分前刷新可信依赖与拒绝符号链接注入：`trustedDeps`、隐藏测试前重拷 `node_modules`、`runHiddenTest` 目标路径逃逸防护与回归测试 |
+| [`iteration/2026-12-26-au-106.md`](iteration/2026-12-26-au-106.md) | AU-106 隐藏测试判分沙箱化：合成 HOME/TMPDIR 与最小环境、macOS `sandbox-exec` 默认拒绝读、`allowLoopbackNetwork` 仅放行 localhost、外部网络仍拒绝与残留边界 |
 
 ## 子目录
 
@@ -82,7 +83,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 50 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 51 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

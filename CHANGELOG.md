@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Hidden-test grading now runs under the read-isolation sandbox on macOS
+  (AU-106): a per-test synthetic HOME/TMPDIR, a minimal sanitized environment
+  without host/model secrets, default-deny host reads and loopback-only
+  network (external network stays denied) so local HTTP test servers still
+  work while agent-modified workspace source cannot read host files.
 - Hidden-test grading now refreshes trusted dependency dirs from the host
   checkout before running repo-based eval checks (AU-105), closing gitignored
   `node_modules` tampering (e.g. replacing vitest) that `git status` cannot
