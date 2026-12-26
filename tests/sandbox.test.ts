@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../src/cli/args.js";
-import { SandboxBackend } from "../src/execution/sandbox.js";
+import { SandboxBackend, cleanupSandboxHome } from "../src/execution/sandbox.js";
 import { runShellTool } from "../src/tools/builtin/run-shell.js";
 import {
   SANDBOX_EXEC,
@@ -25,6 +25,24 @@ function makeDir(prefix = "auriga-sandbox-"): string {
 }
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("sandbox home cleanup", () => {
+  it("retries transient failures and swallows cleanup errors", () => {
+    const calls: Array<{ path: string; options: unknown }> = [];
+    expect(() =>
+      cleanupSandboxHome("/tmp/auriga-sandbox-home-test", (path, options) => {
+        calls.push({ path, options });
+        throw Object.assign(new Error("directory not empty"), { code: "ENOTEMPTY" });
+      }),
+    ).not.toThrow();
+    expect(calls).toEqual([
+      {
+        path: "/tmp/auriga-sandbox-home-test",
+        options: { recursive: true, force: true, maxRetries: 5, retryDelay: 50 },
+      },
+    ]);
+  });
 });
 
 describe("sandbox profile", () => {

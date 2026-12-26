@@ -31,6 +31,32 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+export interface SandboxHomeRemoveOptions {
+  recursive: true;
+  force: true;
+  maxRetries: number;
+  retryDelay: number;
+}
+
+export type SandboxHomeRemover = (path: string, options: SandboxHomeRemoveOptions) => void;
+
+/**
+ * Remove the synthetic HOME created for a read-isolated shell. A lingering
+ * child writer (for example Node's compile cache flushing into TMPDIR) can
+ * race the recursive delete and surface ENOTEMPTY; cleanup is best effort and
+ * must never mask the tool result or crash the CLI session.
+ */
+export function cleanupSandboxHome(
+  dir: string,
+  remover: SandboxHomeRemover = (path, options) => rmSync(path, options),
+): void {
+  try {
+    remover(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch {
+    // Temporary directory cleanup is not part of the command's result.
+  }
+}
+
 /**
  * Workspace sandbox backend (AU-91, AU-107). Wraps LocalBackend with
  * sandbox-exec (SBPL) on macOS or bubblewrap (bwrap) on Linux: writes stay
@@ -166,7 +192,7 @@ export class SandboxBackend implements ExecutionBackend {
       const result = await this.local.exec(forwarded);
       return { ...result, backend: this.id };
     } finally {
-      if (sandboxHome !== undefined) rmSync(sandboxHome, { recursive: true, force: true });
+      if (sandboxHome !== undefined) cleanupSandboxHome(sandboxHome);
     }
   }
 
