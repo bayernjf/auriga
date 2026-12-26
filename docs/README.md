@@ -79,6 +79,7 @@
 | [`iteration/2026-12-26-au-107.md`](iteration/2026-12-26-au-107.md) | AU-107 Linux bubblewrap 沙箱后端：只读根 + 私有 tmpfs、空根读隔离绑定、`--share-net` 与 loopback 预置、隐藏测试/eval 同路径沙箱化、Linux 容器 bubblewrap 0.8.0 实测与边界 |
 | [`iteration/2026-12-26-au-108.md`](iteration/2026-12-26-au-108.md) | AU-108 CI 强制 Linux bubblewrap 沙箱回归：ubuntu-latest 安装 bubblewrap、CI Linux 可用性断言、Node 22/24 矩阵实测 |
 | [`iteration/2026-12-27-au-109.md`](iteration/2026-12-27-au-109.md) | AU-109 沙箱策略可观测化：doctor sandbox 检查、eval 家族回落原因提示、`--sandbox strict` 严格模式与测试 |
+| [`iteration/2026-12-27-au-110.md`](iteration/2026-12-27-au-110.md) | AU-110 MCP 协议补全：initialize 版本协商、resources/prompts 只读工具、Streamable HTTP transport、测试与边界 |
 
 ## 子目录
 
@@ -86,7 +87,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 54 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 55 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

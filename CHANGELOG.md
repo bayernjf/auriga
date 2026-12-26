@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP protocol completion (AU-110): `initialize` now negotiates the protocol
+  version and refuses unsupported or missing versions; servers advertising
+  `resources` / `prompts` capabilities get read-only discovery/read tools
+  (`list_resources`, `read_resource`, `list_prompts`, `get_prompt`); and
+  `--mcp-config` accepts Streamable HTTP servers (`url` / `headers`) alongside
+  stdio, with JSON/SSE responses, session-id replay, timeout and header
+  credential redaction.
 - Sandbox policy observability (AU-109): `auriga doctor` now reports the
   workspace sandbox backend (`sandbox-exec` on macOS, `bubblewrap` on Linux,
   read-isolation support, or a warning + reason when unavailable);
