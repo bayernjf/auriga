@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Pipeline rollback CLI (AU-116): `--pipeline-rollback <version>` restores the
+  `--pipeline-file` selection to an earlier version as a fresh version
+  (missing file/unknown version exit 1 with version list, invalid version
+  exits 2), completing the rollback path alongside `--strategy-rollback`.
 - Pipeline proposals and versioned pipeline selection (AU-115):
   `ImprovementKind` gains `"pipeline"` with `pipelineModule`, approved
   pipeline proposals append a `VersionedPipeline` version persisted to

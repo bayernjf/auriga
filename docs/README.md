@@ -85,6 +85,7 @@
 | [`iteration/2026-12-27-au-113.md`](iteration/2026-12-27-au-113.md) | AU-113 LLM 策略提案生成器：完整 strategy JSON 校验与回落、`--improve-proposal prompt\|strategy`、单测与边界 |
 | [`iteration/2026-12-27-au-114.md`](iteration/2026-12-27-au-114.md) | AU-114 CLI 动态加载改进 pipeline：`--improve-pipeline` JS 模块形态与校验、失败退出 2、单测与边界 |
 | [`iteration/2026-12-27-au-115.md`](iteration/2026-12-27-au-115.md) | AU-115 改流程 proposal + 版本化 pipeline 选择：`kind:pipeline` + `pipelineModule`、`VersionedPipeline`/store、CLI `--pipeline-file`、审批/跳过 A/B、边界 |
+| [`iteration/2026-12-27-au-116.md`](iteration/2026-12-27-au-116.md) | AU-116 pipeline 选择回滚 CLI：`--pipeline-rollback` 追加恢复版本、未知版本列历史、退出码与边界 |
 
 ## 子目录
 
@@ -92,7 +93,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 60 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 61 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
