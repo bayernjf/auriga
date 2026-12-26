@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Hidden-test grading now refreshes trusted dependency dirs from the host
+  checkout before running repo-based eval checks (AU-105), closing gitignored
+  `node_modules` tampering (e.g. replacing vitest) that `git status` cannot
+  see. Hidden-test injection also refuses symlink path components or targets
+  that escape the workspace.
 - Model timeout guards (AU-94/AU-95): optional `firstResponseTimeoutMs`
   (deadline before the first streaming delta or a complete non-streaming
   response) and `streamIdleTimeoutMs` (maximum silence between streaming

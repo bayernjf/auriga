@@ -27,13 +27,14 @@ long-term goal of an auditable self-improvement loop.
   alias `agnes-flash` upstream is unreachable from this machine; the direct
   `agnes-3.0-flash` endpoint works but is slow/intermittent. See
   `docs/iteration/2026-12-25-real-eval-v080.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-104 (eval timeout
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-105 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
   materialised workspace dependencies, scrubbed child environments,
   default-deny host reads for eval shells with a narrow runtime/workspace
-  allowlist, and eval-spec removal from repo snapshots) are
+  allowlist, trusted dependency refresh before hidden-test grading, and
+  eval-spec removal from repo snapshots) are
   recorded under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 
