@@ -32,6 +32,13 @@ All notable changes to this project are documented here. The format follows
   read later commits or hidden tests through the host repository's refs
   (AU-99). The `credential-paths` goal now explicitly limits edits to its
   three allowed source files and forbids changing tests.
+- Host-home read isolation for the workspace sandbox (AU-101): the new
+  `--sandbox-read-isolation` flag denies `file-read-data` under the canonical
+  home directory except the workspace, temp dirs, a synthetic HOME and the
+  Node runtime, with npm/XDG/Git config environment pointers cleared. Eval,
+  improve and memory-ab runs default to the sandbox + read isolation on
+  platforms with `sandbox-exec`; explicit `--backend local` remains the
+  opt-out.
 
 ### Changed
 
