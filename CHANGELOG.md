@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Per-case real-eval turn caps (AU-120): `case.json` accepts optional positive
+  integer `maxTurns`, real eval results/report round-trip it, and child runs
+  pass it as `--max-turns`; `usage-gaps` is set to 80.
 - Real eval scope prompts (AU-119): real cases now append the exact
   `allowPaths` list and a "do not modify tests or any other files" reminder to
   the agent goal unless the case goal already states that scope; grading stays
