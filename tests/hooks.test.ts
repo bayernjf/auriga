@@ -213,6 +213,82 @@ describe("hook enforcement", () => {
       .map((line) => (JSON.parse(line) as { hook_event_name: string }).hook_event_name);
     expect(events).toEqual(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]);
   });
+
+  it("re-enters the loop when a Stop hook blocks a completed turn", async () => {
+    const dir = tempDir();
+    const seen = join(dir, "stop.jsonl");
+    const script = `const fs=require("fs");let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{fs.appendFileSync(${JSON.stringify(seen)},s+"\\n");const p=JSON.parse(s);if(!p.stop_hook_active)process.stdout.write(JSON.stringify({decision:"block",reason:"tests are still failing"}));})`;
+    const settings: HookSettings = {
+      Stop: commandHook(`${shq(process.execPath)} -e ${shq(script)}`) as never,
+    };
+    const hooks = new SettingsHooks(settings, { cwd: dir, state: { sessionId: "s2" } });
+    const registry = new MapToolRegistry();
+    const log = new InMemoryEventLog();
+    const prompts: Message[][] = [];
+    let call = 0;
+    const model = {
+      async generate(messages: Message[]): Promise<Message> {
+        prompts.push(messages);
+        call += 1;
+        return { role: "assistant", content: call === 1 ? "first answer" : "second answer" };
+      },
+    };
+    const term = await runAgentLoop("go", {
+      assembler: new FullReplayAssembler(),
+      model,
+      registry,
+      executor: new DefaultToolExecutor(registry, 1000, new DangerLevelPermission(0), hooks),
+      config: { cwd: dir, maxTurns: 5, maxOutputTokens: 1000 },
+      log,
+      hostHooks: hooks,
+    });
+    expect(term).toMatchObject({ reason: "completed", turns: 2, lastOutput: "second answer" });
+    const stops = readFileSync(seen, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { stop_hook_active: boolean; hook_event_name: string });
+    expect(stops.map((event) => event.hook_event_name)).toEqual(["Stop", "Stop"]);
+    expect(stops.map((event) => event.stop_hook_active)).toEqual([false, true]);
+    expect(
+      prompts[1]?.some(
+        (message) =>
+          message.role === "user" &&
+          message.content.includes("Stop hook feedback: tests are still failing"),
+      ),
+    ).toBe(true);
+    expect(log.events.some((event) => event.type === "steering")).toBe(true);
+  });
+
+  it("caps consecutive Stop blocks so a bad hook cannot run forever", async () => {
+    const dir = tempDir();
+    const seen = join(dir, "stop-always.jsonl");
+    const script = `const fs=require("fs");let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{fs.appendFileSync(${JSON.stringify(seen)},s+"\\n");process.stdout.write(JSON.stringify({decision:"block",reason:"again"}));})`;
+    const settings: HookSettings = {
+      Stop: commandHook(`${shq(process.execPath)} -e ${shq(script)}`) as never,
+    };
+    const hooks = new SettingsHooks(settings, { cwd: dir, state: { sessionId: "s3" } });
+    const registry = new MapToolRegistry();
+    const log = new InMemoryEventLog();
+    let call = 0;
+    const model = {
+      async generate(): Promise<Message> {
+        call += 1;
+        return { role: "assistant", content: `answer ${call}` };
+      },
+    };
+    const term = await runAgentLoop("go", {
+      assembler: new FullReplayAssembler(),
+      model,
+      registry,
+      executor: new DefaultToolExecutor(registry, 1000, new DangerLevelPermission(0), hooks),
+      config: { cwd: dir, maxTurns: 10, maxOutputTokens: 1000 },
+      log,
+      hostHooks: hooks,
+    });
+    expect(term).toMatchObject({ reason: "completed", turns: 4, lastOutput: "answer 4" });
+    expect(readFileSync(seen, "utf8").trim().split("\n")).toHaveLength(4);
+    expect(log.events.filter((event) => event.type === "steering")).toHaveLength(3);
+  });
 });
 
 describe("plugin hooks", () => {

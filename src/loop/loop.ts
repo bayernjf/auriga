@@ -22,6 +22,9 @@ import { ModelSummarizer } from "../model/summarizer.js";
 import { backendForContext, type ExecutionBackend } from "../execution/index.js";
 import type { DiagnosticsProvider } from "../lsp/types.js";
 
+/** Consecutive Stop-hook blocks allowed before the run is ended anyway. */
+const MAX_STOP_HOOK_BLOCKS = 3;
+
 function appendModelAudit(log: EventLog, model: ModelAdapter): void {
   for (const event of model.drainAuditEvents?.() ?? []) {
     log.append({ ...event });
@@ -52,6 +55,8 @@ export interface LoopDeps {
   transcriptPath?: string;
   /** A resumed run reports `resume` to SessionStart. */
   resumed?: boolean;
+  /** The host already ran SessionStart when the session opened (ACP). */
+  skipSessionStart?: boolean;
   /** Streamed text delta from the model (CLI live output; optional). */
   onDelta?: (text: string) => void;
   /** Tool-call echo: emitted just before a tool runs (CLI presentation; optional). */
@@ -175,17 +180,21 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
   const budgetSummarizer =
     deps.config.contextWindowTokens !== undefined ? new ModelSummarizer(deps.model) : undefined;
 
-  await deps.hostHooks?.sessionStart?.({ ...hookInfo, resumed: deps.resumed ?? false });
+  if (!deps.skipSessionStart) {
+    await deps.hostHooks?.sessionStart?.({ ...hookInfo, resumed: deps.resumed ?? false });
+  }
   await runBeforeRun(hooks, runCtx);
 
   let usageTotal: TokenUsage | undefined;
+  let stopHookActive = false;
+  let stopHookBlocks = 0;
 
-  const terminate = async (term: Termination): Promise<Termination> => {
+  const terminate = async (term: Termination, stopChecked = false): Promise<Termination> => {
     const final: Termination = usageTotal ? { ...term, usage: usageTotal } : term;
     log.append({ type: "termination", term: final });
-    // The Stop hook is informational in this release: its `block` decision is
-    // surfaced by the runner, but it does not silently re-enter the loop.
-    await deps.hostHooks?.stop?.(hookInfo, final);
+    if (!stopChecked) {
+      await deps.hostHooks?.stop?.(hookInfo, final, stopHookActive);
+    }
     await runAfterRun(hooks, runCtx, final);
     return final;
   };
@@ -353,7 +362,30 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
         }
         continue;
       }
-      return await terminate({ reason: "completed", turns, lastOutput: msg.content });
+      const completed: Termination = { reason: "completed", turns, lastOutput: msg.content };
+      const final: Termination = usageTotal ? { ...completed, usage: usageTotal } : completed;
+      const stopDecision = await deps.hostHooks?.stop?.(hookInfo, final, stopHookActive);
+      if (
+        stopDecision?.block &&
+        stopHookBlocks < MAX_STOP_HOOK_BLOCKS &&
+        turns < deps.config.maxTurns &&
+        !deps.signal?.aborted
+      ) {
+        stopHookBlocks += 1;
+        stopHookActive = true;
+        const reason = stopDecision.reason?.trim();
+        log.append({
+          type: "steering",
+          message: {
+            role: "user",
+            content: reason
+              ? `Stop hook feedback: ${reason}`
+              : "Stop hook blocked stopping; continue working until the task is complete.",
+          },
+        });
+        continue;
+      }
+      return await terminate(completed, true);
     }
 
     if (detector.feed(msg)) {

@@ -138,6 +138,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     client: AgentContext,
     specs: readonly McpServerSpec[],
     appended?: string,
+    resumed = false,
   ): Promise<AcpSession> => {
     const model = await modelChoices();
     const context = await (options.context ?? workspaceContext)(cwd);
@@ -156,6 +157,14 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       abort: undefined,
       ...(lsp ? { lsp } : {}),
     };
+    // SessionStart belongs to the lifetime of the runtime, not to each prompt.
+    await runtime.hostHooks?.sessionStart?.({
+      sessionId: id,
+      transcriptPath: "",
+      cwd,
+      permissionMode: options.planMode ? "plan" : "default",
+      resumed,
+    });
     sessions.set(id, session);
     return session;
   };
@@ -185,7 +194,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     // Loading history must not have side effects: a tool call that never
     // settled is closed out with an error, never re-run (design §7.8).
     closeUnfinished(log);
-    return openSession(sessionId, store.cwd, log, client, specs, appended);
+    return openSession(sessionId, store.cwd, log, client, specs, appended, true);
   };
 
   /** Abort the running turn, close the MCP children and forget the session. */
@@ -210,7 +219,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       agentCapabilities: {
         loadSession: true,
         promptCapabilities: { image: false, audio: false, embeddedContext: false },
-        mcpCapabilities: { http: false, sse: false },
+        mcpCapabilities: { http: true, sse: true },
         sessionCapabilities: {
           list: {},
           resume: {},
@@ -304,6 +313,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           config: { ...session.runtime.config, maxTurns: turnsBefore + options.maxTurns },
           sessionId: session.id,
           planSessionId: session.id,
+          skipSessionStart: true,
           getPlanMode: () => session.planController.mode === "plan",
           log: stream.log,
           hooks: session.runtime.hooks,
@@ -536,7 +546,10 @@ function sessionRuntime(
   const skills = [...byName.values()];
   const host = [options.appendSystemPrompt, appended].filter((part): part is string => !!part).join("\n\n");
   const hostHooks = options.hookSettings
-    ? new SettingsHooks(options.hookSettings, { cwd, state: { sessionId } })
+    ? new SettingsHooks(options.hookSettings, {
+        cwd,
+        state: { sessionId, permissionMode: options.planMode ? "plan" : "default" },
+      })
     : undefined;
   const planController = new PlanController(new PlanStore(cwd));
   planController.mode = options.planMode ? "plan" : "execute";
