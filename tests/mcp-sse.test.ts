@@ -172,11 +172,160 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
   };
 }
 
+interface ReconnectHandle {
+  url: string;
+  seen: SeenRequest[];
+  lastEventIds: string[];
+  drop: () => void;
+  sendEndpoint: () => void;
+  releaseReplies: () => void;
+  failNextGet: () => void;
+  waitForGet: (count: number) => Promise<void>;
+  waitForPost: (count: number) => Promise<void>;
+  getCount: () => number;
+  close: () => Promise<void>;
+}
+
+/**
+ * A legacy SSE server that gives a test control over when the endpoint is
+ * announced and when the stream drops, so reconnection can be exercised
+ * deterministically. The endpoint is never announced automatically; a test
+ * calls `sendEndpoint()` after the GET it wants to complete.
+ */
+async function startReconnectServer(options: { autoReply?: boolean } = {}): Promise<ReconnectHandle> {
+  const seen: SeenRequest[] = [];
+  const lastEventIds: string[] = [];
+  let stream: ServerResponse | undefined;
+  let getCount = 0;
+  let failNextGets = 0;
+  let postCount = 0;
+  let eventId = 0;
+  const heldReplies: { id: number; method?: string; params?: unknown }[] = [];
+  const sockets = new Set<Socket>();
+  const getWaiters: { count: number; resolve: () => void }[] = [];
+  const postWaiters: { count: number; resolve: () => void }[] = [];
+
+  const sendReply = (message: { id: number; method?: string; params?: unknown }): void => {
+    const payload = replyFor(message);
+    setTimeout(() => {
+      if (!stream || stream.writableEnded) return;
+      stream.write(`id: ${String(++eventId)}\nevent: message\ndata: ${JSON.stringify(payload)}\n\n`);
+    }, 2);
+  };
+
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? (JSON.parse(raw) as { id?: number; method?: string; params?: unknown }) : undefined;
+      seen.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        headers: req.headers as Record<string, string | string[] | undefined>,
+        body,
+      });
+
+      if (req.method === "GET" && req.url?.startsWith("/sse")) {
+        getCount += 1;
+        lastEventIds.push(
+          typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : "",
+        );
+        if (failNextGets > 0) {
+          failNextGets -= 1;
+          res.writeHead(500, { "content-type": "text/plain" });
+          res.end("boom");
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        });
+        stream = res;
+        for (const waiter of getWaiters.splice(0)) {
+          if (waiter.count <= getCount) waiter.resolve();
+        }
+        return;
+      }
+
+      if (req.method === "POST" && req.url?.startsWith("/messages")) {
+        res.writeHead(202);
+        res.end();
+        postCount += 1;
+        for (const waiter of postWaiters.splice(0)) {
+          if (waiter.count <= postCount) waiter.resolve();
+        }
+        if (body && body.id !== undefined) {
+          const message = { ...body, id: body.id };
+          if (options.autoReply === false) heldReplies.push(message);
+          else sendReply(message);
+        }
+        return;
+      }
+
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("not found");
+    });
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${String(port)}/sse`,
+    seen,
+    lastEventIds,
+    drop: () => {
+      if (stream && !stream.writableEnded) stream.end();
+    },
+    sendEndpoint: () => {
+      if (stream && !stream.writableEnded) {
+        stream.write(`id: ${String(++eventId)}\nevent: endpoint\ndata: /messages?sessionId=s1\n\n`);
+      }
+    },
+    releaseReplies: () => {
+      for (const message of heldReplies.splice(0)) sendReply(message);
+    },
+    failNextGet: () => {
+      failNextGets += 1;
+    },
+    waitForGet: (count: number) =>
+      new Promise<void>((resolve) => {
+        if (getCount >= count) {
+          resolve();
+          return;
+        }
+        getWaiters.push({ count, resolve });
+      }),
+    waitForPost: (count: number) =>
+      new Promise<void>((resolve) => {
+        if (postCount >= count) {
+          resolve();
+          return;
+        }
+        postWaiters.push({ count, resolve });
+      }),
+    getCount: () => getCount,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
 let handle: ServerHandle | undefined;
+let reconnect: ReconnectHandle | undefined;
 
 afterEach(async () => {
   await handle?.close();
+  await reconnect?.close();
   handle = undefined;
+  reconnect = undefined;
 });
 
 describe("SseMcpTransport", () => {
@@ -256,14 +405,110 @@ describe("SseMcpTransport", () => {
     expect(failure?.message).not.toContain("super-secret-header-value");
   });
 
-  it("rejects a pending request when the SSE stream closes", async () => {
-    handle = await startLegacyServer({ dropMethod: "tools/list", endStreamOnDrop: true });
-    const client = new McpClient(new SseMcpTransport(handle.url));
+  it("reconnects a dropped stream with Last-Event-ID and resumes requests", async () => {
+    reconnect = await startReconnectServer();
+    const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
     try {
-      await client.connect();
-      await expect(client.listTools()).rejects.toThrow(/MCP SSE stream closed/);
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      reconnect.drop();
+      await reconnect.waitForGet(2);
+      expect(reconnect.lastEventIds[1]).toBe("1");
+      reconnect.sendEndpoint();
+
+      const result = (await transport.request("tools/list")) as { tools: { name: string }[] };
+      expect(result.tools.map((tool) => tool.name)).toEqual(["echo"]);
     } finally {
-      await client.close();
+      await transport.close();
+    }
+  });
+
+  it("queues a request issued while reconnecting and posts it after the endpoint returns", async () => {
+    reconnect = await startReconnectServer();
+    const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
+    try {
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      reconnect.drop();
+      await reconnect.waitForGet(2);
+      // No endpoint on the second GET yet, so the request must queue rather than throw.
+      const pending = transport.request("tools/list");
+      reconnect.sendEndpoint();
+
+      const result = (await pending) as { tools: { name: string }[] };
+      expect(result.tools.map((tool) => tool.name)).toEqual(["echo"]);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it("keeps a posted request pending across a reconnect and consumes the replayed response", async () => {
+    reconnect = await startReconnectServer({ autoReply: false });
+    const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
+    try {
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      const pending = transport.request("tools/list");
+      await reconnect.waitForPost(1);
+      reconnect.drop();
+      await reconnect.waitForGet(2);
+      expect(reconnect.lastEventIds[1]).toBe("1");
+      reconnect.sendEndpoint();
+      reconnect.releaseReplies();
+
+      const result = (await pending) as { tools: { name: string }[] };
+      expect(result.tools.map((tool) => tool.name)).toEqual(["echo"]);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it("retries a failed reconnect GET instead of failing the transport", async () => {
+    reconnect = await startReconnectServer();
+    const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
+    try {
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      reconnect.failNextGet();
+      reconnect.drop();
+      await reconnect.waitForGet(3);
+      expect(reconnect.lastEventIds).toEqual(["", "1", "1"]);
+      reconnect.sendEndpoint();
+
+      const result = (await transport.request("tools/list")) as { tools: { name: string }[] };
+      expect(result.tools.map((tool) => tool.name)).toEqual(["echo"]);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it("stops reconnecting when the transport is closed while a dropped stream is waiting", async () => {
+    reconnect = await startReconnectServer();
+    const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
+    try {
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      reconnect.drop();
+      await transport.close();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(reconnect.getCount()).toBe(1);
+    } finally {
+      await transport.close();
     }
   });
 
@@ -276,5 +521,11 @@ describe("SseMcpTransport", () => {
 
   it("rejects non-http URLs", async () => {
     await expect(new SseMcpTransport("ftp://example.com/sse").start()).rejects.toThrow(/must be http\(s\)/);
+  });
+
+  it("rejects a request issued before start", async () => {
+    await expect(new SseMcpTransport("http://127.0.0.1:1/sse").request("tools/list")).rejects.toThrow(
+      /not started/,
+    );
   });
 });

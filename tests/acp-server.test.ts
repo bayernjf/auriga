@@ -297,8 +297,10 @@ describe("ACP session/new", () => {
 describe("ACP hooks", () => {
   it("reports SessionStart once for a new session, not for each prompt", async () => {
     const dir = makeDir();
+    const root = makeDir();
     const seen = join(dir, "hooks.jsonl");
     const harness = await connect([assistant("one"), assistant("two")], {
+      sessionRoot: root,
       hookSettings: sessionStartRecorder(seen),
     });
     const sessionId = await newSession(harness, dir);
@@ -314,6 +316,7 @@ describe("ACP hooks", () => {
       hook_event_name: "SessionStart",
       source: "startup",
       session_id: sessionId,
+      transcript_path: new SessionStore({ cwd: dir, root }).pathFor(sessionId),
     });
     harness.connection.close();
   });
