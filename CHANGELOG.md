@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Legacy MCP SSE transport (AU-122): `--mcp-config` and ACP `mcpServers`
+  accept `type: "sse"` (`url`, `headers`) alongside stdio and Streamable HTTP,
+  with endpoint discovery, incremental event parsing, request timeouts and
+  secret redaction.
 - Real eval prompt clarity (AU-121): `usage-gaps` goal now states the
   hidden report contract that cache tokens must also set `cached=true` on the
   report input (`degraded` stays false).

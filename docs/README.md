@@ -93,6 +93,7 @@
 | [`iteration/2026-12-27-au-119.md`](iteration/2026-12-27-au-119.md) | AU-119 real eval 注入 allowPaths 范围约束：`realCaseGoal`、测试与 `usage-drain` 真实单例 PASS |
 | [`iteration/2026-12-27-au-120.md`](iteration/2026-12-27-au-120.md) | AU-120 real eval 用例级 maxTurns 与六例全量复跑 4/6：结果表、失败分析与限制 |
 | [`iteration/2026-12-27-au-121.md`](iteration/2026-12-27-au-121.md) | AU-121 剩余两例 eval 排查：credential-paths 端点长请求超时、usage-gaps 隐含 cached 合同补齐 |
+| [`iteration/2026-12-28-au-122.md`](iteration/2026-12-28-au-122.md) | AU-122 MCP legacy SSE transport：endpoint 发现、增量 SSE 解析、配置/ACP 接入与测试 |
 
 ## 子目录
 
@@ -100,7 +101,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 68 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 69 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-27
+> 最近同步：2026-12-28
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -129,10 +129,12 @@
 | AU-119 | real eval prompt 注入 allowPaths 范围约束 | done | p1 | self | 已落地：`src/eval/real.ts` 新增 `realCaseGoal()`，加载 real case 时若 goal 未完整声明范围则追加 `Scope: only modify these paths: ... Do not modify tests or any other files.`；`credential-paths` 已有完整范围保持原样；新增 `tests/eval-real.test.ts` 2 断言（原 1 例扩展+1 新例，共 8 例）；真实 `usage-drain` 单例带 scope 复验 **PASS**（33 turns / 273,134ms / 1,146,070 tokens，sandbox+loopback，0 EPERM，仅改 src/model/kit.ts 与 src/cli.ts）；验证门 **132 文件 / 1319 项（1316 passed / 3 skipped）** + build 全绿 | `docs/iteration/2026-12-27-au-119.md` + `src/eval/real.ts` + `tests/eval-real.test.ts` | 2026-12-27 |
 | AU-120 | real eval 用例级 maxTurns 与六例全量复跑 | done | p1 | self | 已落地：real `case.json` 支持可选正整数 `maxTurns`，runner/report/子进程 `--max-turns` 透传并记录；`usage-gaps` 设 80；六例全量（sandbox+loopback，timeout 600000，直连 agnes-3.0-flash）**4/6 PASS**（package-model-kit / usage-drain / usage-swallow / zip-bomb-bound）；credential-paths FAIL（3 turns 空响应无改动）、usage-gaps FAIL（80 turns，隐藏测试 14/15，仅 G2/G3 cache/reasoning 上报失败）；总计 182 turns / 806,371ms / 8,003,327 tokens；验证门 **132 文件 / 1321 项（1318 passed / 3 skipped）** + build 全绿 | `docs/iteration/2026-12-27-au-120.md` + `src/eval/{types,real,runner}.ts` + `src/cli/eval.ts` + `evals/real/usage-gaps/case.json` + tests | 2026-12-27 |
 | AU-121 | 剩余两例 eval 失败排查（credential-paths / usage-gaps） | done | p1 | self | 已定位：`usage-gaps` 80 turns 隐藏测试 14/15 仅 `body.cached===true` 失败（模型已传 cache/reasoning tokens，但 goal 未提 cached 标志）；goal 已补 `cached=true; degraded stays false` 并在 eval-real 测试锁定；`credential-paths` 重跑因端点长请求延迟（第 2 次 model_call 299,831ms、第 3 次卡住）600s timeout，与 AU-120 空回复同属端点不稳定；`usage-gaps` 补提示后重跑同样 600s timeout（第 2 次 300,155ms），待端点恢复复验；定向 eval-real 8 项 + golden 6/6 + typecheck/build 绿 | `docs/iteration/2026-12-27-au-121.md` + `evals/real/usage-gaps/case.json` + `tests/eval-real.test.ts` | 2026-12-27 |
+| AU-122 | MCP legacy SSE transport | done | p2 | self | 已落地：新增 `SseMcpTransport`（GET text/event-stream 等 endpoint 事件、POST JSON-RPC、message 事件按 id 关联、增量 SSE 解析支持跨 chunk/CRLF、30s 超时、流关闭 reject pending、close 清理）；`--mcp-config` 与 ACP `mcpServers` 均接受 `type: "sse"` + url/headers 并标记 `transport:"sse"`；headers 脱敏复用；新增 `tests/mcp-sse.test.ts` 6 项（含跨 chunk、相对 endpoint、脱敏、流关闭、超时、非 http URL），更新 config/ACP/CLI 测试；全量门 **133 文件 / 1329 项（1326 passed / 3 skipped）** + typecheck + build 全绿 | `docs/iteration/2026-12-28-au-122.md` + `src/mcp/{sse,load,config}.ts` + `src/host/acp/server.ts` + tests | 2026-12-28 |
 <!-- /tier0:todos -->
 
 ## 当前状态
 
+- **AU-122 MCP legacy SSE transport 已完成（2026-12-28）**：新增 `src/mcp/sse.ts`（长连接 GET SSE、`endpoint` 事件发现、POST JSON-RPC、`message` 事件按 id 回填、跨 chunk/CRLF 增量解析、30 秒超时、流关闭 / close 清理）；`--mcp-config` 与 ACP `mcpServers` 接受 `type:"sse"`（`url`/`headers`，header 继续脱敏）；stdio / Streamable HTTP 行为不变。全量门 **133 文件 / 1329 项（1326 passed / 3 skipped）** + typecheck + build 全绿。详见 `docs/iteration/2026-12-28-au-122.md`。
 - **AU-121 剩余两例 eval 排查已完成（2026-12-27）**：`usage-gaps` 失败根因 = goal 未告知隐藏测试的 `cached=true` 合同（模型已实现 cache/reasoning tokens 上报，隐藏测试 14/15 仅第 282 行 `body.cached` 失败）；已补 goal 并在 `tests/eval-real.test.ts` 锁定。`credential-paths` 复跑与补提示后的 `usage-gaps` 复跑均因直连端点长请求延迟（第二次 `model_call` 约 300s、之后请求卡住）在 600s 上限 timeout，暂未能验证修复；最新全量基线仍为 AU-120 的 **4/6**（182 turns / 806,371ms / 8,003,327 tokens）。定向 `eval-real` 8 项 + golden 6/6 + typecheck/build 通过。详见 `docs/iteration/2026-12-27-au-121.md`。
 - **AU-121 后续探测确认免费档限速（2026-12-27 22:28）**：`api.agnes-ai.cn` 返回 HTTP 429、`retry-after: 160`，正文提示“今日文本额度已用完，当前处于限速模式：每 5 分钟可请求 1 次”；这解释了第二次 `model_call` 约 300 秒才成功（6 次尝试 × 最多 60 秒退避 ≈ 300 秒正好等到窗口），80 轮 `usage-gaps` 在当前额度下无法完成复验。最新可信全量基线仍为 AU-120 的 **4/6**，待额度恢复后重跑两个单例。
 - **AU-120 real eval 用例级 maxTurns 与六例全量复跑已完成（2026-12-27）**：real `case.json` 新增可选正整数 `maxTurns`，贯穿 `EvalCase` / runner / 报告 / 子进程 `--max-turns`；`usage-gaps` 设 80。最新六例全量（`--backend sandbox --sandbox-loopback --eval-timeout 600000`，直连 `agnes-3.0-flash`）**4/6 PASS**（`package-model-kit`、`usage-drain`、`usage-swallow`、`zip-bomb-bound`）；`credential-paths` 3 turns 空响应无改动 FAIL；`usage-gaps` 80 turns、隐藏测试 14/15 仅 G2/G3 cache/reasoning 上报失败；总计 182 turns / 806,371ms / 8,003,327 tokens（报告 `.auriga/real-eval-au120-20261227.json`）。全量门 **132 文件 / 1321 项（1318 passed / 3 skipped）** + build 全绿。详见 `docs/iteration/2026-12-27-au-120.md`。
@@ -197,6 +199,8 @@
 
 ## 最近变更
 
+- 2026-12-28（MCP legacy SSE transport，AU-122）：`--mcp-config` 与 ACP `mcpServers` 接受 `type:"sse"`（url/headers），新增 `SseMcpTransport` 与 6 项本地 SSE 假服务测试；全量门 **133 文件 / 1329 项（1326 passed / 3 skipped）** + typecheck + build 全绿。详见 `docs/iteration/2026-12-28-au-122.md`。
+
 - 2026-12-27（剩余 eval 排查，AU-121）：`usage-gaps` 定位到 goal 缺 `cached=true` 隐含合同并补齐；`credential-paths` 与补提示后 `usage-gaps` 单例重跑均因端点长请求延迟 600s timeout；最新全量基线保持 AU-120 的 4/6。详见 `docs/iteration/2026-12-27-au-121.md`。
 
 - 2026-12-27（real eval 用例级 maxTurns 与全量复跑，AU-120）：real case 支持 `maxTurns`，`usage-gaps` 设 80；六例全量 **4/6 PASS**（182 turns/806s/8,003,327 tokens），余下 credential-paths 空响应、usage-gaps 隐藏测试 14/15（G2/G3 失败）；全量门 **132 文件 / 1321 项（1318 passed / 3 skipped）** + build 全绿。详见 `docs/iteration/2026-12-27-au-120.md`。
@@ -243,8 +247,8 @@
 - **第⑥项远期（未启动、未拆解）**：多语言（CLI i18n）、遥测、插件分发（npm 动态加载）、知识库（作为 MCP server 接入，非内建）。
 - **主线遗留已清空**：LLM 策略提案生成器（AU-113）、CLI 动态加载 pipeline（AU-114）、「改流程」proposal 类型 + 版本化 pipeline 选择（AU-115）均已落地；模型自动生成 pipeline JS 代码仍未实现（未排期）；repo map 已由 AU-85 完成，AU-86 LSP diagnostics、AU-88 Skill 2.0、AU-90 模型韧性与 fallback、AU-89 会话 fork / search / verify、AU-91 执行后端抽象已完成；18 号能力计划的排期任务已全部完成（AU-59 按 owner 决定后置）；SSH/Container 真实后端按需再实现；0.8.0 已发布 GitHub（PR #43 / merge `6f7edca` / tag `v0.8.0` / GitHub Release）与 npm（2026-12-26，`@bayjf/auriga@0.8.0`，`latest = 0.8.0`）；`0.5.0` 仍未发 npm（可选补发，不影响 latest）。
 - **0.8.0 真实 eval 复测（2026-12-25）**：`evals/real` 仍 0/6；5/6 受 180s 单例上限与上游延迟影响，`package-model-kit` 完整跑完但 hidden test 失败；hub `agnes-flash` 上游超时、`code`/`evolving` InvalidSubscription；repo-map 多任务 A/B 和 LSP 真实 A/B 仍待补。详见 `docs/iteration/2026-12-25-real-eval-v080.md`。后续 AU-93～AU-95 已补 `--eval-timeout` 覆盖与模型首响/流式空闲超时，但尚未在稳定端点上重跑出新的全量基线。
-- **当前活跃待办（2026-12-27 更新）**：① `evals/real` 最新全量基线 **4/6 PASS**（AU-120）：package-model-kit / usage-drain / usage-swallow / zip-bomb-bound 通过；AU-121 已定位 `usage-gaps` 14/15 失败是 goal 缺 `cached=true` 合同并补齐，但单例复跑与 `credential-paths` 复跑均因直连端点长请求延迟（第 2 次 model_call 约 300s）600s timeout，待额度恢复后重跑验证；当前探测到免费档已耗尽当日文本额度、限速为每 5 分钟 1 次（HTTP 429, retry-after 160）；② repo-map 首轮 2 任务 A/B 已补（无收益，样本小）；LSP 真实 A/B 首轮 2 任务已补（真实 `typescript-language-server`+TS 5.9.3 跑通，空诊断、各 3 turns，样本小需更有区分度任务）；③ 跨平台/容器级执行隔离（AU-101/103/104/106/107/108/109 已完成，残留 bwrap 缺失时 Linux eval 默认回落 local（有 stderr 提示，`--sandbox strict` 可强制）、local 后端非文件系统沙箱）；④ AU-93～AU-121 仍在 `[Unreleased]`，下次发布版本号/是否补发 0.5.0 待 owner 拍板；⑤ AU-59（H6 ACP Registry/Multica/Orca）按 owner 决定后置。其余 AU-00～AU-121 均已完成。
-- **条件触发后置**：ACP server（已转入宿主接入主线，见 AU-55）、zeus 交互审批（OS 沙箱隔离已由 AU-91/101/103/104/106/107 落地；Skill 内脚本执行已由 AU-88/103 落地）、diff 高亮、PTY/ANSI 渲染。MCP resources/prompts、协议版本协商与 Streamable HTTP transport 已由 AU-110 落地（暂仅支持协议 2024-11-05）。
+- **当前活跃待办（2026-12-27 更新）**：① `evals/real` 最新全量基线 **4/6 PASS**（AU-120）：package-model-kit / usage-drain / usage-swallow / zip-bomb-bound 通过；AU-121 已定位 `usage-gaps` 14/15 失败是 goal 缺 `cached=true` 合同并补齐，但单例复跑与 `credential-paths` 复跑均因直连端点长请求延迟（第 2 次 model_call 约 300s）600s timeout，待额度恢复后重跑验证；当前探测到免费档已耗尽当日文本额度、限速为每 5 分钟 1 次（HTTP 429, retry-after 160）；② repo-map 首轮 2 任务 A/B 已补（无收益，样本小）；LSP 真实 A/B 首轮 2 任务已补（真实 `typescript-language-server`+TS 5.9.3 跑通，空诊断、各 3 turns，样本小需更有区分度任务）；③ 跨平台/容器级执行隔离（AU-101/103/104/106/107/108/109 已完成，残留 bwrap 缺失时 Linux eval 默认回落 local（有 stderr 提示，`--sandbox strict` 可强制）、local 后端非文件系统沙箱）；④ AU-93～AU-122 仍在 `[Unreleased]`，下次发布版本号/是否补发 0.5.0 待 owner 拍板；⑤ AU-59（H6 ACP Registry/Multica/Orca）按 owner 决定后置。其余 AU-00～AU-122 均已完成。
+- **条件触发后置**：ACP server（已转入宿主接入主线，见 AU-55）、zeus 交互审批（OS 沙箱隔离已由 AU-91/101/103/104/106/107 落地；Skill 内脚本执行已由 AU-88/103 落地）、diff 高亮、PTY/ANSI 渲染。MCP resources/prompts、协议版本协商、Streamable HTTP 与 legacy SSE transport 已由 AU-110 / AU-122 落地（暂仅支持协议 2024-11-05）。
 
 ## 迭代路线图（优先级排序，2026-12-05）
 

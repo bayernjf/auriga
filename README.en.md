@@ -27,7 +27,7 @@ long-term goal of an auditable self-improvement loop.
   after 3 turns and usage-gaps passed 14/15 hidden tests in 80 turns. Totals:
   182 turns / 806,371ms / 8,003,327 tokens (single sample, sandbox + loopback).
   See `docs/iteration/2026-12-27-au-120.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-120 (eval timeout
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-122 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
@@ -38,9 +38,9 @@ long-term goal of an auditable self-improvement loop.
   Linux bubblewrap workspace/read-isolation sandboxes, CI-enforced bubblewrap
   sandbox tests on ubuntu-latest, sandbox policy observability (doctor sandbox
   check, eval fallback reasons, `--sandbox strict`), MCP protocol completion
-  (version negotiation, resources/prompts read tools, Streamable HTTP),
+  (version negotiation, resources/prompts read tools, Streamable HTTP and legacy SSE),
   interactive slash completion (auto command menu, model/skill argument
-  completion), Streamable HTTP MCP servers in ACP sessions, LLM-authored
+  completion), Streamable HTTP and legacy SSE MCP servers in ACP sessions, LLM-authored
   strategy proposals (`--improve-proposal strategy`), dynamic custom
   improvement pipelines (`--improve-pipeline`, plus versioned pipeline
   proposals persisted via `--pipeline-file` and rolled back with
@@ -48,8 +48,9 @@ long-term goal of an auditable self-improvement loop.
   synthetic-HOME cleanup retries, AU-118 sandbox loopback opt-in and 60-second
   429 backoff, AU-119 real-eval allowPaths scope prompts (real cases append
   their exact allowed paths and a "do not modify tests or any other files"
-  scope note unless already stated), and AU-120 per-case real-eval `maxTurns`
-  (usage-gaps set to 80)) are recorded under `CHANGELOG.md` `[Unreleased]`.
+  scope note unless already stated), AU-120 per-case real-eval `maxTurns`
+  (usage-gaps set to 80), and AU-122 legacy MCP SSE transport) are recorded
+  under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements

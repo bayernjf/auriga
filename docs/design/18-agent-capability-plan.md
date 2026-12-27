@@ -42,7 +42,7 @@
 
 截至 `0.4.0`：
 
-- 已有：agent loop、6 个内置工具、session log、resume、压缩/轮转、ACP、MCP（stdio + Streamable HTTP，tools/resources/prompts，协议版本协商 AU-110）、hooks、D0–D3 权限门、macOS/Linux opt-in 沙箱、记忆 P0–P4、eval/多次采样/噪声判据、`--improve`、stats、429 退避重试。
+- 已有：agent loop、6 个内置工具、session log、resume、压缩/轮转、ACP、MCP（stdio + Streamable HTTP + legacy SSE，tools/resources/prompts，协议版本协商 AU-110 / AU-122）、hooks、D0–D3 权限门、macOS/Linux opt-in 沙箱、记忆 P0–P4、eval/多次采样/噪声判据、`--improve`、stats、429 退避重试。
 - 已验证：typecheck + 107 测试文件 / 999 项测试 + build 全绿；`0.4.0` GitHub 与 npm 双渠道发布完成。
 - 主要缺口：
   - `run_shell` 只终止直接子进程，输出无界；eval 默认无超时。
