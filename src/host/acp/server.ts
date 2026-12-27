@@ -138,6 +138,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     client: AgentContext,
     specs: readonly McpServerSpec[],
     appended?: string,
+    resumed = false,
   ): Promise<AcpSession> => {
     const model = await modelChoices();
     const context = await (options.context ?? workspaceContext)(cwd);
@@ -156,6 +157,14 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       abort: undefined,
       ...(lsp ? { lsp } : {}),
     };
+    // SessionStart belongs to the lifetime of the runtime, not to each prompt.
+    await runtime.hostHooks?.sessionStart?.({
+      sessionId: id,
+      transcriptPath: "",
+      cwd,
+      permissionMode: options.planMode ? "plan" : "default",
+      resumed,
+    });
     sessions.set(id, session);
     return session;
   };
@@ -185,7 +194,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     // Loading history must not have side effects: a tool call that never
     // settled is closed out with an error, never re-run (design §7.8).
     closeUnfinished(log);
-    return openSession(sessionId, store.cwd, log, client, specs, appended);
+    return openSession(sessionId, store.cwd, log, client, specs, appended, true);
   };
 
   /** Abort the running turn, close the MCP children and forget the session. */
@@ -210,7 +219,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       agentCapabilities: {
         loadSession: true,
         promptCapabilities: { image: false, audio: false, embeddedContext: false },
-        mcpCapabilities: { http: false, sse: false },
+        mcpCapabilities: { http: true, sse: true },
         sessionCapabilities: {
           list: {},
           resume: {},
@@ -304,6 +313,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
           config: { ...session.runtime.config, maxTurns: turnsBefore + options.maxTurns },
           sessionId: session.id,
           planSessionId: session.id,
+          skipSessionStart: true,
           getPlanMode: () => session.planController.mode === "plan",
           log: stream.log,
           hooks: session.runtime.hooks,
@@ -428,39 +438,33 @@ function requireWorkspace(cwd: string): void {
 
 /**
  * ACP MCP servers to loader specs. stdio entries carry the four required
- * fields and fold `env` from `{name, value}` pairs into a map. Streamable HTTP
- * entries (`type: "http"`) fold `headers` the same way; legacy SSE entries
- * (`type: "sse"`) are rejected explicitly because auriga implements only the
- * Streamable HTTP transport.
+ * fields and fold `env` from `{name, value}` pairs into a map. HTTP entries
+ * (`type: "http"` for Streamable HTTP, `type: "sse"` for legacy SSE) fold
+ * `headers` the same way and mark SSE entries with `transport: "sse"`.
  */
 export function mcpSpecsFrom(servers: readonly McpServer[] | undefined): McpServerSpec[] {
   return (servers ?? []).map((server) => {
     const raw = server as McpServer & { type?: string; headers?: unknown };
-    if (raw.type === "http") {
+    if (raw.type === "http" || raw.type === "sse") {
       const url = (server as { url?: unknown }).url;
       if (typeof raw.name !== "string" || typeof url !== "string" || url.length === 0) {
         throw RequestError.invalidParams(
           { mcpServers: [String(raw.name)] },
-          "an HTTP MCP server needs a name and a url",
+          `an ${raw.type === "sse" ? "SSE" : "HTTP"} MCP server needs a name and a url`,
         );
       }
       const headers = headerMap(raw.headers, raw.name);
       return {
         name: raw.name,
         url,
+        ...(raw.type === "sse" ? { transport: "sse" as const } : {}),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
       };
-    }
-    if (raw.type === "sse") {
-      throw RequestError.invalidParams(
-        { mcpServers: [String(raw.name)] },
-        `auriga connects Streamable HTTP MCP servers (type "http"), not legacy SSE (got "${raw.type}")`,
-      );
     }
     if (raw.type !== undefined && raw.type !== "stdio") {
       throw RequestError.invalidParams(
         { mcpServers: [String(raw.name)] },
-        `auriga connects stdio and Streamable HTTP MCP servers only (got "${raw.type}")`,
+        `auriga connects stdio, Streamable HTTP and SSE MCP servers only (got "${raw.type}")`,
       );
     }
     const { name, command, args, env } = server as {
@@ -542,7 +546,10 @@ function sessionRuntime(
   const skills = [...byName.values()];
   const host = [options.appendSystemPrompt, appended].filter((part): part is string => !!part).join("\n\n");
   const hostHooks = options.hookSettings
-    ? new SettingsHooks(options.hookSettings, { cwd, state: { sessionId } })
+    ? new SettingsHooks(options.hookSettings, {
+        cwd,
+        state: { sessionId, permissionMode: options.planMode ? "plan" : "default" },
+      })
     : undefined;
   const planController = new PlanController(new PlanStore(cwd));
   planController.mode = options.planMode ? "plan" : "execute";

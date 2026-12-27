@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Legacy MCP SSE transport (AU-122): `--mcp-config` and ACP `mcpServers`
+  accept `type: "sse"` (`url`, `headers`) alongside stdio and Streamable HTTP,
+  with endpoint discovery, incremental event parsing, request timeouts and
+  secret redaction.
 - Real eval prompt clarity (AU-121): `usage-gaps` goal now states the
   hidden report contract that cache tokens must also set `cached=true` on the
   report input (`degraded` stays false).
@@ -153,6 +157,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Hook lifecycle correctness (AU-123): a `Stop` hook that returns
+  `{"decision":"block"}` on a normal completion now feeds its reason back to
+  the model (`Stop hook feedback: …`) and continues the loop with
+  `stop_hook_active: true` on retries, capped at three consecutive blocks;
+  ACP now fires `SessionStart` once when a session opens (`startup` for new,
+  `resume` for load/resume) instead of on every prompt, and its handshake
+  advertises HTTP/SSE MCP capabilities that it already accepts.
 - Isolated sandbox HOME cleanup (AU-117): retry transient recursive-delete
   failures (such as Node compile-cache ENOTEMPTY races) and make cleanup
   best effort so it never masks the tool result or crashes the CLI.

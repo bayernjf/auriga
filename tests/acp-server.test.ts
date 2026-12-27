@@ -19,6 +19,7 @@ import type { AcpOptions } from "../src/host/acp/server.js";
 import { SessionStore, cwdKey } from "../src/host/session/store.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 import type { Message, TokenUsage, Tool } from "../src/types.js";
+import type { HookSettings } from "../src/host/hooks/types.js";
 import { cliEntry, isolatedEnv, makeTempDir } from "./helpers/run-cli.js";
 
 type Step = Message | ((signal?: AbortSignal) => Promise<Message>);
@@ -134,6 +135,19 @@ async function connect(
   return { agent: connection.agent, updates, models, connection };
 }
 
+function shq(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function sessionStartRecorder(seen: string): HookSettings {
+  const script = `const fs=require("fs");let s="";process.stdin.on("data",d=>s+=d).on("end",()=>fs.appendFileSync(${JSON.stringify(seen)},s+"\\n"))`;
+  return {
+    SessionStart: [
+      { hooks: [{ type: "command", command: `${shq(process.execPath)} -e ${shq(script)}` }] },
+    ],
+  };
+}
+
 async function newSession(harness: Harness, cwd: string): Promise<string> {
   const { sessionId } = await harness.agent.request("session/new", { cwd, mcpServers: [] });
   return sessionId;
@@ -167,6 +181,7 @@ describe("ACP initialize", () => {
       audio: false,
       embeddedContext: false,
     });
+    expect(response.agentCapabilities?.mcpCapabilities).toEqual({ http: true, sse: true });
     expect(response.agentCapabilities?.sessionCapabilities).toEqual({
       list: {},
       resume: {},
@@ -267,15 +282,69 @@ describe("ACP session/new", () => {
     harness.connection.close();
   });
 
-  it("refuses an SSE MCP server it cannot connect", async () => {
+  it("rejects an SSE MCP server without a url", async () => {
     const harness = await connect([]);
     await expect(
       harness.agent.request("session/new", {
         cwd: makeDir(),
-        mcpServers: [{ type: "sse", name: "remote", url: "https://example.com/mcp", headers: [] }],
+        mcpServers: [{ type: "sse", name: "remote", headers: [] }],
       }),
     ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();
+  });
+});
+
+describe("ACP hooks", () => {
+  it("reports SessionStart once for a new session, not for each prompt", async () => {
+    const dir = makeDir();
+    const seen = join(dir, "hooks.jsonl");
+    const harness = await connect([assistant("one"), assistant("two")], {
+      hookSettings: sessionStartRecorder(seen),
+    });
+    const sessionId = await newSession(harness, dir);
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("first")] });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("second")] });
+
+    const events = readFileSync(seen, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      hook_event_name: "SessionStart",
+      source: "startup",
+      session_id: sessionId,
+    });
+    harness.connection.close();
+  });
+
+  it("reports SessionStart as resume once when loading a stored session", async () => {
+    const root = makeDir();
+    const cwd = makeDir();
+    const first = await connect([assistant("hello")], { sessionRoot: root });
+    const sessionId = await newSession(first, cwd);
+    await first.agent.request("session/prompt", { sessionId, prompt: [text("first goal")] });
+    first.connection.close();
+
+    const seen = join(cwd, "load-hooks.jsonl");
+    const second = await connect([assistant("second")], {
+      sessionRoot: root,
+      hookSettings: sessionStartRecorder(seen),
+    });
+    await second.agent.request("session/load", { sessionId, cwd, mcpServers: [] });
+    await second.agent.request("session/prompt", { sessionId, prompt: [text("second goal")] });
+
+    const events = readFileSync(seen, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      hook_event_name: "SessionStart",
+      source: "resume",
+      session_id: sessionId,
+    });
+    second.connection.close();
   });
 });
 
@@ -914,7 +983,7 @@ describe("ACP session lifecycle (H3-3)", () => {
       harness.agent.request("session/load", {
         sessionId,
         cwd,
-        mcpServers: [{ type: "sse", name: "remote", url: "https://example.com/mcp" }],
+        mcpServers: [{ type: "sse", name: "remote" }],
       }),
     ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();

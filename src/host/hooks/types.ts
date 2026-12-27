@@ -63,7 +63,7 @@ export interface HostHooks {
     call: ToolCall,
     reason: string,
   ): Promise<HookDecision | void>;
-  stop?(info: HookSessionInfo, term: Termination): Promise<PromptHookResult | void>;
+  stop?(info: HookSessionInfo, term: Termination, stopHookActive?: boolean): Promise<PromptHookResult | void>;
 }
 
 /** Mutable session fields shared by the CLI and ACP assembly. */

@@ -92,8 +92,11 @@ export class SettingsHooks implements HostHooks {
     );
   }
 
-  async stop(_info: unknown, term: Termination): Promise<PromptHookResult> {
-    const decision = await this.runner.run("Stop", { stop_hook_active: false, termination: term.reason });
+  async stop(_info: unknown, term: Termination, stopHookActive = false): Promise<PromptHookResult> {
+    const decision = await this.runner.run("Stop", {
+      stop_hook_active: stopHookActive,
+      termination: term.reason,
+    });
     return { ...(decision.decision === "block" ? { block: true } : {}), ...(decision.reason ? { reason: decision.reason } : {}) };
   }
 }
