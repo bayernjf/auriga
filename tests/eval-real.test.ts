@@ -44,7 +44,9 @@ describe("real eval set loader", () => {
     expect(drain?.goal).toContain("Scope: only modify these paths: src/cli.ts, src/model/kit.ts.");
     expect(drain?.goal).toContain("Do not modify tests or any other files.");
     expect(drain?.maxTurns).toBeUndefined();
-    expect(cases.find((c) => c.name === "usage-gaps")?.maxTurns).toBe(80);
+    const gaps = cases.find((c) => c.name === "usage-gaps");
+    expect(gaps?.maxTurns).toBe(80);
+    expect(gaps?.goal).toContain("cached=true");
   });
 
   it("appends allowPaths scope only when the case goal does not already state it", () => {
