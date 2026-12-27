@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Real eval prompt clarity (AU-121): `usage-gaps` goal now states the
+  hidden report contract that cache tokens must also set `cached=true` on the
+  report input (`degraded` stays false).
 - Per-case real-eval turn caps (AU-120): `case.json` accepts optional positive
   integer `maxTurns`, real eval results/report round-trip it, and child runs
   pass it as `--max-turns`; `usage-gaps` is set to 80.
