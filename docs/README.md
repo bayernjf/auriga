@@ -95,6 +95,7 @@
 | [`iteration/2026-12-27-au-121.md`](iteration/2026-12-27-au-121.md) | AU-121 剩余两例 eval 排查：credential-paths 端点长请求超时、usage-gaps 隐含 cached 合同补齐 |
 | [`iteration/2026-12-28-au-122.md`](iteration/2026-12-28-au-122.md) | AU-122 MCP legacy SSE transport：endpoint 发现、增量 SSE 解析、配置/ACP 接入与测试 |
 | [`iteration/2026-12-28-au-123.md`](iteration/2026-12-28-au-123.md) | AU-123 hooks 生命周期修正：Stop block 重入与 stop_hook_active、ACP SessionStart 只触发一次、HTTP/SSE mcpCapabilities 声明 |
+| [`iteration/2026-12-28-au-124.md`](iteration/2026-12-28-au-124.md) | AU-124 MCP SSE 断线重连与 ACP transcript_path：Last-Event-ID 续传、指数退避、重连队列与 ACP hooks 会话路径绑定 |
 
 ## 子目录
 
@@ -102,7 +103,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 70 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 71 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

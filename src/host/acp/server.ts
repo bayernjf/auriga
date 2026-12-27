@@ -142,7 +142,20 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
   ): Promise<AcpSession> => {
     const model = await modelChoices();
     const context = await (options.context ?? workspaceContext)(cwd);
-    const { runtime, planController } = sessionRuntime(options, cwd, id, client, model.current, context, appended);
+    const transcriptPath = new SessionStore({
+      cwd,
+      ...(options.sessionRoot !== undefined ? { root: options.sessionRoot } : {}),
+    }).pathFor(id);
+    const { runtime, planController } = sessionRuntime(
+      options,
+      cwd,
+      id,
+      client,
+      model.current,
+      context,
+      appended,
+      transcriptPath,
+    );
     const lsp = options.lsp && options.lsp.length > 0
       ? new LspDiagnosticsService({ cwd, servers: options.lsp })
       : undefined;
@@ -160,7 +173,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     // SessionStart belongs to the lifetime of the runtime, not to each prompt.
     await runtime.hostHooks?.sessionStart?.({
       sessionId: id,
-      transcriptPath: "",
+      transcriptPath,
       cwd,
       permissionMode: options.planMode ? "plan" : "default",
       resumed,
@@ -537,6 +550,7 @@ function sessionRuntime(
   modelValue: string,
   context: SessionContext,
   appended?: string,
+  transcriptPath?: string,
 ): { runtime: Runtime; planController: PlanController } {
   // An explicitly configured skill wins over a discovered one of the same name.
   const byName = new Map<string, Skill>();
@@ -548,7 +562,11 @@ function sessionRuntime(
   const hostHooks = options.hookSettings
     ? new SettingsHooks(options.hookSettings, {
         cwd,
-        state: { sessionId, permissionMode: options.planMode ? "plan" : "default" },
+        state: {
+          sessionId,
+          permissionMode: options.planMode ? "plan" : "default",
+          ...(transcriptPath !== undefined ? { transcriptPath } : {}),
+        },
       })
     : undefined;
   const planController = new PlanController(new PlanStore(cwd));
