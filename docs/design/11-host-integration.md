@@ -571,12 +571,12 @@ agent 调不了宿主的工具。`run_shell` 现在就是继承的，这一条�
 
 | 事件 | 触发点 | matcher |
 |---|---|---|
-| `SessionStart` | 运行时建好（新建或续接）时 | `startup` / `resume` |
+| `SessionStart` | 运行时建好（新建或续接）时；ACP 每个会话只触发一次 | `startup` / `resume` |
 | `UserPromptSubmit` | 每个提示词被接受时（CLI goal、ACP prompt、交互输入的一行） | 无 |
 | `PreToolUse` | 权限链里、工具执行前；可以否决 | 工具名正则 |
 | `PostToolUse` | `tool_end` | 工具名正则 |
 | `PermissionRequest` | 调用超出危险等级、且没有 ACP 客户端可问时；可以裁决 | 工具名正则 |
-| `Stop` | 运行终止时 | 无 |
+| `Stop` | 运行终止时（正常完成可 block 重入） | 无 |
 
 执行规则：
 
@@ -593,6 +593,9 @@ agent 调不了宿主的工具。`run_shell` 现在就是继承的，这一条�
   | `PreToolUse` | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}` | `permissionDecision: "deny"`，`permissionDecisionReason` 作为理由回给模型，工具不执行 |
   | `PermissionRequest` | `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` | `behavior: "deny"` |
   | `Stop`、`UserPromptSubmit` | 正常结束 | `{"decision":"block","reason":"…"}` |
+
+- `Stop` 的 block 只在正常完成（`completed`）时重入：`reason` 以 `Stop hook feedback: …` 作为 user steering 消息回给模型并继续循环，重入后的 `Stop` 事件带 `stop_hook_active: true`；连续 block 最多 3 次（或触及 `maxTurns`）后强制结束。其他终止原因仍通知 `Stop` 但忽略 block。
+- ACP 的 `SessionStart` 在 `session/new`（`startup`）或 `session/load` / `session/resume`（`resume`）打开 runtime 时触发一次，后续 `session/prompt` 不重复触发；CLI 与独立 loop 仍在每次 run 开始时触发。
 
 这两条裁决形状是照着本机 Orca 的兼容样本写的（`~/.orca/agent-hooks/claude-hook.sh` 按紧凑 JSON 里的
 `"hook_event_name":"PreToolUse"` 识别事件，并校验回包的上述前缀）。其余细节以 Claude Code 的 hooks 文档为准，
