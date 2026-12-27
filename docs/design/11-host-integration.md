@@ -221,7 +221,7 @@ CLI 的 `-p` 与交互模式、ACP server 都调它。`close()` 负责关掉这�
 | 模型切换 | `configOptions` 里的模型下拉项；方法 `session/set_config_option` | H3 |
 | 客户端系统提示（只追加） | `sessionCapabilities.systemPrompt: {}` | H4 |
 
-不声明：图片 / 音频 / 内嵌上下文的 prompt、HTTP 与 SSE 的 MCP、附加工作目录、登出、系统提示的 `override` 模式、
+不声明：图片 / 音频 / 内嵌上下文的 prompt、附加工作目录、登出、系统提示的 `override` 模式、
 计划、子代理、通知与压缩更新。客户端发来未声明的能力门控方法时回 `-32601`。
 
 握手响应：
@@ -339,7 +339,7 @@ prompt 内容块到提示词的转换：
 和进程环境合并后启动子进程。
 
 - 只按声明的 `command` 与 `args` 启动，不过 shell；`command` 是可执行文件路径。
-- HTTP / SSE 条目：没声明对应能力，回 `-32602`。
+- HTTP（`type: "http"`）与 legacy SSE（`type: "sse"`）条目使用 `url` 与 `headers`（数组转成键值映射），由 AU-112 / AU-122 起接受；legacy SSE 断线后携带 `Last-Event-ID` 自动重连（AU-124）。
 - 某个 server 启动失败：会话照常建立，失败记到 stderr；不在日志、更新、错误、模型上下文里出现 `env` 的值。
 - 会话结束或被关闭时关掉这些子进程。
 
@@ -582,7 +582,7 @@ agent 调不了宿主的工具。`run_shell` 现在就是继承的，这一条�
 
 - 命令用 `sh -c` 在会话工作目录里跑，环境原样继承（Orca 注入的 `ORCA_*` 变量就是这样到达脚本的）。
 - 事件 JSON 写到 stdin，**紧凑序列化**（不留空格）。公共字段：`session_id`、`transcript_path`（会话文件或
-  `--log-file` 的路径）、`cwd`、`hook_event_name`、`permission_mode`。各事件另带：`prompt`（`UserPromptSubmit`）、
+  `--log-file` 的路径；ACP 会话通过 `SessionStore.pathFor(id)` 绑定会话日志路径，AU-124）、`cwd`、`hook_event_name`、`permission_mode`。各事件另带：`prompt`（`UserPromptSubmit`）、
   `tool_name` / `tool_input` / `tool_use_id`（工具类）、`tool_response`（`PostToolUse`）、`stop_hook_active`（`Stop`）。
 - 默认超时 60 秒，可按条配置。超时或非零退出：信息类事件只把 stderr 报给用户、继续；裁决类事件（`PreToolUse`、
   `PermissionRequest`）当作没有裁决，回到危险等级策略（即拒绝）。

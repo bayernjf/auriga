@@ -157,6 +157,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- MCP legacy SSE resilience (AU-124): dropped streams reconnect automatically
+  with `Last-Event-ID` and capped exponential backoff, queued requests are
+  posted after the endpoint returns, already-posted requests wait for replayed
+  responses, failed reconnect GETs retry, and `close()` stops reconnection.
+  ACP hook events now carry the real session `transcript_path` instead of an
+  empty string.
 - Hook lifecycle correctness (AU-123): a `Stop` hook that returns
   `{"decision":"block"}` on a normal completion now feeds its reason back to
   the model (`Stop hook feedback: …`) and continues the loop with
