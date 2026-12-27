@@ -24,7 +24,17 @@ export interface EvalRun {
  * signal is aborted when the case exceeds `caseTimeoutMs`, so a run that
  * implements it (the CLI eval command kills its child process) stops early.
  */
-export type RunCase = (goal: string, workspace: string, signal?: AbortSignal) => Promise<EvalRun>;
+export interface RunCaseOptions {
+  /** Effective turn cap when the case overrides the suite default. */
+  maxTurns?: number;
+}
+
+export type RunCase = (
+  goal: string,
+  workspace: string,
+  signal?: AbortSignal,
+  options?: RunCaseOptions,
+) => Promise<EvalRun>;
 
 /** One execution of a case: what that single sample recorded and cost. */
 export type EvalSample = Omit<EvalResult, "caseName" | "passRate" | "samples">;
@@ -48,6 +58,8 @@ export interface EvalResult {
   detail?: string;
   /** Tail of the run's final output; the first thing worth reading on a FAIL. */
   lastOutput?: string;
+  /** Per-case turn cap override, when the case declares one. */
+  maxTurns?: number;
   /** Share of samples that passed; present only when the case was sampled more than once. */
   passRate?: number;
   /** The samples behind the aggregates above; present only when the case was sampled more than once. */
@@ -189,8 +201,9 @@ async function runWithTimeout(
   workspace: string,
   run: RunCase,
   timeoutMs: number | undefined,
+  runOptions: RunCaseOptions | undefined,
 ): Promise<{ run?: EvalRun; timedOut: boolean }> {
-  if (timeoutMs === undefined) return { run: await run(goal, workspace), timedOut: false };
+  if (timeoutMs === undefined) return { run: await run(goal, workspace, undefined, runOptions), timedOut: false };
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
@@ -201,7 +214,7 @@ async function runWithTimeout(
       resolve("timeout");
     }, timeoutMs);
   });
-  const pending = run(goal, workspace, controller.signal);
+  const pending = run(goal, workspace, controller.signal, runOptions);
   // A late rejection after the timeout already won must not crash the suite.
   pending.catch(() => undefined);
   try {
@@ -243,14 +256,23 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
     // half-written files behind, and a retry must not inherit them.
     const workspace = r.make(c);
     const timeoutMs = r.caseTimeoutOverrideMs ?? c.timeoutMs ?? r.caseTimeoutMs;
+    const runOptions = c.maxTurns !== undefined ? { maxTurns: c.maxTurns } : undefined;
     try {
       c.setup?.(workspace);
-      const outcome = await runWithTimeout(c.goal, workspace, r.run, timeoutMs);
+      const outcome = await runWithTimeout(c.goal, workspace, r.run, timeoutMs, runOptions);
       if (outcome.timedOut || !outcome.run) {
         // A timeout still spent its wall clock; charging it keeps a set of
         // timing-out cases from being free against the budget.
         r.tracker?.consume(0, timeoutMs ?? 0);
-        return { passed: false, turns: 0, elapsedMs: timeoutMs ?? 0, attempts, timedOut: true, reason: "timeout" };
+        return {
+          passed: false,
+          turns: 0,
+          elapsedMs: timeoutMs ?? 0,
+          attempts,
+          timedOut: true,
+          reason: "timeout",
+          ...(c.maxTurns !== undefined ? { maxTurns: c.maxTurns } : {}),
+        };
       }
       const run = outcome.run;
       const usage = run.usage ?? run.term.usage;
@@ -273,6 +295,7 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
         attempts,
         timedOut: false,
         reason: !verdict.passed && verdict.reason !== undefined ? verdict.reason : run.term.reason,
+        ...(c.maxTurns !== undefined ? { maxTurns: c.maxTurns } : {}),
         ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}),
         lastOutput: run.term.lastOutput.slice(-500),
         ...(usage !== undefined ? { usage } : {}),
@@ -333,6 +356,7 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
     timedOut: samples.some((s) => s.timedOut),
     ...(usage !== undefined ? { usage } : {}),
     ...(explain?.reason !== undefined ? { reason: explain.reason } : {}),
+    ...(explain?.maxTurns !== undefined ? { maxTurns: explain.maxTurns } : {}),
     ...(explain?.detail !== undefined ? { detail: explain.detail } : {}),
     ...(explain?.lastOutput !== undefined ? { lastOutput: explain.lastOutput } : {}),
     samples,

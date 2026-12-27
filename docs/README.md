@@ -91,6 +91,7 @@
 | [`iteration/2026-12-27-au-118.md`](iteration/2026-12-27-au-118.md) | AU-118 沙箱 loopback 选项与 429 完整 60 秒退避：`--sandbox-loopback` 透传、6 次尝试策略、单测与真实单例验证 |
 | [`iteration/2026-12-27-lsp-real-ab.md`](iteration/2026-12-27-lsp-real-ab.md) | 2026-12-27 LSP 真实模型 A/B：临时安装 typescript-language-server + TS 5.9.3，两任务无/有 `--lsp` 对照结果与限制 |
 | [`iteration/2026-12-27-au-119.md`](iteration/2026-12-27-au-119.md) | AU-119 real eval 注入 allowPaths 范围约束：`realCaseGoal`、测试与 `usage-drain` 真实单例 PASS |
+| [`iteration/2026-12-27-au-120.md`](iteration/2026-12-27-au-120.md) | AU-120 real eval 用例级 maxTurns 与六例全量复跑 4/6：结果表、失败分析与限制 |
 
 ## 子目录
 
@@ -98,7 +99,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 66 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 67 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

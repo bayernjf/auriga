@@ -21,13 +21,13 @@ long-term goal of an auditable self-improvement loop.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
-- Real evaluation status (2026-12-25): the v0.8.0 `evals/real` rerun remains
-  **0/6**; five of six cases hit the 180-second per-case cap, three of them
-  because the model endpoint stalled or returned no assistant event. The hub
-  alias `agnes-flash` upstream is unreachable from this machine; the direct
-  `agnes-3.0-flash` endpoint works but is slow/intermittent. See
-  `docs/iteration/2026-12-25-real-eval-v080.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-119 (eval timeout
+- Real evaluation status (2026-12-27): with the direct `agnes-3.0-flash`
+  endpoint, AU-120 full `evals/real` rerun is **4/6 PASS** (package-model-kit,
+  usage-drain, usage-swallow, zip-bomb-bound); credential-paths stopped empty
+  after 3 turns and usage-gaps passed 14/15 hidden tests in 80 turns. Totals:
+  182 turns / 806,371ms / 8,003,327 tokens (single sample, sandbox + loopback).
+  See `docs/iteration/2026-12-27-au-120.md`.
+- Unreleased on `dev` (awaiting next release): AU-93 to AU-120 (eval timeout
   override, first-response/stream-idle model timeouts, independent fallback
   endpoints, `http_fetch` backend network policy, real eval golden PASS gate
   and hidden-test failure diagnostics, isolated repo-eval snapshots,
@@ -46,10 +46,10 @@ long-term goal of an auditable self-improvement loop.
   proposals persisted via `--pipeline-file` and rolled back with
   `--pipeline-rollback`), eval-spec removal from repo snapshots, AU-117
   synthetic-HOME cleanup retries, AU-118 sandbox loopback opt-in and 60-second
-  429 backoff, and AU-119 real-eval allowPaths scope prompts (real cases
-  append their exact allowed paths and a "do not modify tests or any other
-  files" scope note unless already stated)) are recorded under `CHANGELOG.md`
-  `[Unreleased]`.
+  429 backoff, AU-119 real-eval allowPaths scope prompts (real cases append
+  their exact allowed paths and a "do not modify tests or any other files"
+  scope note unless already stated), and AU-120 per-case real-eval `maxTurns`
+  (usage-gaps set to 80)) are recorded under `CHANGELOG.md` `[Unreleased]`.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
