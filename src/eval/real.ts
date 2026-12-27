@@ -21,6 +21,8 @@ export interface RealCaseSpec {
   goldenCommit: string;
   testFile: string;
   timeoutSec: number;
+  /** Optional per-case turn cap override (falls back to the CLI --max-turns). */
+  maxTurns?: number;
   allowPaths: string[];
 }
 
@@ -51,6 +53,12 @@ export function parseRealCase(data: unknown, where: string): RealCaseSpec {
   if (typeof data.timeoutSec !== "number" || !Number.isFinite(data.timeoutSec) || data.timeoutSec <= 0) {
     throw new Error(`${where}.timeoutSec: expected a positive number`);
   }
+  if (
+    data.maxTurns !== undefined &&
+    (typeof data.maxTurns !== "number" || !Number.isInteger(data.maxTurns) || data.maxTurns < 1)
+  ) {
+    throw new Error(`${where}.maxTurns: expected a positive integer`);
+  }
   if (!Array.isArray(data.allowPaths) || data.allowPaths.length === 0) {
     throw new Error(`${where}.allowPaths: expected a non-empty array`);
   }
@@ -62,6 +70,7 @@ export function parseRealCase(data: unknown, where: string): RealCaseSpec {
     goldenCommit: data.goldenCommit,
     testFile: data.testFile,
     timeoutSec: data.timeoutSec,
+    ...(data.maxTurns !== undefined ? { maxTurns: data.maxTurns as number } : {}),
     allowPaths: data.allowPaths as string[],
   };
 }
@@ -193,6 +202,7 @@ export function loadRealEvalSet(dir: string, repoPath: string): EvalCase[] {
       goal: realCaseGoal(spec),
       repoRef: spec.baseCommit,
       timeoutMs: spec.timeoutSec * 1000,
+      ...(spec.maxTurns !== undefined ? { maxTurns: spec.maxTurns } : {}),
       check: async (ctx) => {
         // Grade the diff before injecting the test file so the injected file
         // never counts as an unauthorised change.

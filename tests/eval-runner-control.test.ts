@@ -41,6 +41,19 @@ describe("runEvalSet cost and control", () => {
     expect(summary.results[0]).toMatchObject({ passed: true, attempts: 1, timedOut: false });
   });
 
+  it("passes a per-case maxTurns override to the run callback and records it", async () => {
+    const ws = workspaceDirs();
+    let seen: number | undefined;
+    const capped: EvalCase[] = [{ name: "long", goal: "go", maxTurns: 7, check: () => true }];
+    const run: RunCase = async (_goal, _workspace, _signal, options) => {
+      seen = options?.maxTurns;
+      return { term: completed, events: [], elapsedMs: 5 };
+    };
+    const summary = await runEvalSet(capped, run, { makeWorkspace: ws.make, cleanupWorkspace: ws.cleanup });
+    expect(seen).toBe(7);
+    expect(summary.results[0]).toMatchObject({ passed: true, maxTurns: 7 });
+  });
+
   it("aborts a case that exceeds the timeout and records it as failed", async () => {
     const ws = workspaceDirs();
     let aborted = false;

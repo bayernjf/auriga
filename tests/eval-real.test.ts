@@ -43,6 +43,8 @@ describe("real eval set loader", () => {
     const drain = cases.find((c) => c.name === "usage-drain");
     expect(drain?.goal).toContain("Scope: only modify these paths: src/cli.ts, src/model/kit.ts.");
     expect(drain?.goal).toContain("Do not modify tests or any other files.");
+    expect(drain?.maxTurns).toBeUndefined();
+    expect(cases.find((c) => c.name === "usage-gaps")?.maxTurns).toBe(80);
   });
 
   it("appends allowPaths scope only when the case goal does not already state it", () => {
@@ -60,6 +62,10 @@ describe("real eval set loader", () => {
   it("rejects malformed case specs", () => {
     const base = { name: "x", goal: "do it", baseCommit: "HEAD", goldenCommit: "HEAD", testFile: "tests/a.test.ts", timeoutSec: 10, allowPaths: ["src/a.ts"] };
     expect(parseRealCase(base, "case").name).toBe("x");
+    expect(parseRealCase({ ...base, maxTurns: 80 }, "case").maxTurns).toBe(80);
+    for (const bad of [0, -1, 1.5, "80"]) {
+      expect(() => parseRealCase({ ...base, maxTurns: bad }, "case")).toThrow(/maxTurns/);
+    }
     expect(() => parseRealCase({ ...base, name: "" }, "case")).toThrow(/name/);
     expect(() => parseRealCase({ ...base, goldenCommit: "" }, "case")).toThrow(/goldenCommit/);
     expect(() => parseRealCase({ ...base, testFile: "../etc/passwd" }, "case")).toThrow(/testFile/);

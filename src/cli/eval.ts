@@ -242,12 +242,17 @@ export function evalChildEnv(
 
 /** Spawn one child run per case; an abort signal kills the child. */
 export function buildEvalRun(opts: EvalRunOptions): RunCase {
-  return async (goal, workspace, signal) => {
+  return async (goal, workspace, signal, caseOptions) => {
     const logDir = resolve(opts.logDir);
     mkdirSync(logDir, { recursive: true });
     const logFile = join(logDir, `${basename(workspace)}.jsonl`);
     const started = Date.now();
-    const argv = evalChildArgv({ ...opts, cliEntry: resolve(opts.cliEntry) }, goal, workspace, logFile);
+    const argv = evalChildArgv(
+      { ...opts, maxTurns: caseOptions?.maxTurns ?? opts.maxTurns, cliEntry: resolve(opts.cliEntry) },
+      goal,
+      workspace,
+      logFile,
+    );
     const child = spawn(opts.nodeBin ?? process.execPath, argv, {
       cwd: workspace,
       stdio: ["ignore", "pipe", "pipe"],
@@ -359,6 +364,7 @@ function sampleFields(s: EvalSample): Record<string, unknown> {
     elapsedMs: s.elapsedMs,
     attempts: s.attempts,
     timedOut: s.timedOut,
+    ...(s.maxTurns !== undefined ? { maxTurns: s.maxTurns } : {}),
     ...(s.usage !== undefined ? { usage: s.usage } : {}),
     ...(s.detail !== undefined ? { detail: s.detail } : {}),
     ...(s.lastOutput !== undefined ? { lastOutput: s.lastOutput } : {}),
@@ -450,6 +456,12 @@ function readUsage(x: unknown, where: string): TokenUsage | undefined {
 /** Validate the recorded fields of one result or sample; `at` names its location. */
 function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
   if (typeof r.passed !== "boolean") throw new Error(`${at}.passed: expected a boolean`);
+  if (
+    r.maxTurns !== undefined &&
+    (typeof r.maxTurns !== "number" || !Number.isInteger(r.maxTurns) || r.maxTurns < 1)
+  ) {
+    throw new Error(`${at}.maxTurns: expected a positive integer`);
+  }
   const usage = readUsage(r.usage, `${at}.usage`);
   return {
     passed: r.passed,
@@ -458,6 +470,7 @@ function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
     // Absent in a hand-written baseline: a case that was never retried.
     attempts: typeof r.attempts === "number" && r.attempts >= 1 ? Math.floor(r.attempts) : 1,
     timedOut: r.timedOut === true,
+    ...(typeof r.maxTurns === "number" ? { maxTurns: r.maxTurns } : {}),
     ...(typeof r.reason === "string" ? { reason: r.reason } : {}),
     ...(typeof r.detail === "string" ? { detail: r.detail } : {}),
     ...(typeof r.lastOutput === "string" ? { lastOutput: r.lastOutput } : {}),

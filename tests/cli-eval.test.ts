@@ -363,6 +363,23 @@ describe("saved reports", () => {
     expect(parseEvalReport(formatEvalReport("s.json", saved))).toEqual(saved);
   });
 
+  it("round-trips a per-case maxTurns override and rejects malformed values", () => {
+    const oversized: EvalSummary = {
+      ...saved,
+      results: [{ ...saved.results[0]!, maxTurns: 80 }, saved.results[1]!],
+    };
+    const text = formatEvalReport("s.json", oversized);
+    expect((JSON.parse(text) as { results: Record<string, unknown>[] }).results[0]!.maxTurns).toBe(80);
+    expect(parseEvalReport(text)).toEqual(oversized);
+    const bad = JSON.stringify({
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 1,
+      results: [{ caseName: "c", passed: true, turns: 1, elapsedMs: 1, maxTurns: 0 }],
+    });
+    expect(() => parseEvalReport(bad)).toThrow(/maxTurns: expected a positive integer/);
+  });
+
   it("keeps the field order stable and adds only what a run has", () => {
     expect(Object.keys(JSON.parse(formatEvalReport("s.json", summary([true]))))).toEqual([
       "set",

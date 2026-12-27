@@ -50,4 +50,6 @@ export interface EvalCase {
   repoRef?: string;
   /** Per-case timeout override, in ms. */
   timeoutMs?: number;
+  /** Per-case turn cap override; falls back to the suite's `maxTurns`. */
+  maxTurns?: number;
 }
