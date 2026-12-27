@@ -54,10 +54,31 @@ describe("parseMcpConfig", () => {
     expect(entries).toEqual([{ name: "web", url: "https://example.com/mcp" }]);
   });
 
-  it("refuses an unsupported transport type", () => {
-    expect(() => parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "sse", url: "https://x" } } }))).toThrow(
-      /unsupported type "sse"/,
+  it("reads a legacy SSE server with headers", () => {
+    const entries = parseMcpConfig(
+      JSON.stringify({
+        mcpServers: {
+          legacy: { type: "sse", url: "https://example.com/sse", headers: { Authorization: "Bearer tok" } },
+        },
+      }),
     );
+    expect(entries).toEqual([
+      {
+        name: "legacy",
+        url: "https://example.com/sse",
+        transport: "sse",
+        headers: { Authorization: "Bearer tok" },
+      },
+    ]);
+  });
+
+  it("refuses an unsupported transport type", () => {
+    expect(() =>
+      parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "websocket", url: "https://x" } } })),
+    ).toThrow(/unsupported type "websocket"/);
+    expect(() =>
+      parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "sse", headers: {} } } })),
+    ).toThrow(/needs an "url"/);
   });
 
   it("refuses a server that mixes command and url", () => {

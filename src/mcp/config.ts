@@ -13,11 +13,13 @@ export interface McpStdioEntry {
   env?: Record<string, string>;
 }
 
-/** One Streamable HTTP MCP server, ready to load. */
+/** One HTTP-based MCP server, ready to load. */
 export interface McpHttpEntry {
   name: string;
   url: string;
   headers?: Record<string, string>;
+  /** Present only for legacy SSE configs (`type: "sse"`); otherwise Streamable HTTP. */
+  transport?: "sse";
 }
 
 export type McpServerEntry = McpStdioEntry | McpHttpEntry;
@@ -38,14 +40,14 @@ export function assertMcpServerName(name: string): void {
 function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
   if (!isRecord(raw)) throw new McpConfigError(`${where}: server "${name}" must be an object`);
   const type = raw.type;
-  if (type !== undefined && type !== "stdio" && type !== "http") {
+  if (type !== undefined && type !== "stdio" && type !== "http" && type !== "sse") {
     throw new McpConfigError(
-      `${where}: server "${name}" has unsupported type "${String(type)}"; only "stdio" and "http" are supported`,
+      `${where}: server "${name}" has unsupported type "${String(type)}"; only "stdio", "http" and "sse" are supported`,
     );
   }
   const hasUrl = raw.url !== undefined;
   const hasCommand = raw.command !== undefined;
-  const isHttp = type === "http" || (type === undefined && hasUrl);
+  const isHttp = type === "http" || type === "sse" || (type === undefined && hasUrl);
 
   if (isHttp) {
     // A server cannot be both stdio and HTTP; mixing the two shapes is a config
@@ -63,6 +65,7 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
     return {
       name,
       url: raw.url,
+      ...(type === "sse" ? { transport: "sse" as const } : {}),
       ...(headers ? { headers: headers as Record<string, string> } : {}),
     };
   }

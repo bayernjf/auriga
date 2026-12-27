@@ -2,6 +2,7 @@ import type { PluginHost } from "../plugin/types.js";
 import { McpClient } from "./client.js";
 import { StdioMcpTransport, type McpTransport } from "./stdio.js";
 import { StreamableHttpMcpTransport } from "./http.js";
+import { SseMcpTransport } from "./sse.js";
 import { registerMcpPrompts, registerMcpResources, registerMcpTools } from "./adapter.js";
 import { assertMcpServerName, McpConfigError } from "./config.js";
 import { redactSecrets } from "./redact.js";
@@ -16,12 +17,14 @@ export interface McpStdioSpec {
   env?: Record<string, string>;
 }
 
-/** One Streamable HTTP MCP server. */
+/** One HTTP-based MCP server: Streamable HTTP (default) or legacy SSE. */
 export interface McpHttpSpec {
   name: string;
   url: string;
   /** Request headers; values may carry credentials and are redacted like env. */
   headers?: Record<string, string>;
+  /** Omit (or "http") for Streamable HTTP; "sse" selects the legacy 2024-11-05 transport. */
+  transport?: "http" | "sse";
 }
 
 export type McpServerSpec = McpStdioSpec | McpHttpSpec;
@@ -45,7 +48,11 @@ function specSecrets(spec: McpServerSpec): string[] {
 }
 
 function makeTransport(spec: McpServerSpec): McpTransport {
-  if (isHttpSpec(spec)) return new StreamableHttpMcpTransport(spec.url, spec.headers);
+  if (isHttpSpec(spec)) {
+    return spec.transport === "sse"
+      ? new SseMcpTransport(spec.url, spec.headers)
+      : new StreamableHttpMcpTransport(spec.url, spec.headers);
+  }
   if (spec.command.length === 0) {
     throw new McpConfigError(`MCP server "${spec.name}" needs a command`);
   }
@@ -53,7 +60,7 @@ function makeTransport(spec: McpServerSpec): McpTransport {
 }
 
 /**
- * Connect to an MCP server (stdio or Streamable HTTP), list its tools and
+ * Connect to an MCP server (stdio, Streamable HTTP or legacy SSE), list its tools and
  * register them into the host under the same Tool abstraction used by built-ins
  * and plugins. Tools land as `mcp__<server>__<tool>` so two servers cannot
  * collide, and an already-registered name is never shadowed (design §9.3).

@@ -267,12 +267,12 @@ describe("ACP session/new", () => {
     harness.connection.close();
   });
 
-  it("refuses an SSE MCP server it cannot connect", async () => {
+  it("rejects an SSE MCP server without a url", async () => {
     const harness = await connect([]);
     await expect(
       harness.agent.request("session/new", {
         cwd: makeDir(),
-        mcpServers: [{ type: "sse", name: "remote", url: "https://example.com/mcp", headers: [] }],
+        mcpServers: [{ type: "sse", name: "remote", headers: [] }],
       }),
     ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();
@@ -914,7 +914,7 @@ describe("ACP session lifecycle (H3-3)", () => {
       harness.agent.request("session/load", {
         sessionId,
         cwd,
-        mcpServers: [{ type: "sse", name: "remote", url: "https://example.com/mcp" }],
+        mcpServers: [{ type: "sse", name: "remote" }],
       }),
     ).rejects.toMatchObject({ code: -32602 });
     harness.connection.close();
