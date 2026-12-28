@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows
   reason in read errors (`dotenv` for `.env`); `usage-gaps` goal now requires
   skipping the usage report when a successful provider response omits usage,
   and its per-case `maxTurns` is raised from 80 to 120.
+- Real eval baseline with `deepseek-v4.1-flash` via model-hub (2026-12-29):
+  full `evals/real` run is **6/6 PASS** (254 turns / 1,981,606ms /
+  11,229,609 tokens); `usage-gaps` passes all hidden tests at the 120-turn
+  cap (`reason=max_turns`), while the other five cases complete normally.
 
 ## [0.9.0] - 2026-12-28
 

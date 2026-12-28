@@ -27,19 +27,14 @@ long-term goal of an auditable self-improvement loop.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
-- Real evaluation status (2026-12-27): with the direct `agnes-3.0-flash`
-  endpoint, AU-120 full `evals/real` rerun is **4/6 PASS** (package-model-kit,
-  usage-drain, usage-swallow, zip-bomb-bound); credential-paths stopped empty
-  after 3 turns and usage-gaps passed 14/15 hidden tests in 80 turns. Totals:
-  182 turns / 806,371ms / 8,003,327 tokens (single sample, sandbox + loopback).
-  See `docs/iteration/2026-12-27-au-120.md`. A 2026-12-28 single-case recheck
-  still failed: `credential-paths` (32 turns, `.git/config` not blocked) and
-  `usage-gaps` (hit the 80-turn cap; 11/15 hidden tests); see
-  `docs/iteration/2026-12-28-real-eval-au121-recheck.md`. After goal clarity
-  updates, `credential-paths` passed its single-case rerun (29 turns /
-  126,055ms / 723,477 tokens, 6/6 hidden tests); `usage-gaps` with a 120-turn
-  cap reached 14/15 hidden tests (only the no-usage report contract failed),
-  and the follow-up rerun timed out at 600s due endpoint request latency; see
+- Real evaluation status (2026-12-29): with `deepseek-v4.1-flash` via
+  model-hub, the full `evals/real` rerun is **6/6 PASS** (single sample,
+  sandbox + loopback + read isolation; 254 turns / 1,981,606ms /
+  11,229,609 tokens). `usage-gaps` passed all hidden tests at the 120-turn
+  cap (`reason=max_turns`); the other five cases completed normally. See
+  `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`. The previous
+  AU-120 `agnes-3.0-flash` baseline was 4/6 PASS (182 turns / 806,371ms /
+  8,003,327 tokens), see `docs/iteration/2026-12-27-au-120.md` and
   `docs/iteration/2026-12-28-real-eval-goal-clarity.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
