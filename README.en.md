@@ -9,15 +9,19 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.8.0: GitHub tag `v0.8.0`, GitHub Release, and npm
-  `@bayjf/auriga@0.8.0` published (`latest = 0.8.0`; 0.5.0 remains
-  unpublished on npm and is tracked separately). 0.8.0 rolls up the 0.6.0–0.8.0
-  capability batches (AU-84 through AU-91): plan mode and checkpoints, repo
-  map, post-edit LSP diagnostics, Skill 2.0 packages, session fork/search/
-  verify, resilient model requests with fallback, and pluggable local/sandbox
-  execution backends. 0.4.0 was released on 2026-12-25; 0.3.0 on 2026-12-24;
-  0.2.0 was the first public release; 0.2.1 is deprecated because its tarball
-  omitted a runtime dependency.
+- Version 0.9.0: release preparation complete on `dev` (version and CHANGELOG
+  bumped, awaiting owner authorization for the release PR, merge, tag and
+  publish; the latest published release is GitHub `v0.8.0` and npm
+  `@bayjf/auriga@0.8.0`, with `latest = 0.8.0`; 0.5.0 remains unpublished on
+  npm and is tracked separately). 0.9.0 rolls up AU-93 through AU-124: hardened
+  eval isolation and gates, the Linux bubblewrap sandbox and policy
+  observability, MCP Streamable HTTP and legacy SSE transports (including
+  reconnect with `Last-Event-ID`), resources/prompts support, slash completion
+  improvements, ACP MCP and hook lifecycle fixes, improvement pipeline
+  proposals and rollback, and rate-limit retries. 0.8.0 rolled up the
+  0.6.0–0.8.0 capability batches (AU-84 through AU-91); 0.4.0 was released on
+  2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public release; 0.2.1
+  is deprecated because its tarball omitted a runtime dependency.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -27,35 +31,10 @@ long-term goal of an auditable self-improvement loop.
   after 3 turns and usage-gaps passed 14/15 hidden tests in 80 turns. Totals:
   182 turns / 806,371ms / 8,003,327 tokens (single sample, sandbox + loopback).
   See `docs/iteration/2026-12-27-au-120.md`.
-- Unreleased on `dev` (awaiting next release): AU-93 to AU-124 (eval timeout
-  override, first-response/stream-idle model timeouts, independent fallback
-  endpoints, `http_fetch` backend network policy, real eval golden PASS gate
-  and hidden-test failure diagnostics, isolated repo-eval snapshots,
-  materialised workspace dependencies, scrubbed child environments,
-  default-deny host reads for eval shells with a narrow runtime/workspace
-  allowlist, trusted dependency refresh before hidden-test grading, sandboxed
-  hidden-test grading with a synthetic HOME and loopback-only network,
-  Linux bubblewrap workspace/read-isolation sandboxes, CI-enforced bubblewrap
-  sandbox tests on ubuntu-latest, sandbox policy observability (doctor sandbox
-  check, eval fallback reasons, `--sandbox strict`), MCP protocol completion
-  (version negotiation, resources/prompts read tools, Streamable HTTP and legacy SSE),
-  interactive slash completion (auto command menu, model/skill argument
-  completion), Streamable HTTP and legacy SSE MCP servers in ACP sessions, LLM-authored
-  strategy proposals (`--improve-proposal strategy`), dynamic custom
-  improvement pipelines (`--improve-pipeline`, plus versioned pipeline
-  proposals persisted via `--pipeline-file` and rolled back with
-  `--pipeline-rollback`), eval-spec removal from repo snapshots, AU-117
-  synthetic-HOME cleanup retries, AU-118 sandbox loopback opt-in and 60-second
-  429 backoff, AU-119 real-eval allowPaths scope prompts (real cases append
-  their exact allowed paths and a "do not modify tests or any other files"
-  scope note unless already stated), AU-120 per-case real-eval `maxTurns`
-  (usage-gaps set to 80), AU-122 legacy MCP SSE transport, AU-123 hook
-  lifecycle fixes — Stop-hook block continuation with `stop_hook_active` and a
-  three-block cap, one-time ACP `SessionStart` on session open, and HTTP/SSE
-  `mcpCapabilities` advertised in the ACP handshake — and AU-124 MCP SSE
-  reconnection (`Last-Event-ID` resume, capped exponential backoff, queued
-  requests during reconnect) plus real ACP hook `transcript_path`) are recorded
-  under `CHANGELOG.md` `[Unreleased]`.
+- Release preparation on `dev` (0.9.0, awaiting publish): AU-93 to AU-124 are
+  recorded under `CHANGELOG.md` `[0.9.0] - 2026-12-28`; see
+  `docs/iteration/2026-12-28-release-v0.9.0.md` for scope, verification and
+  remaining release steps.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -67,7 +46,8 @@ long-term goal of an auditable self-improvement loop.
 ## Install
 
 npm serves `0.8.0` as `latest`; the `0.8.0` GitHub Release tarball
-(`bayjf-auriga-0.8.0.tgz`) and source are also available.
+(`bayjf-auriga-0.8.0.tgz`) and source are also available. `0.9.0` is prepared
+on `dev` but has not been tagged or published yet.
 
 From npm (`latest` is `0.8.0`):
 
@@ -98,8 +78,8 @@ auriga --version
 From a tarball:
 
 ```bash
-npm pack          # prepack builds first; current source produces bayjf-auriga-0.8.0.tgz
-npm i -g ./bayjf-auriga-0.8.0.tgz
+npm pack          # prepack builds first; current dev source produces bayjf-auriga-0.9.0.tgz (unpublished)
+npm i -g ./bayjf-auriga-0.9.0.tgz
 auriga --version
 ```
 
