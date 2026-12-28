@@ -35,7 +35,12 @@ long-term goal of an auditable self-improvement loop.
   See `docs/iteration/2026-12-27-au-120.md`. A 2026-12-28 single-case recheck
   still failed: `credential-paths` (32 turns, `.git/config` not blocked) and
   `usage-gaps` (hit the 80-turn cap; 11/15 hidden tests); see
-  `docs/iteration/2026-12-28-real-eval-au121-recheck.md`.
+  `docs/iteration/2026-12-28-real-eval-au121-recheck.md`. After goal clarity
+  updates, `credential-paths` passed its single-case rerun (29 turns /
+  126,055ms / 723,477 tokens, 6/6 hidden tests); `usage-gaps` with a 120-turn
+  cap reached 14/15 hidden tests (only the no-usage report contract failed),
+  and the follow-up rerun timed out at 600s due endpoint request latency; see
+  `docs/iteration/2026-12-28-real-eval-goal-clarity.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is

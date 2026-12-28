@@ -45,8 +45,13 @@ describe("real eval set loader", () => {
     expect(drain?.goal).toContain("Do not modify tests or any other files.");
     expect(drain?.maxTurns).toBeUndefined();
     const gaps = cases.find((c) => c.name === "usage-gaps");
-    expect(gaps?.maxTurns).toBe(80);
+    expect(gaps?.maxTurns).toBe(120);
     expect(gaps?.goal).toContain("cached=true");
+    expect(gaps?.goal).toContain("provider response omits usage, skip the usage report");
+    const credential = cases.find((c) => c.name === "credential-paths");
+    expect(credential?.goal).toContain("at or under credential directories");
+    expect(credential?.goal).toContain(".git/config");
+    expect(credential?.goal).toContain("including `dotenv` for `.env` files");
   });
 
   it("appends allowPaths scope only when the case goal does not already state it", () => {
