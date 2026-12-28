@@ -14,6 +14,14 @@ All notable changes to this project are documented here. The format follows
   until the endpoint returns instead of failing immediately. Queued
   notifications time out or are rejected on `close()`/transport failure.
 
+### Changed
+
+- Real eval goal clarity follow-up (2026-12-28): `credential-paths` goal now
+  explicitly covers credential directory descendants and requires the carrier
+  reason in read errors (`dotenv` for `.env`); `usage-gaps` goal now requires
+  skipping the usage report when a successful provider response omits usage,
+  and its per-case `maxTurns` is raised from 80 to 120.
+
 ## [0.9.0] - 2026-12-28
 
 This release rolls up AU-93 through AU-124 that landed on `dev` after 0.8.0:
