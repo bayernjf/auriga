@@ -10,17 +10,17 @@
 
 ## 状态
 
-- 版本：`0.9.0`（2026-12-28 发布准备完成：版本号与 CHANGELOG 已更新，等待 owner 授权开 PR / 合并 / 打 tag / 发布；最近已发布为 GitHub `v0.8.0` 与 npm `@bayjf/auriga@0.8.0`，npm `latest = 0.8.0`）。`0.9.0` 汇总 AU-93～AU-124：eval 隔离与判分门禁加固、Linux `bubblewrap` 沙箱与策略可观测化、MCP Streamable HTTP / legacy SSE（含断线重连）与 resources/prompts、`/` 补全增强、ACP MCP 与 hooks 生命周期修正、改进 pipeline proposal / 回滚、429 退避重试。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
+- 版本：`0.9.0`（2026-12-28 GitHub 侧已发布：PR #57 合入 `main`、annotated tag `v0.9.0` 与 GitHub Release 已上线；npm `@bayjf/auriga@0.9.0` 待发布，npm `latest` 仍为 `0.8.0`）。`0.9.0` 汇总 AU-93～AU-124：eval 隔离与判分门禁加固、Linux `bubblewrap` 沙箱与策略可观测化、MCP Streamable HTTP / legacy SSE（含断线重连）与 resources/prompts、`/` 补全增强、ACP MCP 与 hooks 生命周期修正、改进 pipeline proposal / 回滚、429 退避重试。`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
 - 验证：`npm run typecheck`、`npm test`（133 文件 / 1338 项，其中 1335 passed / 3 skipped，按平台跳过 3 项 sandbox 集成）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24，并在 `ubuntu-latest` 安装 `bubblewrap` 强制运行 Linux 沙箱集成测试。真实模型验证：`evals/real` 最新全量基线为 AU-120 的 **4/6 PASS**（单样本、sandbox + loopback，182 turns / 806s / 8,003,327 tokens），见 `docs/iteration/2026-12-27-au-120.md`；v0.8.0 历史基线见 `docs/iteration/2026-12-25-real-eval-v080.md`。
-- `0.9.0` 发布准备（等待发布）：AU-93～AU-124 已写入 `CHANGELOG.md` 的 `[0.9.0] - 2026-12-28` 段，范围与待执行发布步骤见 `docs/iteration/2026-12-28-release-v0.9.0.md`。
+- `0.9.0` 发布记录：GitHub Release 附件 `bayjf-auriga-0.9.0.tgz`（501 文件，SHA-256 `20b3c96a…ce288`）与校验文件已上传并通过下载冒烟；npm 待 `bayjf` 账号登录 / token 发布；详见 `docs/iteration/2026-12-28-release-v0.9.0.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
 - 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0，0.9.0 继续补强评测隔离、沙箱与 MCP/ACP；下一步是在模型端点稳定后复测真实 eval，并补 repo-map / LSP 真实任务 A/B 证据。
-- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，但 npm 尚未发布（单独决定，不影响 `latest`）；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），并于 2026-12-26 发布到 npm（`@bayjf/auriga@0.8.0`，`latest = 0.8.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.9.0` 发布准备完成，待 owner 授权 PR / 合并 / tag / GitHub Release / npm 发布。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
+- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，但 npm 尚未发布（单独决定，不影响 `latest`）；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），并于 2026-12-26 发布到 npm（`@bayjf/auriga@0.8.0`，`latest = 0.8.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.9.0` 已于 2026-12-28 合入 `main`（PR #57，merge commit `23be6a0`）、打 annotated tag `v0.9.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.9.0.tgz`，SHA-256 `20b3c96a…ce288`，下载冒烟通过），npm 待 `bayjf` 账号登录 / token 发布。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-分两种渠道，均需 Node ≥ 22：npm `latest` 为 `0.8.0`（`0.5.0` 未发布到 npm）；GitHub Release 当前提供 `bayjf-auriga-0.8.0.tgz`（`0.9.0` 已完成发布准备、尚未打 tag 或发布）；也可从源码构建。
+分两种渠道，均需 Node ≥ 22：npm `latest` 仍为 `0.8.0`（`0.5.0` 与 `0.9.0` 未发布到 npm）；GitHub Release 当前提供 `bayjf-auriga-0.9.0.tgz`，也可从源码构建。
 
 从 npm 安装（当前 `latest` 为 `0.8.0`）：
 
@@ -30,10 +30,10 @@ npm i -g @bayjf/auriga@0.8.0
 npx @bayjf/auriga@0.8.0 --version
 ```
 
-从 GitHub Release tarball 安装 `0.8.0`：
+从 GitHub Release tarball 安装 `0.9.0`：
 
 ```bash
-npm i -g ./bayjf-auriga-0.8.0.tgz
+npm i -g ./bayjf-auriga-0.9.0.tgz
 auriga --version
 ```
 
@@ -51,7 +51,7 @@ auriga --version
 从构建产物（tarball）：
 
 ```bash
-npm pack          # prepack 会先构建；当前 dev 源码产出 bayjf-auriga-0.9.0.tgz（尚未发布）
+npm pack          # prepack 会先构建；当前源码产出 bayjf-auriga-0.9.0.tgz
 npm i -g ./bayjf-auriga-0.9.0.tgz
 ```
 
