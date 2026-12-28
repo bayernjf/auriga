@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- MCP SSE reconnect polish (AU-125): honor the server SSE `retry:` field as
+  the reconnect backoff base, apply bounded random jitter (±20% by default)
+  to reconnect delays, and queue `notify()` calls issued during reconnect
+  until the endpoint returns instead of failing immediately. Queued
+  notifications time out or are rejected on `close()`/transport failure.
+
 ## [0.9.0] - 2026-12-28
 
 This release rolls up AU-93 through AU-124 that landed on `dev` after 0.8.0:

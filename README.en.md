@@ -18,10 +18,12 @@ long-term goal of an auditable self-improvement loop.
   legacy SSE transports (including reconnect with `Last-Event-ID`),
   resources/prompts support, slash completion improvements, ACP MCP and hook
   lifecycle fixes, improvement pipeline proposals and rollback, and rate-limit
-  retries. 0.8.0 rolled up the 0.6.0–0.8.0 capability batches (AU-84 through
-  AU-91); 0.4.0 was released on 2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the
-  first public release; 0.2.1 is deprecated because its tarball omitted a
-  runtime dependency.
+  retries. `dev` also carries unreleased AU-125: queued SSE notifications
+  during reconnect, server `retry:` backoff base, and bounded jitter. 0.8.0
+  rolled up the 0.6.0–0.8.0 capability batches (AU-84 through AU-91); 0.4.0 was
+  released on 2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public
+  release; 0.2.1 is deprecated because its tarball omitted a runtime
+  dependency.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -30,7 +32,10 @@ long-term goal of an auditable self-improvement loop.
   usage-drain, usage-swallow, zip-bomb-bound); credential-paths stopped empty
   after 3 turns and usage-gaps passed 14/15 hidden tests in 80 turns. Totals:
   182 turns / 806,371ms / 8,003,327 tokens (single sample, sandbox + loopback).
-  See `docs/iteration/2026-12-27-au-120.md`.
+  See `docs/iteration/2026-12-27-au-120.md`. A 2026-12-28 single-case recheck
+  still failed: `credential-paths` (32 turns, `.git/config` not blocked) and
+  `usage-gaps` (hit the 80-turn cap; 11/15 hidden tests); see
+  `docs/iteration/2026-12-28-real-eval-au121-recheck.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is

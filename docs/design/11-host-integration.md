@@ -339,7 +339,7 @@ prompt 内容块到提示词的转换：
 和进程环境合并后启动子进程。
 
 - 只按声明的 `command` 与 `args` 启动，不过 shell；`command` 是可执行文件路径。
-- HTTP（`type: "http"`）与 legacy SSE（`type: "sse"`）条目使用 `url` 与 `headers`（数组转成键值映射），由 AU-112 / AU-122 起接受；legacy SSE 断线后携带 `Last-Event-ID` 自动重连（AU-124）。
+- HTTP（`type: "http"`）与 legacy SSE（`type: "sse"`）条目使用 `url` 与 `headers`（数组转成键值映射），由 AU-112 / AU-122 起接受；legacy SSE 断线后携带 `Last-Event-ID` 自动重连（AU-124），解析服务端 `retry:` 字段作为退避基础、重连延迟带 ±20% 随机抖动（可配置 `jitterRatio`），重连期间 `notify()` 排队到 endpoint 恢复后 POST（AU-125）。
 - 某个 server 启动失败：会话照常建立，失败记到 stderr；不在日志、更新、错误、模型上下文里出现 `env` 的值。
 - 会话结束或被关闭时关掉这些子进程。
 
