@@ -8,10 +8,11 @@ import type { McpTransport } from "./stdio.js";
  *
  * A dropped stream reconnects automatically: the new GET carries the
  * `Last-Event-ID` of the last event received so the server can replay any
- * responses lost in flight. Requests that arrive while the stream is down are
- * queued and POSTed once the endpoint is announced again; requests that were
- * already POSTed keep waiting for their (replayed) response. `close()` stops
- * all reconnection.
+ * responses lost in flight. Requests and notifications that arrive while the
+ * stream is down are queued and POSTed once the endpoint is announced again;
+ * requests that were already POSTed keep waiting for their (replayed) response.
+ * The server's SSE `retry:` field sets the backoff base, and every delay gets
+ * bounded random jitter. `close()` stops all reconnection.
  *
  * Like the Streamable HTTP transport, the URL is trusted user configuration
  * and is not routed through the SSRF guard for model-supplied fetches.
@@ -20,13 +21,18 @@ import type { McpTransport } from "./stdio.js";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_RECONNECT_DELAY_MS = 100;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 5_000;
+const DEFAULT_JITTER_RATIO = 0.2;
 
 export interface SseMcpOptions {
   timeoutMs?: number;
   /** Base delay before re-opening a dropped stream; doubled on consecutive failures. */
   reconnectDelayMs?: number;
-  /** Cap for the exponential reconnect backoff. */
+  /** Cap for the exponential reconnect backoff (before jitter). */
   maxReconnectDelayMs?: number;
+  /** Random jitter ratio around each delay, 0..1 (default 0.2; 0 disables). */
+  jitterRatio?: number;
+  /** Test seam for deterministic jitter; must return a value in [0, 1]. */
+  random?: () => number;
 }
 
 interface Pending {
@@ -39,18 +45,29 @@ interface Pending {
   posted: boolean;
 }
 
+interface PendingNotification {
+  resolve: () => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  /** Serialized JSON-RPC notification, posted once an endpoint is available. */
+  body: string;
+}
+
 export class SseMcpTransport implements McpTransport {
   private readonly url: string;
   private readonly headers: Record<string, string>;
   private readonly timeoutMs: number;
   private readonly reconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
+  private readonly jitterRatio: number;
+  private readonly random: () => number;
   private endpoint: string | undefined;
   private startPromise?: Promise<void>;
   private closed = false;
   private failure?: Error;
   private started = false;
   private lastEventId?: string;
+  private serverRetryMs: number | undefined;
   private reconnectAttempt = 0;
   private streamController: AbortController | undefined;
   private startResolve: (() => void) | undefined;
@@ -59,6 +76,7 @@ export class SseMcpTransport implements McpTransport {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private nextId = 1;
   private readonly pending = new Map<JsonRpcId, Pending>();
+  private readonly pendingNotifications: PendingNotification[] = [];
   private readonly postControllers = new Set<AbortController>();
   private lineBuffer = "";
   private eventName = "";
@@ -71,6 +89,8 @@ export class SseMcpTransport implements McpTransport {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
+    this.jitterRatio = Math.min(1, Math.max(0, options.jitterRatio ?? DEFAULT_JITTER_RATIO));
+    this.random = options.random ?? Math.random;
   }
 
   start(): Promise<void> {
@@ -127,9 +147,25 @@ export class SseMcpTransport implements McpTransport {
   }
 
   async notify(method: string, params?: unknown): Promise<void> {
-    this.assertReady();
+    if (this.closed) throw new Error("MCP SSE transport closed");
+    if (this.failure) throw this.failure;
+    if (!this.startPromise) throw new Error("MCP SSE transport not started");
     const msg = { jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) };
-    await this.post(JSON.stringify(msg));
+    const body = JSON.stringify(msg);
+    if (this.endpoint !== undefined) {
+      await this.post(body);
+      return;
+    }
+    // Start in progress or reconnecting: queue and POST once the endpoint returns.
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.pendingNotifications.findIndex((entry) => entry.timer === timer);
+        if (idx >= 0) this.pendingNotifications.splice(idx, 1);
+        reject(new Error(`MCP SSE notification "${method}" timed out after ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+      timer.unref?.();
+      this.pendingNotifications.push({ resolve, reject, timer, body });
+    });
   }
 
   async close(): Promise<void> {
@@ -140,12 +176,6 @@ export class SseMcpTransport implements McpTransport {
       this.reconnectTimer = undefined;
     }
     this.rejectOutstanding(new Error("MCP SSE transport closed"));
-  }
-
-  private assertReady(): void {
-    if (this.closed) throw new Error("MCP SSE transport closed");
-    if (this.failure) throw this.failure;
-    if (this.endpoint === undefined) throw new Error("MCP SSE endpoint is not available");
   }
 
   private async openStream(controller: AbortController): Promise<void> {
@@ -199,9 +229,13 @@ export class SseMcpTransport implements McpTransport {
     this.streamController?.abort();
     this.streamController = undefined;
     this.resetParser();
-    const delay = Math.min(
-      this.reconnectDelayMs * 2 ** Math.min(this.reconnectAttempt, 16),
+    const baseDelay = this.serverRetryMs ?? this.reconnectDelayMs;
+    const delay = sseReconnectDelay(
+      baseDelay,
+      this.reconnectAttempt,
       this.maxReconnectDelayMs,
+      this.jitterRatio,
+      this.random,
     );
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
@@ -246,6 +280,7 @@ export class SseMcpTransport implements McpTransport {
     if (field === "event") this.eventName = value;
     else if (field === "id") this.eventId = value;
     else if (field === "data") this.dataLines.push(value);
+    else if (field === "retry" && /^\d+$/.test(value)) this.serverRetryMs = Number(value);
   }
 
   private dispatchEvent(): void {
@@ -321,13 +356,21 @@ export class SseMcpTransport implements McpTransport {
     await this.post(body);
   }
 
-  /** Re-POST requests that were queued while the stream was down. */
+  /** Re-POST requests and notifications that were queued while the stream was down. */
   private flushQueued(): void {
     for (const [id, entry] of [...this.pending]) {
       if (entry.posted) continue;
       void this.dispatchRequest(id, entry.req).catch((err: unknown) => {
         this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
       });
+    }
+    const notifications = this.pendingNotifications.splice(0);
+    for (const entry of notifications) {
+      clearTimeout(entry.timer);
+      void this.post(entry.body).then(
+        () => entry.resolve(),
+        (err: unknown) => entry.reject(err instanceof Error ? err : new Error(String(err))),
+      );
     }
   }
 
@@ -363,6 +406,8 @@ export class SseMcpTransport implements McpTransport {
       await res.text().catch(() => "");
     } catch (err) {
       if (controller.signal.aborted) {
+        if (this.failure) throw this.failure;
+        if (this.closed) throw new Error("MCP SSE transport closed");
         throw new Error(`MCP SSE message POST timed out after ${this.timeoutMs}ms`);
       }
       throw err;
@@ -391,6 +436,11 @@ export class SseMcpTransport implements McpTransport {
       clearTimeout(entry.timer);
       entry.reject(err);
     }
+    const notifications = this.pendingNotifications.splice(0);
+    for (const entry of notifications) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
     for (const controller of this.postControllers) controller.abort();
     this.postControllers.clear();
     this.streamController?.abort();
@@ -401,6 +451,26 @@ export class SseMcpTransport implements McpTransport {
     if (this.failure === undefined) this.failure = err;
     this.rejectOutstanding(err);
   }
+}
+
+/**
+ * Exponential reconnect delay with a cap and bounded random jitter.
+ * `attempt` is zero-based; `jitterRatio` 0.2 yields ±20% around the capped
+ * exponential delay. Exported so deterministic tests can pin the bounds.
+ */
+export function sseReconnectDelay(
+  baseMs: number,
+  attempt: number,
+  maxMs: number,
+  jitterRatio: number,
+  random: () => number = Math.random,
+): number {
+  const ratio = Math.min(1, Math.max(0, jitterRatio));
+  const base = Math.max(0, baseMs);
+  const capped = Math.min(base * 2 ** Math.min(Math.max(0, attempt), 16), Math.max(0, maxMs));
+  const sample = Math.min(1, Math.max(0, random()));
+  const jitter = 1 - ratio + ratio * 2 * sample;
+  return Math.max(0, Math.round(capped * jitter));
 }
 
 function truncate(text: string): string {

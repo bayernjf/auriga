@@ -3,7 +3,7 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import { McpClient } from "../src/mcp/client.js";
-import { SseMcpTransport } from "../src/mcp/sse.js";
+import { SseMcpTransport, sseReconnectDelay } from "../src/mcp/sse.js";
 import { loadMcpServer } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import { MapPluginHost } from "../src/plugin/host.js";
@@ -192,7 +192,7 @@ interface ReconnectHandle {
  * deterministically. The endpoint is never announced automatically; a test
  * calls `sendEndpoint()` after the GET it wants to complete.
  */
-async function startReconnectServer(options: { autoReply?: boolean } = {}): Promise<ReconnectHandle> {
+async function startReconnectServer(options: { autoReply?: boolean; retryMs?: number } = {}): Promise<ReconnectHandle> {
   const seen: SeenRequest[] = [];
   const lastEventIds: string[] = [];
   let stream: ServerResponse | undefined;
@@ -285,7 +285,10 @@ async function startReconnectServer(options: { autoReply?: boolean } = {}): Prom
     },
     sendEndpoint: () => {
       if (stream && !stream.writableEnded) {
-        stream.write(`id: ${String(++eventId)}\nevent: endpoint\ndata: /messages?sessionId=s1\n\n`);
+        const retry = options.retryMs !== undefined ? `retry: ${String(options.retryMs)}\n` : "";
+        stream.write(
+          `${retry}id: ${String(++eventId)}\nevent: endpoint\ndata: /messages?sessionId=s1\n\n`,
+        );
       }
     },
     releaseReplies: () => {
@@ -494,6 +497,74 @@ describe("SseMcpTransport", () => {
     }
   });
 
+  it("queues a notification while reconnecting and posts it after the endpoint returns", async () => {
+    reconnect = await startReconnectServer();
+    const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
+    try {
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      reconnect.drop();
+      await reconnect.waitForGet(2);
+      let posted = false;
+      const pending = transport.notify("notifications/progress", { progress: 1 }).then(() => {
+        posted = true;
+      });
+      await Promise.resolve();
+      expect(posted).toBe(false);
+
+      reconnect.sendEndpoint();
+      await pending;
+      const post = reconnect.seen.find(
+        (entry) =>
+          entry.method === "POST" &&
+          (entry.body as { method?: string } | undefined)?.method === "notifications/progress",
+      );
+      expect(post?.url).toBe("/messages?sessionId=s1");
+      expect((post?.body as { params?: unknown }).params).toEqual({ progress: 1 });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it("uses the server's retry field as the reconnect delay base", async () => {
+    reconnect = await startReconnectServer({ retryMs: 30 });
+    const transport = new SseMcpTransport(
+      reconnect.url,
+      {},
+      { reconnectDelayMs: 1000, maxReconnectDelayMs: 5000, jitterRatio: 0 },
+    );
+    try {
+      const started = transport.start();
+      await reconnect.waitForGet(1);
+      reconnect.sendEndpoint();
+      await started;
+
+      const before = Date.now();
+      reconnect.drop();
+      await reconnect.waitForGet(2);
+      const elapsed = Date.now() - before;
+      expect(elapsed).toBeGreaterThanOrEqual(20);
+      expect(elapsed).toBeLessThan(800);
+      reconnect.sendEndpoint();
+
+      const result = (await transport.request("tools/list")) as { tools: { name: string }[] };
+      expect(result.tools.map((tool) => tool.name)).toEqual(["echo"]);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it("applies exponential backoff, cap, and bounded jitter", () => {
+    expect(sseReconnectDelay(100, 0, 5000, 0, () => 0)).toBe(100);
+    expect(sseReconnectDelay(100, 2, 5000, 0, () => 0)).toBe(400);
+    expect(sseReconnectDelay(100, 10, 5000, 0, () => 0)).toBe(5000);
+    expect(sseReconnectDelay(100, 0, 5000, 0.2, () => 0)).toBe(80);
+    expect(sseReconnectDelay(100, 0, 5000, 0.2, () => 1)).toBe(120);
+  });
+
   it("stops reconnecting when the transport is closed while a dropped stream is waiting", async () => {
     reconnect = await startReconnectServer();
     const transport = new SseMcpTransport(reconnect.url, {}, { reconnectDelayMs: 10 });
@@ -504,9 +575,15 @@ describe("SseMcpTransport", () => {
       await started;
 
       reconnect.drop();
+      await reconnect.waitForGet(2);
+      const pendingNotify = transport.notify("notifications/progress", {}).then(
+        () => undefined,
+        (err: unknown) => err as Error,
+      );
       await transport.close();
+      expect((await pendingNotify)?.message).toMatch(/closed/);
       await new Promise((resolve) => setTimeout(resolve, 40));
-      expect(reconnect.getCount()).toBe(1);
+      expect(reconnect.getCount()).toBe(2);
     } finally {
       await transport.close();
     }
@@ -527,5 +604,11 @@ describe("SseMcpTransport", () => {
     await expect(new SseMcpTransport("http://127.0.0.1:1/sse").request("tools/list")).rejects.toThrow(
       /not started/,
     );
+  });
+
+  it("rejects a notification issued before start", async () => {
+    await expect(
+      new SseMcpTransport("http://127.0.0.1:1/sse").notify("notifications/initialized"),
+    ).rejects.toThrow(/not started/);
   });
 });
