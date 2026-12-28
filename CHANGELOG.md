@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
+This release rolls up AU-93 through AU-124 that landed on `dev` after 0.8.0:
+hardened eval isolation and gates, the Linux bubblewrap sandbox, MCP
+Streamable HTTP and legacy SSE transports, resources/prompts support, slash
+completion improvements, ACP MCP and hook lifecycle fixes, improvement pipeline
+proposals and rollback, and rate-limit retries.
+
 ### Added
 
 - Legacy MCP SSE transport (AU-122): `--mcp-config` and ACP `mcpServers`
