@@ -96,6 +96,8 @@
 | [`iteration/2026-12-28-au-122.md`](iteration/2026-12-28-au-122.md) | AU-122 MCP legacy SSE transport：endpoint 发现、增量 SSE 解析、配置/ACP 接入与测试 |
 | [`iteration/2026-12-28-au-123.md`](iteration/2026-12-28-au-123.md) | AU-123 hooks 生命周期修正：Stop block 重入与 stop_hook_active、ACP SessionStart 只触发一次、HTTP/SSE mcpCapabilities 声明 |
 | [`iteration/2026-12-28-au-124.md`](iteration/2026-12-28-au-124.md) | AU-124 MCP SSE 断线重连与 ACP transcript_path：Last-Event-ID 续传、指数退避、重连队列与 ACP hooks 会话路径绑定 |
+| [`iteration/2026-12-28-au-125.md`](iteration/2026-12-28-au-125.md) | AU-125 MCP SSE 重连收尾：notify 排队、服务端 retry 字段、退避随机抖动与测试 |
+| [`iteration/2026-12-28-real-eval-au121-recheck.md`](iteration/2026-12-28-real-eval-au121-recheck.md) | 2026-12-28 real eval 单例复跑：credential-paths / usage-gaps 结果、失败原因与后续 |
 | [`iteration/2026-12-28-release-v0.9.0.md`](iteration/2026-12-28-release-v0.9.0.md) | v0.9.0 发布记录：AU-93～AU-124 范围、GitHub Release / tag / merge commit、tarball 校验冒烟与 npm 发布校验 |
 
 ## 子目录
@@ -104,7 +106,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 72 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 74 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
