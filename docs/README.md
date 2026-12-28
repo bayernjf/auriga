@@ -96,7 +96,7 @@
 | [`iteration/2026-12-28-au-122.md`](iteration/2026-12-28-au-122.md) | AU-122 MCP legacy SSE transport：endpoint 发现、增量 SSE 解析、配置/ACP 接入与测试 |
 | [`iteration/2026-12-28-au-123.md`](iteration/2026-12-28-au-123.md) | AU-123 hooks 生命周期修正：Stop block 重入与 stop_hook_active、ACP SessionStart 只触发一次、HTTP/SSE mcpCapabilities 声明 |
 | [`iteration/2026-12-28-au-124.md`](iteration/2026-12-28-au-124.md) | AU-124 MCP SSE 断线重连与 ACP transcript_path：Last-Event-ID 续传、指数退避、重连队列与 ACP hooks 会话路径绑定 |
-| [`iteration/2026-12-28-release-v0.9.0.md`](iteration/2026-12-28-release-v0.9.0.md) | v0.9.0 发布记录：AU-93～AU-124 范围、GitHub Release / tag / merge commit、tarball 校验冒烟与 npm 待发布状态 |
+| [`iteration/2026-12-28-release-v0.9.0.md`](iteration/2026-12-28-release-v0.9.0.md) | v0.9.0 发布记录：AU-93～AU-124 范围、GitHub Release / tag / merge commit、tarball 校验冒烟与 npm 发布校验 |
 
 ## 子目录
 
