@@ -70,6 +70,11 @@
 - `npm test`：**133 文件 / 1342 项（1339 passed / 3 skipped）** 全通过。
 - `npm run build` 通过。
 
+## 提交与 CI
+
+- 提交 `83b5203`（`test(eval): clarify goals and raise usage cap`）与 `376c863`（`docs(eval): record goal clarity and PR 60 merge`）已推 `dev`。
+- `dev` CI run `52223294932`（head `376c863`）：Node 22 / 24 两项 `verify` 均 success；当前无 open PR。
+
 ## 相关文件
 
 - `evals/real/credential-paths/case.json`、`evals/real/usage-gaps/case.json`、`tests/eval-real.test.ts`
