@@ -9,10 +9,10 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.9.0: GitHub side released on 2026-12-28 (PR #57 merged to
-  `main`, annotated tag `v0.9.0`, and GitHub Release published); npm
-  `@bayjf/auriga@0.9.0` is still pending publication, so npm `latest` remains
-  `0.8.0` (0.5.0 also remains unpublished on npm and is tracked separately).
+- Version 0.9.0: released on 2026-12-28 (PR #57 merged to `main`,
+  annotated tag `v0.9.0`, and GitHub Release published); npm
+  `@bayjf/auriga@0.9.0` is published with `latest = 0.9.0` (0.5.0 remains
+  unpublished on npm and is tracked separately).
   0.9.0 rolls up AU-93 through AU-124: hardened eval isolation and gates, the
   Linux bubblewrap sandbox and policy observability, MCP Streamable HTTP and
   legacy SSE transports (including reconnect with `Last-Event-ID`),
@@ -33,9 +33,11 @@ long-term goal of an auditable self-improvement loop.
   See `docs/iteration/2026-12-27-au-120.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
-  verification and isolated-install smoke checks; npm publication awaits
-  `bayjf` login/token. See `docs/iteration/2026-12-28-release-v0.9.0.md` for
-  scope, verification and remaining npm steps.
+  verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is
+  published as `latest`, with a registry tarball SHA-256 matching the GitHub
+  Release asset and a fresh-cache isolated-install smoke pass (`--version`,
+  `doctor`, `doctor --acp`). See `docs/iteration/2026-12-28-release-v0.9.0.md`
+  for scope and verification.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -46,16 +48,15 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.8.0` as `latest`; the `0.9.0` GitHub Release tarball
-(`bayjf-auriga-0.9.0.tgz`) and source are also available (npm publication of
-0.9.0 is pending).
+npm serves `0.9.0` as `latest`; the `0.9.0` GitHub Release tarball
+(`bayjf-auriga-0.9.0.tgz`) and source are also available.
 
-From npm (`latest` is `0.8.0`):
+From npm (`latest` is `0.9.0`):
 
 ```bash
-npm i -g @bayjf/auriga@0.8.0
+npm i -g @bayjf/auriga@0.9.0
 # or
-npx @bayjf/auriga@0.8.0 --version
+npx @bayjf/auriga@0.9.0 --version
 ```
 
 From the `0.9.0` GitHub Release tarball:
