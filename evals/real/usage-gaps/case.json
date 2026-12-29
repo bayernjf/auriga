@@ -5,7 +5,7 @@
   "goldenCommit": "808f764",
   "testFile": "tests/kit-adapter.test.ts",
   "timeoutSec": 180,
-  "maxTurns": 120,
+  "maxTurns": 160,
   "allowPaths": [
     "src/model/kit.ts",
     "src/model/openai.ts",

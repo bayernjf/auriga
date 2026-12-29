@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
   full `evals/real` run is **6/6 PASS** (254 turns / 1,981,606ms /
   11,229,609 tokens); `usage-gaps` passes all hidden tests at the 120-turn
   cap (`reason=max_turns`), while the other five cases complete normally.
+- `usage-gaps` natural completion follow-up (2026-12-29): raise its per-case
+  `maxTurns` from 120 to 160; single-case rerun passes with
+  `reason=completed` at 139 turns (1,452,565ms / 10,830,034 tokens).
 
 ## [0.9.0] - 2026-12-28
 

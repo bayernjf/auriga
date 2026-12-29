@@ -31,10 +31,14 @@ long-term goal of an auditable self-improvement loop.
   model-hub, the full `evals/real` rerun is **6/6 PASS** (single sample,
   sandbox + loopback + read isolation; 254 turns / 1,981,606ms /
   11,229,609 tokens). `usage-gaps` passed all hidden tests at the 120-turn
-  cap (`reason=max_turns`); the other five cases completed normally. See
-  `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`. The previous
-  AU-120 `agnes-3.0-flash` baseline was 4/6 PASS (182 turns / 806,371ms /
-  8,003,327 tokens), see `docs/iteration/2026-12-27-au-120.md` and
+  cap (`reason=max_turns`); the other five cases completed normally. A
+  follow-up single-case rerun with its `maxTurns` raised to 160 completed
+  naturally (`reason=completed`) in 139 turns / 1,452,565ms / 10,830,034
+  tokens (see `docs/iteration/2026-12-29-usage-gaps-completion.md`). See
+  `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md` for the full
+  run. The previous AU-120 `agnes-3.0-flash` baseline was 4/6 PASS (182
+  turns / 806,371ms / 8,003,327 tokens), see
+  `docs/iteration/2026-12-27-au-120.md` and
   `docs/iteration/2026-12-28-real-eval-goal-clarity.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download

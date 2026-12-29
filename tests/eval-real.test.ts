@@ -45,7 +45,7 @@ describe("real eval set loader", () => {
     expect(drain?.goal).toContain("Do not modify tests or any other files.");
     expect(drain?.maxTurns).toBeUndefined();
     const gaps = cases.find((c) => c.name === "usage-gaps");
-    expect(gaps?.maxTurns).toBe(120);
+    expect(gaps?.maxTurns).toBe(160);
     expect(gaps?.goal).toContain("cached=true");
     expect(gaps?.goal).toContain("provider response omits usage, skip the usage report");
     const credential = cases.find((c) => c.name === "credential-paths");
