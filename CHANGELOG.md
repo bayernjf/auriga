@@ -63,6 +63,9 @@ All notable changes to this project are documented here. The format follows
 - MCP roots support (AU-140): advertise `{ roots: {} }` and answer
   `roots/list` when configured roots are provided; pass each CLI/ACP session's
   working directory as a file root to its MCP servers.
+- MCP request cancellation on timeout (AU-141): stdio, Streamable HTTP and
+  legacy SSE transports send best-effort `notifications/cancelled` with the
+  request id and `"request timed out"` reason before rejecting timed-out calls.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
