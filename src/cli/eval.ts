@@ -98,6 +98,8 @@ export interface EvalRunOptions {
   maxTurns: number;
   dangerLevel: number;
   maxOutputTokens?: number;
+  /** Forward `--tool-timeout` so child runs share the same executor timeout. */
+  toolTimeoutMs?: number;
   compress?: number;
   repoMap?: import("../context/repo-map.js").RepoMapOptions;
   planMode?: boolean;
@@ -141,6 +143,7 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
     logFile,
   ];
   if (opts.maxOutputTokens !== undefined) argv.push("--max-output-tokens", String(opts.maxOutputTokens));
+  if (opts.toolTimeoutMs !== undefined) argv.push("--tool-timeout", String(opts.toolTimeoutMs));
   if (opts.compress !== undefined) argv.push("--compress", String(opts.compress));
   if (opts.repoMap) {
     argv.push("--repo-map");

@@ -134,6 +134,7 @@ export async function runRegressionCommand(args: CliArgs, ctx: RegressionContext
       maxTurns: args.maxTurns,
       dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+      ...(args.toolTimeoutMs !== undefined ? { toolTimeoutMs: args.toolTimeoutMs } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
       ...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),

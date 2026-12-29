@@ -90,6 +90,8 @@ export interface AcpOptions {
   lsp?: LspServerSpec[];
   /** User-level hooks (`~/.auriga/settings.json`); absent disables them. */
   hookSettings?: HookSettings;
+  /** Executor-level per-tool timeout in milliseconds (default 120000; 0 disables). */
+  toolTimeoutMs?: number;
 }
 
 /** What a session picks up from its workspace, before any client prompt. */
@@ -594,6 +596,7 @@ function sessionRuntime(
     ...(options.contextWindowTokens !== undefined && !options.noBudget
       ? { contextWindowTokens: options.contextWindowTokens }
       : {}),
+    ...(options.toolTimeoutMs !== undefined ? { toolTimeoutMs: options.toolTimeoutMs } : {}),
     ...(hostHooks ? { hostHooks } : {}),
   });
   runtime.registry.register(updatePlanTool(planController));

@@ -36,6 +36,8 @@ export interface CliArgs {
   unknownOption?: string;
   maxTurns: number;
   maxOutputTokens: number;
+  /** `--tool-timeout <ms>`: executor per-tool timeout; omitted uses 120000, 0 disables. */
+  toolTimeoutMs?: number;
   logFile?: string;
   /** `--session-id`: create the session under this UUID instead of a random one. */
   sessionId?: string;
@@ -152,6 +154,7 @@ const SUBCOMMANDS: readonly Subcommand[] = ["doctor", "acp", "update", "auth", "
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--max-turns",
   "--max-output-tokens",
+  "--tool-timeout",
   "--log-file",
   "--session-id",
   "--prompt-file",
@@ -247,6 +250,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let unknownOption: string | undefined;
   let maxTurns = 50;
   let maxOutputTokens = 8000;
+  let toolTimeoutMs: number | undefined;
   let logFile: string | undefined;
   let sessionId: string | undefined;
   let promptFile = ".auriga/prompt.json";
@@ -344,6 +348,13 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--verbose") verbose = true;
     else if (a === "--max-turns") maxTurns = parseIntArg(optionArgv[++i], 50);
     else if (a === "--max-output-tokens") maxOutputTokens = parseIntArg(optionArgv[++i], 8000);
+    else if (a === "--tool-timeout") {
+      const raw = optionArgv[++i];
+      const value = Number(raw);
+      if (raw === undefined) usageError ??= "--tool-timeout requires a value: a non-negative integer in milliseconds";
+      else if (!Number.isInteger(value) || value < 0) usageError ??= `--tool-timeout: expected a non-negative integer, got "${raw}"`;
+      else toolTimeoutMs = value;
+    }
     else if (a === "--log-file") logFile = optionArgv[++i];
     else if (a === "--session-id") {
       const value = optionArgv[++i];
@@ -538,6 +549,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (inputFormat !== undefined) args.inputFormat = inputFormat;
   if (appendSystemPrompt !== undefined) args.appendSystemPrompt = appendSystemPrompt;
   if (usageError !== undefined) args.usageError = usageError;
+  if (toolTimeoutMs !== undefined) args.toolTimeoutMs = toolTimeoutMs;
   if (logFile !== undefined) args.logFile = logFile;
   if (sessionId !== undefined) args.sessionId = sessionId;
   if (evalSet !== undefined) args.evalSet = evalSet;

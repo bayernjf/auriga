@@ -67,6 +67,12 @@ describe("evalChildArgv", () => {
     expect(argv[argv.length - 1]).toBe("go");
   });
 
+  it("forwards --tool-timeout only when configured", () => {
+    expect(evalChildArgv(base, "go", "/ws", "/logs/x.jsonl")).not.toContain("--tool-timeout");
+    const argv = evalChildArgv({ ...base, toolTimeoutMs: 0 }, "go", "/ws", "/logs/x.jsonl");
+    expect(argv[argv.indexOf("--tool-timeout") + 1]).toBe("0");
+  });
+
   it("forwards repo map flags and records them in settings", () => {
     const run = { ...base, repoMap: { maxTokens: 900, maxSymbols: 40 } };
     const argv = evalChildArgv(run, "go", "/ws", "/logs/x.jsonl");

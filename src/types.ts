@@ -96,6 +96,13 @@ export interface Tool {
    * boundary instead of reaching the loop (or the next agent) as garbage.
    */
   outputContract?: ContractSpec;
+  /**
+   * Optional executor-level wall-clock timeout in milliseconds. A positive
+   * value overrides the executor default; `0` means the tool manages its own
+   * timeout and the executor must not impose one. Missing uses the executor
+   * default.
+   */
+  timeoutMs?: number;
   execute(input: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
 
