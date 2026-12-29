@@ -40,6 +40,11 @@ All notable changes to this project are documented here. The format follows
   server declares the `completions` capability, load a read-only
   `mcp__<server>__complete_argument` tool that validates inputs and formats
   suggestions.
+- MCP notifications and resource subscriptions (AU-135): stdio, legacy SSE,
+  and inline Streamable HTTP responses now dispatch server notifications to
+  `McpClient.onNotification()` listeners; add `subscribeResource()` /
+  `unsubscribeResource()` and capability-gated read-only
+  `subscribe_resource` / `unsubscribe_resource` tools.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
