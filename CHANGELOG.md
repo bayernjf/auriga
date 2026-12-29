@@ -4,7 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.10.0] - 2026-12-30
+
+This release rolls up AU-125 through AU-141 that landed on `dev` after 0.9.0:
+MCP protocol and transport completeness (SSE reconnect polish, stdio timeouts,
+protocol version 2025-06-18, pagination, structured content and output schema
+validation, resource templates, HTTP session cleanup and expiry recovery,
+argument completion, notifications and resource subscriptions, GET SSE listener,
+server-initiated requests and ping, dynamic tool refresh, subscription recovery,
+roots/list, and timeout cancellation), plus the unified 120-second tool
+execution timeout.
 
 ### Added
 
