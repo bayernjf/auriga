@@ -62,6 +62,7 @@ const prompts = [
 
 let pendingPingToolCall = null;
 let pendingRootsToolCall = null;
+const cancelledRequests = [];
 
 rl.on("line", (line) => {
   const text = line.trim();
@@ -72,7 +73,12 @@ rl.on("line", (line) => {
   } catch {
     return;
   }
-  if (msg.id === undefined || msg.id === null) return; // notification
+  if (msg.id === undefined || msg.id === null) {
+    if (msg.method === "notifications/cancelled") {
+      cancelledRequests.push(msg.params ?? {});
+    }
+    return; // notification
+  }
 
   if (msg.method === undefined && msg.id === SERVER_ROOTS_ID && pendingRootsToolCall !== null) {
     const text = msg.error
@@ -226,6 +232,18 @@ rl.on("line", (line) => {
           }
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
         } else if (params.name === "add") {
+          if (process.env.MCP_MOCK_REPORT_CANCELLATIONS === "1") {
+            send({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                content: [
+                  { type: "text", text: `cancelled:${JSON.stringify(cancelledRequests)}` },
+                ],
+              },
+            });
+            return;
+          }
           const a = Number(params.arguments?.a ?? 0);
           const b = Number(params.arguments?.b ?? 0);
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a + b) }] } });

@@ -152,6 +152,7 @@ export class StdioMcpTransport implements McpTransport {
         const entry = this.pending.get(id);
         if (!entry) return;
         this.pending.delete(id);
+        this.sendCancelled(id, "request timed out");
         entry.reject(new Error(`MCP stdio request "${method}" timed out after ${this.timeoutMs}ms`));
       }, this.timeoutMs);
       timer.unref?.();
@@ -174,6 +175,22 @@ export class StdioMcpTransport implements McpTransport {
         this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
       }
     });
+  }
+
+  private sendCancelled(requestId: JsonRpcId, reason: string): void {
+    if (this.closed || this.failure !== undefined) return;
+    const child = this.child;
+    if (!child) return;
+    const notification = {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId, reason },
+    };
+    try {
+      child.stdin.write(`${JSON.stringify(notification)}\n`, () => {});
+    } catch {
+      // Best-effort cancellation must not mask the timeout error.
+    }
   }
 
   notify(method: string, params?: unknown): void {

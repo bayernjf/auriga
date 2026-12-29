@@ -162,6 +162,7 @@ export class SseMcpTransport implements McpTransport {
         const entry = this.pending.get(id);
         if (!entry) return;
         this.pending.delete(id);
+        this.sendCancelled(id, "request timed out");
         reject(new Error(`MCP SSE request "${method}" timed out after ${this.timeoutMs}ms`));
       }, this.timeoutMs);
       timer.unref?.();
@@ -170,6 +171,17 @@ export class SseMcpTransport implements McpTransport {
         this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
       });
     });
+  }
+
+  private sendCancelled(requestId: JsonRpcId, reason: string): void {
+    if (this.closed || this.failure !== undefined) return;
+    try {
+      void this.notify("notifications/cancelled", { requestId, reason }).catch(() => {
+        // Best-effort cancellation must not mask the timeout error.
+      });
+    } catch {
+      // Best-effort cancellation must not mask the timeout error.
+    }
   }
 
   async notify(method: string, params?: unknown): Promise<void> {
