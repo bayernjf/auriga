@@ -4,7 +4,12 @@ import { fileURLToPath } from "node:url";
 import { McpClient } from "../src/mcp/client.js";
 import { StdioMcpTransport } from "../src/mcp/stdio.js";
 import type { McpTransport } from "../src/mcp/stdio.js";
-import type { McpNotification } from "../src/mcp/types.js";
+import type {
+  McpNotification,
+  McpServerRequest,
+  McpServerRequestHandler,
+  McpServerResponse,
+} from "../src/mcp/types.js";
 import { mcpResultToToolResult, mcpToolToAurigaTool } from "../src/mcp/adapter.js";
 import { loadMcpServer } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
@@ -23,9 +28,11 @@ function makeFakeTransport(
 ): McpTransport & {
   readonly calls: Array<{ method: string; params?: unknown }>;
   emitNotification: (notification: McpNotification) => void;
+  emitServerRequest: (request: McpServerRequest) => Promise<McpServerResponse>;
 } {
   const calls: Array<{ method: string; params?: unknown }> = [];
   let notificationHandler: ((notification: McpNotification) => void) | undefined;
+  let requestHandler: McpServerRequestHandler | undefined;
   return {
     calls,
     async start() {},
@@ -40,6 +47,13 @@ function makeFakeTransport(
     },
     emitNotification(notification) {
       notificationHandler?.(notification);
+    },
+    setRequestHandler(handler) {
+      requestHandler = handler;
+    },
+    async emitServerRequest(request) {
+      if (!requestHandler) return { error: { code: -32601, message: "no request handler" } };
+      return await requestHandler(request);
     },
   };
 }
@@ -481,6 +495,59 @@ describe("McpClient notifications and resource subscriptions", () => {
       const notification = await received;
       expect(notification.method).toBe("notifications/resources/updated");
       expect(notification.params).toEqual({ uri: "file:///notes/readme" });
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe("McpClient ping and server-initiated requests", () => {
+  it("sends ping and rejects a malformed ping response", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "ping") return {};
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    await expect(client.ping()).resolves.toBeUndefined();
+    expect(transport.calls[0]).toEqual({ method: "ping" });
+
+    const malformed = new McpClient(makeFakeTransport(() => undefined));
+    await expect(malformed.ping()).rejects.toThrow(/missing result object/);
+  });
+
+  it("answers server ping, rejects unknown requests, and delegates custom requests", async () => {
+    const transport = makeFakeTransport(() => {
+      throw new Error("unexpected client request");
+    });
+    const client = new McpClient(transport);
+
+    await expect(transport.emitServerRequest({ id: 1, method: "ping" })).resolves.toEqual({ result: {} });
+    await expect(transport.emitServerRequest({ id: "a", method: "roots/list" })).resolves.toMatchObject({
+      error: { code: -32601 },
+    });
+
+    client.setRequestHandler(async (request) => {
+      if (request.method === "roots/list") return { result: { roots: [{ uri: "file:///w" }] } };
+      const failure = new Error("invalid params") as Error & { code: number };
+      failure.code = -32602;
+      throw failure;
+    });
+    await expect(transport.emitServerRequest({ id: 2, method: "roots/list" })).resolves.toEqual({
+      result: { roots: [{ uri: "file:///w" }] },
+    });
+    await expect(
+      transport.emitServerRequest({ id: 3, method: "sampling/createMessage" }),
+    ).resolves.toEqual({ error: { code: -32602, message: "invalid params" } });
+    await expect(transport.emitServerRequest({ id: 4, method: "ping" })).resolves.toEqual({ result: {} });
+  });
+
+  it("answers server-initiated ping requests over stdio", async () => {
+    const transport = new StdioMcpTransport(command, [serverPath], { MCP_MOCK_SERVER_PING_ON_CALL: "1" });
+    const client = new McpClient(transport);
+    try {
+      await client.connect();
+      const result = await client.callTool("echo", { message: "hi" });
+      expect(result.content[0]?.text).toBe("ping-result:{}");
     } finally {
       await client.close();
     }

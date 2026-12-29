@@ -6,6 +6,9 @@ import type {
   McpCompletionResult,
   McpGetPromptResult,
   McpNotificationHandler,
+  McpServerRequest,
+  McpServerRequestHandler,
+  McpServerResponse,
   McpInitializeResult,
   McpPrompt,
   McpPromptMessage,
@@ -68,6 +71,7 @@ export class McpClient {
   private reconnectPromise: Promise<void> | undefined;
   private sessionGeneration = 0;
   private readonly notificationHandlers = new Set<McpNotificationHandler>();
+  private serverRequestHandler?: McpServerRequestHandler;
 
   constructor(transport: McpTransport, options: McpClientOptions = {}) {
     this.transport = transport;
@@ -88,6 +92,30 @@ export class McpClient {
         }
       }
     });
+    this.transport.setRequestHandler?.((request) => this.handleServerRequest(request));
+  }
+
+  /** Take over non-ping server-initiated requests (e.g. roots/list, sampling). */
+  setRequestHandler(handler: McpServerRequestHandler): void {
+    this.serverRequestHandler = handler;
+  }
+
+  private async handleServerRequest(request: McpServerRequest): Promise<McpServerResponse> {
+    if (request.method === "ping") return { result: {} };
+    if (!this.serverRequestHandler) {
+      return {
+        error: { code: -32601, message: `MCP server request "${request.method}" is not supported` },
+      };
+    }
+    try {
+      return await this.serverRequestHandler(request);
+    } catch (error) {
+      const detailed = error as { code?: unknown };
+      const code = typeof detailed?.code === "number" ? detailed.code : -32603;
+      return {
+        error: { code, message: error instanceof Error ? error.message : String(error) },
+      };
+    }
   }
 
   /** Capabilities the server advertised during initialize (empty before connect). */
@@ -274,6 +302,14 @@ export class McpClient {
     if (typeof completion.total === "number") out.total = completion.total;
     if (typeof completion.hasMore === "boolean") out.hasMore = completion.hasMore;
     return out;
+  }
+
+  /** Send an MCP ping request; a healthy server answers with an empty result object. */
+  async ping(): Promise<void> {
+    const result = await this.request("ping");
+    if (typeof result !== "object" || result === null || Array.isArray(result)) {
+      throw new Error("MCP ping response missing result object");
+    }
   }
 
   async close(): Promise<void> {

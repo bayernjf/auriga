@@ -49,6 +49,10 @@ All notable changes to this project are documented here. The format follows
   transport opens a GET `text/event-stream` stream, dispatches notifications,
   reconnects with exponential backoff and `Last-Event-ID`, stops on 405 or
   non-SSE responses, and restarts cleanly after 404 session reinitialization.
+- MCP server-initiated requests and ping (AU-137): transports recognize
+  inbound JSON-RPC requests (id + method), answer built-in `ping` with `{}`,
+  return `-32601` for unhandled methods, and expose `McpClient.setRequestHandler()`
+  for custom methods; add `McpClient.ping()` with response validation.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.

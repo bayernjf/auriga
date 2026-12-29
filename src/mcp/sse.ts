@@ -1,4 +1,13 @@
-import type { JsonRpcId, McpNotification, McpNotificationHandler, McpRequest, McpResponse } from "./types.js";
+import type {
+  JsonRpcId,
+  McpNotification,
+  McpNotificationHandler,
+  McpRequest,
+  McpResponse,
+  McpServerRequest,
+  McpServerRequestHandler,
+} from "./types.js";
+import { respondToServerRequest } from "./respond.js";
 import { LEGACY_PROTOCOL_VERSION } from "./client.js";
 import type { McpTransport } from "./stdio.js";
 
@@ -86,6 +95,7 @@ export class SseMcpTransport implements McpTransport {
   private eventId = "";
   private dataLines: string[] = [];
   private notificationHandler?: McpNotificationHandler;
+  private requestHandler?: McpServerRequestHandler;
 
   constructor(url: string, headers: Record<string, string> = {}, options: SseMcpOptions = {}) {
     this.url = url;
@@ -103,6 +113,10 @@ export class SseMcpTransport implements McpTransport {
 
   setNotificationHandler(handler: McpNotificationHandler): void {
     this.notificationHandler = handler;
+  }
+
+  setRequestHandler(handler: McpServerRequestHandler): void {
+    this.requestHandler = handler;
   }
 
   start(): Promise<void> {
@@ -349,9 +363,17 @@ export class SseMcpTransport implements McpTransport {
 
   private onIncoming(raw: unknown): void {
     if (typeof raw !== "object" || raw === null) return;
-    const candidate = raw as { method?: unknown; id?: unknown };
-    if (typeof candidate.method === "string" && (candidate.id === undefined || candidate.id === null)) {
-      this.notificationHandler?.(raw as McpNotification);
+    const candidate = raw as { method?: unknown; id?: unknown; params?: unknown };
+    if (typeof candidate.method === "string") {
+      if (typeof candidate.id === "number" || typeof candidate.id === "string") {
+        this.handleServerRequest({
+          id: candidate.id,
+          method: candidate.method,
+          ...(candidate.params !== undefined ? { params: candidate.params } : {}),
+        });
+      } else {
+        this.notificationHandler?.(raw as McpNotification);
+      }
       return;
     }
     const msg = raw as Partial<McpResponse> & { id?: unknown };
@@ -363,6 +385,16 @@ export class SseMcpTransport implements McpTransport {
     clearTimeout(entry.timer);
     if (msg.error) entry.reject(new Error(msg.error.message));
     else entry.resolve((msg as McpResponse).result);
+  }
+
+  private handleServerRequest(request: McpServerRequest): void {
+    void respondToServerRequest(this.requestHandler, request).then((response) => {
+      if (this.closed || this.failure !== undefined) return;
+      void this.post(JSON.stringify(response)).catch(() => {
+        // A server-initiated request during reconnect may lose its response;
+        // the stream itself remains healthy and other messages still flow.
+      });
+    });
   }
 
   /** POST a request now if the endpoint is available; otherwise leave it queued for reconnect. */

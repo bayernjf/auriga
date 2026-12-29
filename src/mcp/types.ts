@@ -27,6 +27,18 @@ export interface McpNotification {
 
 export type McpNotificationHandler = (notification: McpNotification) => void;
 
+export interface McpServerRequest {
+  id: JsonRpcId;
+  method: string;
+  params?: unknown;
+}
+
+export type McpServerResponse =
+  | { result: unknown }
+  | { error: { code: number; message: string } };
+
+export type McpServerRequestHandler = (request: McpServerRequest) => McpServerResponse | Promise<McpServerResponse>;
+
 /** Inbound messages from the server: a response or a notification. */
 export type McpIncoming = McpResponse | McpNotification;
 

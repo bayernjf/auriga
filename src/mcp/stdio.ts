@@ -1,5 +1,14 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { JsonRpcId, McpIncoming, McpNotification, McpNotificationHandler, McpRequest } from "./types.js";
+import type {
+  JsonRpcId,
+  McpIncoming,
+  McpNotification,
+  McpNotificationHandler,
+  McpRequest,
+  McpServerRequest,
+  McpServerRequestHandler,
+} from "./types.js";
+import { respondToServerRequest } from "./respond.js";
 
 /**
  * Transport abstraction over which an McpClient speaks JSON-RPC. stdio is the
@@ -20,6 +29,8 @@ export interface McpTransport {
   setNotificationHandler?(handler: McpNotificationHandler): void;
   /** Open a server-to-client stream when the transport supports one (Streamable HTTP GET SSE). */
   openNotificationStream?(): void;
+  /** Handle server-initiated JSON-RPC requests (messages with both id and method). */
+  setRequestHandler?(handler: McpServerRequestHandler): void;
 }
 
 /** Default per-request timeout, kept in line with the HTTP and SSE transports. */
@@ -58,6 +69,7 @@ export class StdioMcpTransport implements McpTransport {
   private failure?: Error;
   private closePromise?: Promise<void>;
   private notificationHandler?: McpNotificationHandler;
+  private requestHandler?: McpServerRequestHandler;
 
   constructor(
     command: string,
@@ -73,6 +85,10 @@ export class StdioMcpTransport implements McpTransport {
 
   setNotificationHandler(handler: McpNotificationHandler): void {
     this.notificationHandler = handler;
+  }
+
+  setRequestHandler(handler: McpServerRequestHandler): void {
+    this.requestHandler = handler;
   }
 
   start(): Promise<void> {
@@ -180,6 +196,26 @@ export class StdioMcpTransport implements McpTransport {
     }
   }
 
+  private handleServerRequest(request: McpServerRequest): void {
+    void respondToServerRequest(this.requestHandler, request).then((response) => {
+      if (this.closed || this.failure !== undefined) return;
+      const child = this.child;
+      if (!child) return;
+      try {
+        child.stdin.write(`${JSON.stringify(response)}\n`, (err?: Error | null) => {
+          if (!err) return;
+          const failure = this.failure ?? new Error(`MCP stdio transport write failed: ${err.message}`);
+          this.failure ??= failure;
+          this.failPending(failure);
+        });
+      } catch (err) {
+        const failure = err instanceof Error ? err : new Error(String(err));
+        this.failure ??= failure;
+        this.failPending(failure);
+      }
+    });
+  }
+
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.closed = true;
@@ -251,6 +287,23 @@ export class StdioMcpTransport implements McpTransport {
     } catch {
       return;
     }
+    const maybeRequest = msg as {
+      id?: unknown;
+      method?: unknown;
+      params?: unknown;
+    };
+    if (typeof maybeRequest.method === "string") {
+      if (typeof maybeRequest.id === "number" || typeof maybeRequest.id === "string") {
+        this.handleServerRequest({
+          id: maybeRequest.id,
+          method: maybeRequest.method,
+          ...(maybeRequest.params !== undefined ? { params: maybeRequest.params } : {}),
+        });
+      } else {
+        this.notificationHandler?.(msg as McpNotification);
+      }
+      return;
+    }
     if ("id" in msg && msg.id !== undefined && msg.id !== null) {
       const entry = this.pending.get(msg.id);
       if (!entry) return;
@@ -260,10 +313,6 @@ export class StdioMcpTransport implements McpTransport {
       } else {
         entry.resolve(msg.result);
       }
-      return;
-    }
-    if (typeof (msg as Partial<McpNotification>).method === "string") {
-      this.notificationHandler?.(msg as McpNotification);
     }
   }
 }

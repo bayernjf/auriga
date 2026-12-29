@@ -24,12 +24,21 @@ interface ServerOptions {
   endStreamOnDrop?: boolean;
   protocolVersion?: string;
   notifyOnSubscribe?: boolean;
+  serverRequestOnSubscribe?: boolean;
 }
 
 interface ServerHandle {
   url: string;
   seen: SeenRequest[];
   close: () => Promise<void>;
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 function replyFor(
@@ -149,6 +158,13 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
           setTimeout(() => {
             if (!stream || stream.writableEnded) return;
             stream.write(`event: message\ndata: ${JSON.stringify(note)}\n\n`);
+          }, 1);
+        }
+        if (options.serverRequestOnSubscribe && body?.method === "resources/subscribe") {
+          const request = { jsonrpc: "2.0", id: "srv-1", method: "ping" };
+          setTimeout(() => {
+            if (!stream || stream.writableEnded) return;
+            stream.write(`event: message\ndata: ${JSON.stringify(request)}\n\n`);
           }, 1);
         }
         if (body && body.id !== undefined && body.method !== options.dropMethod) {
@@ -430,6 +446,31 @@ describe("SseMcpTransport", () => {
       const notification = await received;
       expect(notification.method).toBe("notifications/resources/updated");
       expect(notification.params).toEqual({ uri: "file:///r" });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("answers server-initiated ping requests on a legacy SSE stream", async () => {
+    handle = await startLegacyServer({ serverRequestOnSubscribe: true });
+    const client = new McpClient(new SseMcpTransport(handle.url));
+    try {
+      await client.connect();
+      await client.subscribeResource("file:///r");
+      await waitUntil(() =>
+        handle!.seen.some(
+          (entry) =>
+            entry.method === "POST" &&
+            (entry.body as { id?: unknown; result?: unknown } | undefined)?.id === "srv-1",
+        ),
+      );
+      const reply = handle.seen.find(
+        (entry) =>
+          entry.method === "POST" &&
+          (entry.body as { id?: unknown; result?: unknown } | undefined)?.id === "srv-1",
+      )?.body as { jsonrpc?: string; id?: string; result?: unknown; error?: unknown };
+      expect(reply).toMatchObject({ jsonrpc: "2.0", id: "srv-1", result: {} });
+      expect(reply.error).toBeUndefined();
     } finally {
       await client.close();
     }

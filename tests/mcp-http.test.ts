@@ -111,6 +111,13 @@ async function startServer(opts: {
         body: message,
       });
 
+      if (message.method === undefined && message.id !== undefined && message.id !== null) {
+        // A JSON-RPC response sent by the client for a server-initiated request.
+        res.writeHead(202, { "content-type": "application/json" });
+        res.end();
+        return;
+      }
+
       if (opts.sessionId && message.method !== "initialize" && message.id !== undefined && message.id !== null) {
         const incoming = req.headers["mcp-session-id"];
         const incomingSession = Array.isArray(incoming) ? incoming[0] : incoming;
@@ -405,6 +412,39 @@ describe("StreamableHttpMcpTransport", () => {
       expect(gets[1]?.headers["mcp-session-id"]).toBe("sess-reset-2");
       expect(gets[1]?.headers["last-event-id"]).toBeUndefined();
       expect(gets[1]?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("answers server-initiated ping requests on the GET SSE stream", async () => {
+    const server = await startServer({
+      getSse: true,
+      sessionId: "sess-srv",
+      protocolVersion: "2025-06-18",
+    });
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { reconnectDelayMs: 10 }),
+    );
+    try {
+      await client.connect();
+      await server.waitForNotificationStream();
+      server.pushNotification({ jsonrpc: "2.0", id: "srv-1", method: "ping" });
+      await waitUntil(() =>
+        server.seen.some(
+          (entry) =>
+            entry.method === "POST" &&
+            (entry.body as { id?: unknown; result?: unknown }).id === "srv-1",
+        ),
+      );
+      const reply = server.seen.find(
+        (entry) =>
+          entry.method === "POST" &&
+          (entry.body as { id?: unknown; result?: unknown }).id === "srv-1",
+      )?.body as { jsonrpc?: string; id?: string; result?: unknown; error?: unknown };
+      expect(reply).toMatchObject({ jsonrpc: "2.0", id: "srv-1", result: {} });
+      expect(reply.error).toBeUndefined();
     } finally {
       await client.close();
     }
