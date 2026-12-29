@@ -14,7 +14,14 @@ All notable changes to this project are documented here. The format follows
 - MCP structured tool results (AU-129): `McpTool.outputSchema` and
   `McpCallToolResult.structuredContent` are typed, and tool results without
   text content expose the serialized structured JSON (including `isError`
-  results). Schema validation of `outputSchema` is not implemented yet.
+  results).
+- MCP output schema validation (AU-132): tools declaring `outputSchema` now
+  require `structuredContent` on successful results and validate it against a
+  dependency-free JSON Schema subset (types, properties, required, additional
+  properties, items, enum/const, numeric/string/array constraints, and
+  allOf/anyOf/oneOf/not). Validation failures return a failed tool result with
+  the offending JSON path while keeping the formatted output; `isError`
+  results stay exempt.
 - MCP resource templates (AU-130): support paginated
   `resources/templates/list` in the client and expose
   `mcp__<server>__list_resource_templates` when a server advertises resources.
