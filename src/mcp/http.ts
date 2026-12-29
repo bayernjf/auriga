@@ -24,7 +24,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private headers: Record<string, string>;
   private timeoutMs: number;
   private protocolVersion: string | undefined;
-  private sessionId?: string;
+  private sessionId: string | undefined;
   private nextId = 1;
   private readonly activeControllers = new Set<AbortController>();
 
@@ -72,6 +72,37 @@ export class StreamableHttpMcpTransport implements McpTransport {
   async close(): Promise<void> {
     for (const controller of this.activeControllers) controller.abort();
     this.activeControllers.clear();
+    if (this.sessionId === undefined) return;
+    const deleteHeaders = this.requestHeaders();
+    this.sessionId = undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
+    try {
+      // MCP 2025-06-18 recommends explicitly terminating stateful sessions.
+      // Servers may answer 405/404 (or be gone); cleanup stays best-effort.
+      const res = await fetch(this.url, {
+        method: "DELETE",
+        headers: deleteHeaders,
+        signal: controller.signal,
+      });
+      await res.body?.cancel();
+    } catch {
+      // Best-effort cleanup must not make close() fail.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      ...extra,
+      ...(this.sessionId !== undefined ? { "mcp-session-id": this.sessionId } : {}),
+      ...this.headers,
+      ...(this.protocolVersion !== undefined && this.protocolVersion >= "2025-06-18"
+        ? { "mcp-protocol-version": this.protocolVersion }
+        : {}),
+    };
   }
 
   /** POST one JSON-RPC message; `expectId` correlating to a response is optional for notifications. */
@@ -81,15 +112,10 @@ export class StreamableHttpMcpTransport implements McpTransport {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     try {
-      const headers: Record<string, string> = {
+      const headers = this.requestHeaders({
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        ...(this.sessionId !== undefined ? { "mcp-session-id": this.sessionId } : {}),
-        ...this.headers,
-        ...(this.protocolVersion !== undefined && this.protocolVersion >= "2025-06-18"
-          ? { "mcp-protocol-version": this.protocolVersion }
-          : {}),
-      };
+      });
       const res = await fetch(this.url, { method: "POST", headers, body, signal: controller.signal });
 
       const sid = res.headers.get("mcp-session-id");
