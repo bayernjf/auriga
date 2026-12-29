@@ -1,4 +1,4 @@
-import type { JsonRpcId, McpRequest, McpResponse } from "./types.js";
+import type { JsonRpcId, McpNotification, McpNotificationHandler, McpRequest, McpResponse } from "./types.js";
 import { LEGACY_PROTOCOL_VERSION } from "./client.js";
 import type { McpTransport } from "./stdio.js";
 
@@ -85,6 +85,7 @@ export class SseMcpTransport implements McpTransport {
   private eventName = "";
   private eventId = "";
   private dataLines: string[] = [];
+  private notificationHandler?: McpNotificationHandler;
 
   constructor(url: string, headers: Record<string, string> = {}, options: SseMcpOptions = {}) {
     this.url = url;
@@ -98,6 +99,10 @@ export class SseMcpTransport implements McpTransport {
 
   setProtocolVersion(version: string): void {
     this.protocolVersion = version;
+  }
+
+  setNotificationHandler(handler: McpNotificationHandler): void {
+    this.notificationHandler = handler;
   }
 
   start(): Promise<void> {
@@ -344,6 +349,11 @@ export class SseMcpTransport implements McpTransport {
 
   private onIncoming(raw: unknown): void {
     if (typeof raw !== "object" || raw === null) return;
+    const candidate = raw as { method?: unknown; id?: unknown };
+    if (typeof candidate.method === "string" && (candidate.id === undefined || candidate.id === null)) {
+      this.notificationHandler?.(raw as McpNotification);
+      return;
+    }
     const msg = raw as Partial<McpResponse> & { id?: unknown };
     if (typeof msg.id !== "number" && typeof msg.id !== "string") return;
     if (!("result" in msg) && !("error" in msg)) return;

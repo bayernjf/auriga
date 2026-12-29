@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { JsonRpcId, McpIncoming, McpRequest } from "./types.js";
+import type { JsonRpcId, McpIncoming, McpNotification, McpNotificationHandler, McpRequest } from "./types.js";
 
 /**
  * Transport abstraction over which an McpClient speaks JSON-RPC. stdio is the
@@ -16,6 +16,8 @@ export interface McpTransport {
   readonly defaultProtocolVersion?: string;
   /** HTTP transports remember the negotiated revision for subsequent headers. */
   setProtocolVersion?(version: string): void;
+  /** Receive server-initiated notifications (messages without an id). */
+  setNotificationHandler?(handler: McpNotificationHandler): void;
 }
 
 /** Default per-request timeout, kept in line with the HTTP and SSE transports. */
@@ -53,6 +55,7 @@ export class StdioMcpTransport implements McpTransport {
   private exited = false;
   private failure?: Error;
   private closePromise?: Promise<void>;
+  private notificationHandler?: McpNotificationHandler;
 
   constructor(
     command: string,
@@ -64,6 +67,10 @@ export class StdioMcpTransport implements McpTransport {
     this.args = args;
     this.env = env;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_STDIO_TIMEOUT_MS;
+  }
+
+  setNotificationHandler(handler: McpNotificationHandler): void {
+    this.notificationHandler = handler;
   }
 
   start(): Promise<void> {
@@ -251,7 +258,10 @@ export class StdioMcpTransport implements McpTransport {
       } else {
         entry.resolve(msg.result);
       }
+      return;
     }
-    // Notifications are ignored in M1.
+    if (typeof (msg as Partial<McpNotification>).method === "string") {
+      this.notificationHandler?.(msg as McpNotification);
+    }
   }
 }

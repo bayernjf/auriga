@@ -305,6 +305,39 @@ export function mcpCompletionTools(client: McpClient, serverName: string, secret
   ];
 }
 
+export function mcpResourceSubscriptionTools(
+  client: McpClient,
+  serverName: string,
+  secrets: readonly string[] = [],
+): Tool[] {
+  const makeTool = (action: "subscribe" | "unsubscribe", description: string): Tool => ({
+    name: mcpToolName(serverName, `${action}_resource`),
+    description: `${serverName}: ${description}`,
+    inputSchema: {
+      type: "object",
+      properties: { uri: { type: "string", description: `Resource URI to ${action}.` } },
+      required: ["uri"],
+    },
+    dangerLevel: 0,
+    timeoutMs: 0,
+    async execute(input: unknown): Promise<ToolResult> {
+      const uri = (input as { uri?: unknown } | undefined)?.uri;
+      if (typeof uri !== "string" || uri.length === 0) {
+        return { ok: false, output: "", truncated: false, error: "uri must be a non-empty string" };
+      }
+      return runScrubbed(async () => {
+        if (action === "subscribe") await client.subscribeResource(uri);
+        else await client.unsubscribeResource(uri);
+        return `(${action === "subscribe" ? "subscribed" : "unsubscribed"} ${uri})`;
+      }, secrets);
+    },
+  });
+  return [
+    makeTool("subscribe", "subscribe to update notifications for a resource URI"),
+    makeTool("unsubscribe", "stop update notifications for a resource URI"),
+  ];
+}
+
 /** Register resource-discovery tools; returns how many were actually added. */
 export function registerMcpResources(
   host: PluginHost,
@@ -330,6 +363,22 @@ export function registerMcpPrompts(
 ): number {
   let registered = 0;
   for (const tool of mcpPromptTools(client, serverName, secrets)) {
+    if (host.hasTool?.(tool.name)) continue;
+    host.registerTool(tool);
+    registered += 1;
+  }
+  return registered;
+}
+
+/** Register resource subscription tools; returns how many were actually added. */
+export function registerMcpResourceSubscriptions(
+  host: PluginHost,
+  client: McpClient,
+  serverName: string,
+  secrets: readonly string[] = [],
+): number {
+  let registered = 0;
+  for (const tool of mcpResourceSubscriptionTools(client, serverName, secrets)) {
     if (host.hasTool?.(tool.name)) continue;
     host.registerTool(tool);
     registered += 1;

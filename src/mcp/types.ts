@@ -25,6 +25,8 @@ export interface McpNotification {
   params?: unknown;
 }
 
+export type McpNotificationHandler = (notification: McpNotification) => void;
+
 /** Inbound messages from the server: a response or a notification. */
 export type McpIncoming = McpResponse | McpNotification;
 

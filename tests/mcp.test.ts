@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { McpClient } from "../src/mcp/client.js";
 import { StdioMcpTransport } from "../src/mcp/stdio.js";
 import type { McpTransport } from "../src/mcp/stdio.js";
+import type { McpNotification } from "../src/mcp/types.js";
 import { mcpResultToToolResult, mcpToolToAurigaTool } from "../src/mcp/adapter.js";
 import { loadMcpServer } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
@@ -19,8 +20,12 @@ function makeClient(): McpClient {
 
 function makeFakeTransport(
   request: (method: string, params?: unknown) => unknown | Promise<unknown>,
-): McpTransport & { readonly calls: Array<{ method: string; params?: unknown }> } {
+): McpTransport & {
+  readonly calls: Array<{ method: string; params?: unknown }>;
+  emitNotification: (notification: McpNotification) => void;
+} {
   const calls: Array<{ method: string; params?: unknown }> = [];
+  let notificationHandler: ((notification: McpNotification) => void) | undefined;
   return {
     calls,
     async start() {},
@@ -30,6 +35,12 @@ function makeFakeTransport(
     },
     async notify() {},
     async close() {},
+    setNotificationHandler(handler) {
+      notificationHandler = handler;
+    },
+    emitNotification(notification) {
+      notificationHandler?.(notification);
+    },
   };
 }
 
@@ -413,6 +424,69 @@ describe("mcpToolToAurigaTool outputSchema validation", () => {
   });
 });
 
+describe("McpClient notifications and resource subscriptions", () => {
+  it("subscribes/unsubscribes resources and delivers and unregisters notifications", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "resources/subscribe" || method === "resources/unsubscribe") return {};
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const seen: McpNotification[] = [];
+    const off = client.onNotification((notification) => seen.push(notification));
+
+    await client.subscribeResource("file:///notes/readme");
+    await client.unsubscribeResource("file:///notes/readme");
+    transport.emitNotification({
+      jsonrpc: "2.0",
+      method: "notifications/resources/updated",
+      params: { uri: "file:///notes/readme" },
+    });
+    expect(transport.calls).toEqual([
+      { method: "resources/subscribe", params: { uri: "file:///notes/readme" } },
+      { method: "resources/unsubscribe", params: { uri: "file:///notes/readme" } },
+    ]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.method).toBe("notifications/resources/updated");
+
+    off();
+    transport.emitNotification({
+      jsonrpc: "2.0",
+      method: "notifications/resources/updated",
+      params: { uri: "file:///notes/readme" },
+    });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("isolates a throwing notification listener from the others", () => {
+    const transport = makeFakeTransport(() => undefined);
+    const client = new McpClient(transport);
+    const seen: string[] = [];
+    client.onNotification(() => {
+      throw new Error("listener failed");
+    });
+    client.onNotification((notification) => seen.push(notification.method));
+    transport.emitNotification({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    expect(seen).toEqual(["notifications/tools/list_changed"]);
+  });
+
+  it("delivers stdio server notifications through the client", async () => {
+    const transport = new StdioMcpTransport(command, [serverPath], { MCP_MOCK_NOTIFY_ON_CALL: "1" });
+    const client = new McpClient(transport);
+    try {
+      await client.connect();
+      const received = new Promise<McpNotification>((resolve) => {
+        client.onNotification(resolve);
+      });
+      await client.callTool("echo", { message: "hi" });
+      const notification = await received;
+      expect(notification.method).toBe("notifications/resources/updated");
+      expect(notification.params).toEqual({ uri: "file:///notes/readme" });
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 describe("McpClient completion", () => {
   it("requests prompt argument completions with context arguments", async () => {
     const transport = makeFakeTransport((method) => {
@@ -574,6 +648,48 @@ describe("loadMcpServer", () => {
     }
   });
 
+  it("registers resource subscription tools only with resources.subscribe", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_RESOURCE_SUBSCRIBE: "1" },
+    });
+    try {
+      // 2 tools + 3 resource tools + 2 subscription tools + 2 prompt tools.
+      expect(loaded.toolCount).toBe(9);
+      expect(registry.get("mcp__mock__subscribe_resource")).toBeDefined();
+      expect(registry.get("mcp__mock__unsubscribe_resource")).toBeDefined();
+
+      const executor = new DefaultToolExecutor(registry, 8000);
+      const subscribed = await executor.run(
+        {
+          id: "s1",
+          name: "mcp__mock__subscribe_resource",
+          arguments: { uri: "file:///notes/readme" },
+        },
+        { cwd: "/tmp" },
+      );
+      expect(subscribed.ok).toBe(true);
+      expect(subscribed.output).toBe("(subscribed file:///notes/readme)");
+
+      const unsubscribed = await executor.run(
+        {
+          id: "s2",
+          name: "mcp__mock__unsubscribe_resource",
+          arguments: { uri: "file:///notes/readme" },
+        },
+        { cwd: "/tmp" },
+      );
+      expect(unsubscribed.ok).toBe(true);
+      expect(unsubscribed.output).toBe("(unsubscribed file:///notes/readme)");
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
   it("registers and executes completion suggestions when the server advertises completions", async () => {
     const registry = new MapToolRegistry();
     const host = new MapPluginHost(registry);
@@ -674,6 +790,7 @@ describe("loadMcpServer", () => {
       expect(registry.get("mcp__mock__list_resource_templates")).toBeUndefined();
       expect(registry.get("mcp__mock__list_prompts")).toBeUndefined();
       expect(registry.get("mcp__mock__complete_argument")).toBeUndefined();
+      expect(registry.get("mcp__mock__subscribe_resource")).toBeUndefined();
     } finally {
       await loaded.client.close();
     }

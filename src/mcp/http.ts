@@ -1,4 +1,4 @@
-import type { JsonRpcId, McpIncoming, McpRequest, McpResponse } from "./types.js";
+import type { JsonRpcId, McpIncoming, McpNotification, McpNotificationHandler, McpRequest, McpResponse } from "./types.js";
 import type { McpTransport } from "./stdio.js";
 
 /**
@@ -35,6 +35,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private sessionId: string | undefined;
   private nextId = 1;
   private readonly activeControllers = new Set<AbortController>();
+  private notificationHandler?: McpNotificationHandler;
 
   constructor(url: string, headers: Record<string, string> = {}, options: StreamableHttpOptions = {}) {
     this.url = url;
@@ -56,6 +57,10 @@ export class StreamableHttpMcpTransport implements McpTransport {
 
   setProtocolVersion(version: string): void {
     this.protocolVersion = version;
+  }
+
+  setNotificationHandler(handler: McpNotificationHandler): void {
+    this.notificationHandler = handler;
   }
 
   async request(method: string, params?: unknown): Promise<unknown> {
@@ -153,6 +158,19 @@ export class StreamableHttpMcpTransport implements McpTransport {
 
       const contentType = res.headers.get("content-type") ?? "";
       const messages = contentType.includes("text/event-stream") ? parseSse(raw) : [parseJson(raw)];
+      for (const message of messages) {
+        const candidate = message as { method?: unknown; id?: unknown; params?: unknown };
+        if (
+          typeof candidate.method === "string" &&
+          (candidate.id === undefined || candidate.id === null)
+        ) {
+          this.notificationHandler?.({
+            jsonrpc: "2.0",
+            method: candidate.method,
+            ...(candidate.params !== undefined ? { params: candidate.params } : {}),
+          } satisfies McpNotification);
+        }
+      }
       const match = messages.find((m): m is McpResponse => "id" in m && m.id === expectId);
       if (!match) throw new Error(`MCP HTTP response missing a result for id ${String(expectId)}`);
       return match;
