@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format follows
   sends a best-effort `DELETE` with `Mcp-Session-Id` and negotiated protocol
   headers for stateful sessions, ignores 405/404/network errors, and stays
   idempotent.
+- MCP HTTP session expiry recovery (AU-133): a 404 response to a request
+  carrying `Mcp-Session-Id` now clears the stale session and protocol version,
+  re-runs `initialize` + `notifications/initialized`, and retries the original
+  request once; concurrent expirations share one reconnect, and a second
+  failure propagates without looping.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
