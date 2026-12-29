@@ -1,4 +1,14 @@
-import type { JsonRpcId, McpIncoming, McpNotification, McpNotificationHandler, McpRequest, McpResponse } from "./types.js";
+import type {
+  JsonRpcId,
+  McpIncoming,
+  McpNotification,
+  McpNotificationHandler,
+  McpRequest,
+  McpResponse,
+  McpServerRequest,
+  McpServerRequestHandler,
+} from "./types.js";
+import { respondToServerRequest } from "./respond.js";
 import type { McpTransport } from "./stdio.js";
 
 /**
@@ -39,6 +49,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private nextId = 1;
   private readonly activeControllers = new Set<AbortController>();
   private notificationHandler?: McpNotificationHandler;
+  private requestHandler?: McpServerRequestHandler;
   private notificationStarted = false;
   private notificationsUnsupported = false;
   private notificationGeneration = 0;
@@ -73,6 +84,10 @@ export class StreamableHttpMcpTransport implements McpTransport {
 
   setNotificationHandler(handler: McpNotificationHandler): void {
     this.notificationHandler = handler;
+  }
+
+  setRequestHandler(handler: McpServerRequestHandler): void {
+    this.requestHandler = handler;
   }
 
   /** Open the Streamable HTTP GET SSE stream after initialization. */
@@ -182,17 +197,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
       const contentType = res.headers.get("content-type") ?? "";
       const messages = contentType.includes("text/event-stream") ? parseSse(raw) : [parseJson(raw)];
       for (const message of messages) {
-        const candidate = message as { method?: unknown; id?: unknown; params?: unknown };
-        if (
-          typeof candidate.method === "string" &&
-          (candidate.id === undefined || candidate.id === null)
-        ) {
-          this.notificationHandler?.({
-            jsonrpc: "2.0",
-            method: candidate.method,
-            ...(candidate.params !== undefined ? { params: candidate.params } : {}),
-          } satisfies McpNotification);
-        }
+        this.handleIncomingMessage(message);
       }
       const match = messages.find((m): m is McpResponse => "id" in m && m.id === expectId);
       if (!match) throw new Error(`MCP HTTP response missing a result for id ${String(expectId)}`);
@@ -313,7 +318,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
       }
       const messages = Array.isArray(parsed) ? parsed : [parsed];
       for (const message of messages) {
-        this.handleNotificationMessage(message);
+        this.handleIncomingMessage(message);
       }
     };
 
@@ -362,13 +367,16 @@ export class StreamableHttpMcpTransport implements McpTransport {
     }
   }
 
-  private handleNotificationMessage(raw: unknown): void {
+  private handleIncomingMessage(raw: unknown): void {
     if (typeof raw !== "object" || raw === null) return;
     const message = raw as { method?: unknown; id?: unknown; params?: unknown };
-    if (
-      typeof message.method !== "string" ||
-      (message.id !== undefined && message.id !== null)
-    ) {
+    if (typeof message.method !== "string") return;
+    if (typeof message.id === "number" || typeof message.id === "string") {
+      this.handleServerRequest({
+        id: message.id,
+        method: message.method,
+        ...(message.params !== undefined ? { params: message.params } : {}),
+      });
       return;
     }
     this.notificationHandler?.({
@@ -376,6 +384,15 @@ export class StreamableHttpMcpTransport implements McpTransport {
       method: message.method,
       ...(message.params !== undefined ? { params: message.params } : {}),
     } satisfies McpNotification);
+  }
+
+  private handleServerRequest(request: McpServerRequest): void {
+    void respondToServerRequest(this.requestHandler, request).then((response) => {
+      if (this.closed) return;
+      void this.post(JSON.stringify(response), undefined).catch(() => {
+        // Best effort: a failed response POST must not break the SSE reader.
+      });
+    });
   }
 }
 

@@ -9,6 +9,8 @@ function send(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
+const SERVER_PING_ID = 777;
+
 const tools = [
   {
     name: "echo",
@@ -49,6 +51,8 @@ const prompts = [
   },
 ];
 
+let pendingPingToolCall = null;
+
 rl.on("line", (line) => {
   const text = line.trim();
   if (!text) return;
@@ -59,6 +63,19 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.id === undefined || msg.id === null) return; // notification
+
+  if (msg.method === undefined && msg.id === SERVER_PING_ID && pendingPingToolCall !== null) {
+    const text = msg.error
+      ? `ping-error:${msg.error.code}`
+      : `ping-result:${JSON.stringify(msg.result)}`;
+    send({
+      jsonrpc: "2.0",
+      id: pendingPingToolCall,
+      result: { content: [{ type: "text", text }] },
+    });
+    pendingPingToolCall = null;
+    return;
+  }
 
   switch (msg.method) {
     case "initialize": {
@@ -144,6 +161,11 @@ rl.on("line", (line) => {
       }
       const respond = () => {
         if (params.name === "echo") {
+          if (process.env.MCP_MOCK_SERVER_PING_ON_CALL === "1") {
+            pendingPingToolCall = msg.id;
+            send({ jsonrpc: "2.0", id: SERVER_PING_ID, method: "ping" });
+            return;
+          }
           const text = String(params.arguments?.message ?? "");
           if (process.env.MCP_MOCK_NOTIFY_ON_CALL === "1") {
             send({
