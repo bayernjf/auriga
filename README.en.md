@@ -26,19 +26,23 @@ long-term goal of an auditable self-improvement loop.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
-- Real evaluation status (2026-12-29): with `deepseek-v4.1-flash` via
-  model-hub, the full `evals/real` rerun is **6/6 PASS** (single sample,
-  sandbox + loopback + read isolation; 254 turns / 1,981,606ms /
-  11,229,609 tokens). `usage-gaps` passed all hidden tests at the 120-turn
-  cap (`reason=max_turns`); the other five cases completed normally. A
-  follow-up single-case rerun with its `maxTurns` raised to 160 completed
-  naturally (`reason=completed`) in 139 turns / 1,452,565ms / 10,830,034
-  tokens (see `docs/iteration/2026-12-29-usage-gaps-completion.md`). See
-  `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md` for the full
-  run. The previous AU-120 `agnes-3.0-flash` baseline was 4/6 PASS (182
-  turns / 806,371ms / 8,003,327 tokens), see
-  `docs/iteration/2026-12-27-au-120.md` and
-  `docs/iteration/2026-12-28-real-eval-goal-clarity.md`.
+- Real evaluation status (2026-12-30): with the current default `agnes-flash`
+  via model-hub (Agnes China endpoint, model `agnes-3.0-flash`), a full
+  `evals/real` run is **4/6 PASS** (single sample, sandbox + loopback + read
+  isolation; 180 turns / 775,430ms / 6,670,165 tokens). `credential-paths`,
+  `package-model-kit`, `usage-drain`, and `zip-bomb-bound` passed;
+  `usage-gaps` failed after 49 read-only turns without edits, and
+  `usage-swallow` failed the 5xx classification hidden test. See
+  `docs/iteration/2026-12-30-real-eval-agnes-flash.md`. The highest full
+  baseline remains the 2026-12-29 `deepseek-v4.1-flash` run at **6/6 PASS**
+  (single sample, sandbox + loopback + read isolation; 254 turns /
+  1,981,606ms / 11,229,609 tokens), with a follow-up `usage-gaps` single-case
+  rerun at `maxTurns=160` completing naturally in 139 turns / 1,452,565ms /
+  10,830,034 tokens. See
+  `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md` and
+  `docs/iteration/2026-12-29-usage-gaps-completion.md`. The earlier AU-120
+  `agnes-3.0-flash` baseline was 4/6 PASS (182 turns / 806,371ms /
+  8,003,327 tokens), see `docs/iteration/2026-12-27-au-120.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is
