@@ -32,6 +32,15 @@ const resources = [
   { uri: "file:///notes/readme", name: "readme", description: "project readme" },
 ];
 
+const resourceTemplates = [
+  {
+    uriTemplate: "file:///notes/{name}",
+    name: "note",
+    description: "read a note by name",
+    mimeType: "text/plain",
+  },
+];
+
 const prompts = [
   {
     name: "summarize",
@@ -67,6 +76,9 @@ rl.on("line", (line) => {
     }
     case "resources/list":
       send({ jsonrpc: "2.0", id: msg.id, result: { resources } });
+      break;
+    case "resources/templates/list":
+      send({ jsonrpc: "2.0", id: msg.id, result: { resourceTemplates } });
       break;
     case "resources/read": {
       const uri = String(msg.params?.uri ?? "");

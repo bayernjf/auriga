@@ -8,6 +8,7 @@ import { MapToolRegistry } from "../src/tools/registry.js";
 import { MapPluginHost } from "../src/plugin/host.js";
 
 interface RequestSeen {
+  method: string;
   headers: Record<string, string | string[] | undefined>;
   body: unknown;
 }
@@ -26,6 +27,7 @@ async function startServer(opts: {
   omitProtocolVersion?: boolean;
   omitCapabilities?: boolean;
   failStatus?: number;
+  deleteStatus?: number;
 } = {}): Promise<ServerHandle> {
   const seen: RequestSeen[] = [];
   const server: Server = createServer((req, res) => {
@@ -33,8 +35,22 @@ async function startServer(opts: {
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
+      if (req.method === "DELETE") {
+        seen.push({
+          method: "DELETE",
+          headers: req.headers as Record<string, string | string[] | undefined>,
+          body: undefined,
+        });
+        res.writeHead(opts.deleteStatus ?? 204);
+        res.end();
+        return;
+      }
       const message = body ? (JSON.parse(body) as { id?: number | null; method?: string; params?: unknown }) : {};
-      seen.push({ headers: req.headers as Record<string, string | string[] | undefined>, body: message });
+      seen.push({
+        method: req.method ?? "",
+        headers: req.headers as Record<string, string | string[] | undefined>,
+        body: message,
+      });
 
       const reply = (id: number, result: unknown): void => {
         const payload = { jsonrpc: "2.0", id, result };
@@ -220,6 +236,36 @@ describe("StreamableHttpMcpTransport", () => {
     }
   });
 
+  it("terminates a stateful session with DELETE on close", async () => {
+    handle = await startServer({ sessionId: "sess-del", protocolVersion: "2025-06-18" });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    await client.connect();
+    await client.close();
+    const deletes = handle.seen.filter((entry) => entry.method === "DELETE");
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.headers["mcp-session-id"]).toBe("sess-del");
+    expect(deletes[0]?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+    // Closing again is idempotent and does not repeat the DELETE.
+    await client.close();
+    expect(handle.seen.filter((entry) => entry.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("does not send DELETE when the server did not issue a session id", async () => {
+    handle = await startServer();
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    await client.connect();
+    await client.close();
+    expect(handle.seen.filter((entry) => entry.method === "DELETE")).toHaveLength(0);
+  });
+
+  it("ignores a server that rejects session termination with 405", async () => {
+    handle = await startServer({ sessionId: "sess-405", deleteStatus: 405 });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    await client.connect();
+    await expect(client.close()).resolves.toBeUndefined();
+    expect(handle.seen.filter((entry) => entry.method === "DELETE")).toHaveLength(1);
+  });
+
   it("does not send MCP-Protocol-Version to a 2024-11-05 server", async () => {
     handle = await startServer();
     const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
@@ -263,9 +309,10 @@ describe("loadMcpServer over Streamable HTTP", () => {
     const loaded = await loadMcpServer(host, { name: "web", url: handle.url });
     try {
       expect(loaded.serverInfo.name).toBe("web");
-      expect(loaded.toolCount).toBe(5); // 1 tool + 2 resource tools + 2 prompt tools
+      expect(loaded.toolCount).toBe(6); // 1 tool + 3 resource tools + 2 prompt tools
       expect(registry.get("mcp__web__echo")).toBeDefined();
       expect(registry.get("mcp__web__list_resources")).toBeDefined();
+      expect(registry.get("mcp__web__list_resource_templates")).toBeDefined();
       expect(registry.get("mcp__web__get_prompt")).toBeDefined();
     } finally {
       await loaded.client.close();

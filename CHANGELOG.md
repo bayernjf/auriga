@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
   `McpCallToolResult.structuredContent` are typed, and tool results without
   text content expose the serialized structured JSON (including `isError`
   results). Schema validation of `outputSchema` is not implemented yet.
+- MCP resource templates (AU-130): support paginated
+  `resources/templates/list` in the client and expose
+  `mcp__<server>__list_resource_templates` when a server advertises resources.
+- MCP HTTP session cleanup (AU-131): `StreamableHttpMcpTransport.close()`
+  sends a best-effort `DELETE` with `Mcp-Session-Id` and negotiated protocol
+  headers for stateful sessions, ignores 405/404/network errors, and stays
+  idempotent.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.

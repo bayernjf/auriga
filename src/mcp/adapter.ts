@@ -8,6 +8,7 @@ import type {
   McpPromptMessage,
   McpResource,
   McpResourceContent,
+  McpResourceTemplate,
   McpTool,
 } from "./types.js";
 
@@ -116,6 +117,16 @@ export function mcpResourceTools(client: McpClient, serverName: string, secrets:
       timeoutMs: 0,
       async execute(): Promise<ToolResult> {
         return runScrubbed(async () => formatResourceList(await client.listResources()), secrets);
+      },
+    },
+    {
+      name: mcpToolName(serverName, "list_resource_templates"),
+      description: `${serverName}: list the parameterized resource templates this MCP server exposes`,
+      inputSchema: { type: "object", properties: {} },
+      dangerLevel: 0,
+      timeoutMs: 0,
+      async execute(): Promise<ToolResult> {
+        return runScrubbed(async () => formatResourceTemplateList(await client.listResourceTemplates()), secrets);
       },
     },
     {
@@ -229,6 +240,13 @@ function formatResourceList(resources: McpResource[]): string {
   if (resources.length === 0) return "(no resources)";
   return resources
     .map((r) => `${r.uri}\t${r.name}${r.description ? `\t${r.description}` : ""}`)
+    .join("\n");
+}
+
+function formatResourceTemplateList(templates: McpResourceTemplate[]): string {
+  if (templates.length === 0) return "(no resource templates)";
+  return templates
+    .map((t) => `${t.uriTemplate}\t${t.name}${t.description ? `\t${t.description}` : ""}`)
     .join("\n");
 }
 
