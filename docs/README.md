@@ -108,6 +108,7 @@
 | [`iteration/2026-12-29-au-134.md`](iteration/2026-12-29-au-134.md) | AU-134 MCP completion/complete：客户端参数补全 API、completions 能力门控与 `complete_argument` 只读工具 |
 | [`iteration/2026-12-29-au-135.md`](iteration/2026-12-29-au-135.md) | AU-135 MCP 通知分发与资源订阅：stdio/SSE/HTTP 内嵌通知、`onNotification()`、`subscribe_resource`/`unsubscribe_resource` 工具 |
 | [`iteration/2026-12-29-au-136.md`](iteration/2026-12-29-au-136.md) | AU-136 Streamable HTTP GET SSE 监听流：初始化后自动建立 GET SSE、通知分发、`Last-Event-ID` 重连与 404 会话重建 |
+| [`iteration/2026-12-29-au-137.md`](iteration/2026-12-29-au-137.md) | AU-137 MCP 服务端发起请求与 ping：transport 识别请求并回传 response、内置 ping 自动应答、自定义 handler 与 `McpClient.ping()` |
 | [`iteration/2026-12-28-real-eval-au121-recheck.md`](iteration/2026-12-28-real-eval-au121-recheck.md) | 2026-12-28 real eval 单例复跑：credential-paths / usage-gaps 结果、失败原因与后续 |
 | [`iteration/2026-12-29-usage-gaps-completion.md`](iteration/2026-12-29-usage-gaps-completion.md) | 2026-12-29 usage-gaps 自然完成复验：maxTurns 160，139 turns / 1,452,565ms / 10,830,034 tokens，reason=completed |
 | [`iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`](iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md) | 2026-12-29 model-hub 接入 deepseek-v4.1-flash 与 real eval 六例新基线（6/6 PASS，254 turns / 11,229,609 tokens） |
@@ -121,7 +122,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 89 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 90 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
