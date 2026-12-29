@@ -72,6 +72,31 @@ describe("parseMcpConfig", () => {
     ]);
   });
 
+  it("reads per-server timeoutMs for stdio and HTTP/SSE", () => {
+    const entries = parseMcpConfig(
+      JSON.stringify({
+        mcpServers: {
+          fs: { command: "/path/to/server", timeoutMs: 5000 },
+          web: { type: "http", url: "https://example.com/mcp", timeoutMs: 12000 },
+          legacy: { type: "sse", url: "https://example.com/sse", timeoutMs: 9000 },
+        },
+      }),
+    );
+    expect(entries).toEqual([
+      { name: "fs", command: "/path/to/server", args: [], timeoutMs: 5000 },
+      { name: "web", url: "https://example.com/mcp", timeoutMs: 12000 },
+      { name: "legacy", url: "https://example.com/sse", transport: "sse", timeoutMs: 9000 },
+    ]);
+  });
+
+  it("refuses an invalid timeoutMs", () => {
+    for (const timeoutMs of [0, -1, 1.5, "1000", null]) {
+      expect(() =>
+        parseMcpConfig(JSON.stringify({ mcpServers: { fs: { command: "s", timeoutMs } } })),
+      ).toThrow(/invalid "timeoutMs"/);
+    }
+  });
+
   it("refuses an unsupported transport type", () => {
     expect(() =>
       parseMcpConfig(JSON.stringify({ mcpServers: { fs: { type: "websocket", url: "https://x" } } })),

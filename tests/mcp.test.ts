@@ -50,6 +50,64 @@ describe("McpClient over stdio", () => {
     }
   });
 
+  it("times out a hung request, ignores the late response, and stays usable", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(
+        command,
+        [serverPath],
+        { MCP_MOCK_CALL_DELAY_MS: "700", MCP_MOCK_DELAY_TOOL: "echo" },
+        { timeoutMs: 300 },
+      ),
+    );
+    try {
+      await client.connect();
+      await expect(client.callTool("echo", { message: "slow" })).rejects.toThrow(
+        /MCP stdio request "tools\/call" timed out after 300ms/,
+      );
+      // Let the late response arrive; it must be ignored without breaking the
+      // transport for subsequent calls.
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      const add = await client.callTool("add", { a: 2, b: 3 });
+      expect(add.content[0]?.text).toBe("5");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rejects the pending request when the server exits mid-call", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(command, [serverPath], { MCP_MOCK_EXIT_ON_CALL: "1" }, { timeoutMs: 5000 }),
+    );
+    try {
+      await client.connect();
+      await expect(client.callTool("echo", { message: "x" })).rejects.toThrow(
+        /MCP stdio server exited \(code 0\)/,
+      );
+      // Once the child is gone, new requests fail fast instead of hanging.
+      await expect(client.callTool("echo", { message: "x" })).rejects.toThrow(
+        /MCP stdio server exited \(code 0\)/,
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rejects pending requests when the client closes", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(command, [serverPath], { MCP_MOCK_CALL_DELAY_MS: "300" }, { timeoutMs: 5000 }),
+    );
+    try {
+      await client.connect();
+      const pending = client.callTool("echo", { message: "x" });
+      const expectation = expect(pending).rejects.toThrow(/MCP stdio transport closed/);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await client.close();
+      await expectation;
+    } finally {
+      await client.close();
+    }
+  });
+
   it("refuses a server that negotiates an unsupported protocol version", async () => {
     const client = new McpClient(
       new StdioMcpTransport(command, [serverPath], { MCP_MOCK_PROTOCOL_VERSION: "2099-01-01" }),
@@ -251,6 +309,29 @@ describe("loadMcpServer", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure?.message).toMatch(/ENOENT/);
     expect(failure?.message).not.toContain("super-secret-value");
+  });
+
+  it("honors a per-server timeoutMs through loadMcpServer", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_CALL_DELAY_MS: "700", MCP_MOCK_DELAY_TOOL: "echo" },
+      timeoutMs: 300,
+    });
+    try {
+      const executor = new DefaultToolExecutor(registry, 8000);
+      const result = await executor.run(
+        { id: "1", name: "mcp__mock__echo", arguments: { message: "x" } },
+        { cwd: "/tmp" },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/timed out after 300ms/);
+    } finally {
+      await loaded.client.close();
+    }
   });
 
   it("rejects a server name that is not a plain identifier", async () => {

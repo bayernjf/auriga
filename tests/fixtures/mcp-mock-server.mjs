@@ -97,19 +97,32 @@ rl.on("line", (line) => {
       break;
     case "tools/call": {
       const params = msg.params ?? {};
-      if (params.name === "echo") {
-        const text = String(params.arguments?.message ?? "");
-        send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
-      } else if (params.name === "add") {
-        const a = Number(params.arguments?.a ?? 0);
-        const b = Number(params.arguments?.b ?? 0);
-        send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a + b) }] } });
+      if (process.env.MCP_MOCK_EXIT_ON_CALL === "1") {
+        // Simulates a server crashing mid-request (pending request must fail, not hang).
+        process.exit(0);
+      }
+      const respond = () => {
+        if (params.name === "echo") {
+          const text = String(params.arguments?.message ?? "");
+          send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
+        } else if (params.name === "add") {
+          const a = Number(params.arguments?.a ?? 0);
+          const b = Number(params.arguments?.b ?? 0);
+          send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a + b) }] } });
+        } else {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: `unknown tool: ${params.name}` }], isError: true },
+          });
+        }
+      };
+      const delayMs = Number(process.env.MCP_MOCK_CALL_DELAY_MS ?? 0);
+      const delayTool = process.env.MCP_MOCK_DELAY_TOOL;
+      if (delayMs > 0 && (delayTool === undefined || delayTool === params.name)) {
+        setTimeout(respond, delayMs);
       } else {
-        send({
-          jsonrpc: "2.0",
-          id: msg.id,
-          result: { content: [{ type: "text", text: `unknown tool: ${params.name}` }], isError: true },
-        });
+        respond();
       }
       break;
     }

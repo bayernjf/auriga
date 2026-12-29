@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP stdio request timeout and lifecycle cleanup (AU-126): stdio requests now
+  default to a 30-second timeout (`StdioMcpOptions.timeoutMs`), late responses
+  are ignored after a timeout, and pending requests are rejected when the child
+  exits, errors, or the transport is closed instead of hanging forever.
+  `--mcp-config` accepts a positive integer `timeoutMs` per server (stdio,
+  Streamable HTTP and legacy SSE) to override the default.
 - MCP SSE reconnect polish (AU-125): honor the server SSE `retry:` field as
   the reconnect backoff base, apply bounded random jitter (±20% by default)
   to reconnect delays, and queue `notify()` calls issued during reconnect

@@ -97,6 +97,7 @@
 | [`iteration/2026-12-28-au-123.md`](iteration/2026-12-28-au-123.md) | AU-123 hooks 生命周期修正：Stop block 重入与 stop_hook_active、ACP SessionStart 只触发一次、HTTP/SSE mcpCapabilities 声明 |
 | [`iteration/2026-12-28-au-124.md`](iteration/2026-12-28-au-124.md) | AU-124 MCP SSE 断线重连与 ACP transcript_path：Last-Event-ID 续传、指数退避、重连队列与 ACP hooks 会话路径绑定 |
 | [`iteration/2026-12-28-au-125.md`](iteration/2026-12-28-au-125.md) | AU-125 MCP SSE 重连收尾：notify 排队、服务端 retry 字段、退避随机抖动与测试 |
+| [`iteration/2026-12-29-au-126.md`](iteration/2026-12-29-au-126.md) | AU-126 MCP stdio 请求超时与子进程退出清理：30 秒默认超时、pending 拒绝、迟到响应忽略与 `--mcp-config` `timeoutMs` |
 | [`iteration/2026-12-28-real-eval-au121-recheck.md`](iteration/2026-12-28-real-eval-au121-recheck.md) | 2026-12-28 real eval 单例复跑：credential-paths / usage-gaps 结果、失败原因与后续 |
 | [`iteration/2026-12-29-usage-gaps-completion.md`](iteration/2026-12-29-usage-gaps-completion.md) | 2026-12-29 usage-gaps 自然完成复验：maxTurns 160，139 turns / 1,452,565ms / 10,830,034 tokens，reason=completed |
 | [`iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`](iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md) | 2026-12-29 model-hub 接入 deepseek-v4.1-flash 与 real eval 六例新基线（6/6 PASS，254 turns / 11,229,609 tokens） |
@@ -110,7 +111,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 78 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 79 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
