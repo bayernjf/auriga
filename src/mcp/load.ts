@@ -88,7 +88,33 @@ export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Prom
   try {
     const init = await client.connect();
     const tools = await client.listTools();
-    let toolCount = registerMcpTools(host, tools, client, spec.name, secrets);
+    const ownedToolNames = new Set<string>();
+    let toolCount = registerMcpTools(host, tools, client, spec.name, secrets, ownedToolNames);
+    let refreshInFlight = false;
+    let refreshQueued = false;
+    client.onNotification((notification) => {
+      if (notification.method !== "notifications/tools/list_changed") return;
+      if (refreshInFlight) {
+        refreshQueued = true;
+        return;
+      }
+      refreshInFlight = true;
+      void (async () => {
+        try {
+          do {
+            refreshQueued = false;
+            try {
+              const refreshed = await client.listTools();
+              registerMcpTools(host, refreshed, client, spec.name, secrets, ownedToolNames);
+            } catch {
+              // Keep the last good tool set if a refresh list call fails.
+            }
+          } while (refreshQueued);
+        } finally {
+          refreshInFlight = false;
+        }
+      })();
+    });
     // Resources and prompts are only surfaced when the server advertises the
     // matching capability, so an unsupported method never becomes a tool the
     // model could call into a protocol error.

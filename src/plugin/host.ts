@@ -15,6 +15,10 @@ export class MapPluginHost implements PluginHost {
     this.registry.register(tool);
   }
 
+  unregisterTool(name: string): boolean {
+    return this.registry.unregister?.(name) ?? false;
+  }
+
   registerHook(hook: Hook): void {
     this.hookList.push(hook);
   }

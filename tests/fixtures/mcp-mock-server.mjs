@@ -11,7 +11,7 @@ function send(obj) {
 
 const SERVER_PING_ID = 777;
 
-const tools = [
+let tools = [
   {
     name: "echo",
     description: "echo the message back",
@@ -29,6 +29,14 @@ const tools = [
     },
   },
 ];
+
+if (process.env.MCP_MOCK_DYNAMIC_TOOLS === "1") {
+  tools.push({
+    name: "mutate_tools",
+    description: "swap the tool list and notify",
+    inputSchema: { type: "object", properties: {} },
+  });
+}
 
 const resources = [
   { uri: "file:///notes/readme", name: "readme", description: "project readme" },
@@ -160,7 +168,29 @@ rl.on("line", (line) => {
         process.exit(0);
       }
       const respond = () => {
-        if (params.name === "echo") {
+        if (params.name === "mutate_tools") {
+          tools = tools
+            .filter((tool) => tool.name !== "add" && tool.name !== "mutate_tools")
+            .map((tool) =>
+              tool.name === "echo"
+                ? { ...tool, description: "echo the message back (v2)" }
+                : tool,
+            );
+          tools.push({
+            name: "multiply",
+            description: "multiply two numbers",
+            inputSchema: {
+              type: "object",
+              properties: { a: { type: "number" }, b: { type: "number" } },
+            },
+          });
+          send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "mutated" }] } });
+          send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+        } else if (params.name === "multiply") {
+          const a = Number(params.arguments?.a ?? 0);
+          const b = Number(params.arguments?.b ?? 0);
+          send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a * b) }] } });
+        } else if (params.name === "echo") {
           if (process.env.MCP_MOCK_SERVER_PING_ON_CALL === "1") {
             pendingPingToolCall = msg.id;
             send({ jsonrpc: "2.0", id: SERVER_PING_ID, method: "ping" });
