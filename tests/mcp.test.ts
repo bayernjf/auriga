@@ -55,18 +55,18 @@ describe("McpClient over stdio", () => {
       new StdioMcpTransport(
         command,
         [serverPath],
-        { MCP_MOCK_CALL_DELAY_MS: "250", MCP_MOCK_DELAY_TOOL: "echo" },
-        { timeoutMs: 40 },
+        { MCP_MOCK_CALL_DELAY_MS: "700", MCP_MOCK_DELAY_TOOL: "echo" },
+        { timeoutMs: 300 },
       ),
     );
     try {
       await client.connect();
       await expect(client.callTool("echo", { message: "slow" })).rejects.toThrow(
-        /MCP stdio request "tools\/call" timed out after 40ms/,
+        /MCP stdio request "tools\/call" timed out after 300ms/,
       );
       // Let the late response arrive; it must be ignored without breaking the
       // transport for subsequent calls.
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 800));
       const add = await client.callTool("add", { a: 2, b: 3 });
       expect(add.content[0]?.text).toBe("5");
     } finally {
@@ -318,8 +318,8 @@ describe("loadMcpServer", () => {
       name: "mock",
       command,
       args: [serverPath],
-      env: { MCP_MOCK_CALL_DELAY_MS: "200", MCP_MOCK_DELAY_TOOL: "echo" },
-      timeoutMs: 40,
+      env: { MCP_MOCK_CALL_DELAY_MS: "700", MCP_MOCK_DELAY_TOOL: "echo" },
+      timeoutMs: 300,
     });
     try {
       const executor = new DefaultToolExecutor(registry, 8000);
@@ -328,7 +328,7 @@ describe("loadMcpServer", () => {
         { cwd: "/tmp" },
       );
       expect(result.ok).toBe(false);
-      expect(result.error).toMatch(/timed out after 40ms/);
+      expect(result.error).toMatch(/timed out after 300ms/);
     } finally {
       await loaded.client.close();
     }
