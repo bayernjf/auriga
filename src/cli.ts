@@ -20,7 +20,7 @@ import { usageDimensionsFromEnv } from "./model/usage-dimensions.js";
 import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
 import type { McpServerEntry } from "./mcp/config.js";
-import { closeMcpServers, connectMcpServers } from "./mcp/load.js";
+import { closeMcpServers, connectMcpServers, mcpRootsForCwd } from "./mcp/load.js";
 import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
@@ -2149,7 +2149,11 @@ async function main(): Promise<void> {
   const { config } = runtime;
   // MCP tools join the session's own registry, so a tool call reaches them the
   // same way it reaches a built-in.
-  const mcpClients = await connectMcpServers(new MapPluginHost(runtime.registry), mcpEntries);
+  const mcpClients = await connectMcpServers(
+    new MapPluginHost(runtime.registry),
+    mcpEntries,
+    mcpRootsForCwd(workspaceCwd),
+  );
   try {
     const deps: LoopDeps = {
       assembler: runtime.assembler,

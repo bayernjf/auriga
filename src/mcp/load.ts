@@ -1,3 +1,5 @@
+import { basename, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { PluginHost } from "../plugin/types.js";
 import { McpClient } from "./client.js";
 import { StdioMcpTransport, type McpTransport } from "./stdio.js";
@@ -12,7 +14,7 @@ import {
 } from "./adapter.js";
 import { assertMcpServerName, McpConfigError } from "./config.js";
 import { redactSecrets } from "./redact.js";
-import type { McpServerInfo } from "./types.js";
+import type { McpRoot, McpServerInfo } from "./types.js";
 
 /** One stdio MCP server: the command is an executable, never a shell line. */
 export interface McpStdioSpec {
@@ -23,6 +25,8 @@ export interface McpStdioSpec {
   env?: Record<string, string>;
   /** Per-request timeout in milliseconds (default 30s). */
   timeoutMs?: number;
+  /** Filesystem roots advertised to this server through MCP `roots/list`. */
+  roots?: McpRoot[];
 }
 
 /** One HTTP-based MCP server: Streamable HTTP (default) or legacy SSE. */
@@ -35,6 +39,8 @@ export interface McpHttpSpec {
   transport?: "http" | "sse";
   /** Per-request timeout in milliseconds (default 30s). */
   timeoutMs?: number;
+  /** Filesystem roots advertised to this server through MCP `roots/list`. */
+  roots?: McpRoot[];
 }
 
 export type McpServerSpec = McpStdioSpec | McpHttpSpec;
@@ -84,7 +90,10 @@ function makeTransport(spec: McpServerSpec): McpTransport {
 export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Promise<LoadedMcpServer> {
   assertMcpServerName(spec.name);
   const secrets = specSecrets(spec);
-  const client = new McpClient(makeTransport(spec));
+  const client = new McpClient(
+    makeTransport(spec),
+    spec.roots !== undefined ? { roots: spec.roots } : {},
+  );
   try {
     const init = await client.connect();
     const tools = await client.listTools();
@@ -148,16 +157,27 @@ export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Prom
 export async function connectMcpServers(
   host: PluginHost,
   specs: readonly McpServerSpec[],
+  defaultRoots?: readonly McpRoot[],
 ): Promise<McpClient[]> {
   const clients: McpClient[] = [];
   for (const spec of specs) {
     try {
-      clients.push((await loadMcpServer(host, spec)).client);
+      const effectiveSpec =
+        spec.roots === undefined && defaultRoots !== undefined
+          ? { ...spec, roots: [...defaultRoots] }
+          : spec;
+      clients.push((await loadMcpServer(host, effectiveSpec)).client);
     } catch (err) {
       process.stderr.write(`[mcp] ${spec.name} failed to start: ${err instanceof Error ? err.message : String(err)}\n`);
     }
   }
   return clients;
+}
+
+/** A single file root for the session's working directory. */
+export function mcpRootsForCwd(cwd: string): McpRoot[] {
+  const absolute = resolve(cwd);
+  return [{ uri: pathToFileURL(absolute).href, name: basename(absolute) || absolute }];
 }
 
 /** Close the children a session started; one that is already gone is not an error. */

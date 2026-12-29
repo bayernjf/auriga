@@ -6,12 +6,13 @@ import { StdioMcpTransport } from "../src/mcp/stdio.js";
 import type { McpTransport } from "../src/mcp/stdio.js";
 import type {
   McpNotification,
+  McpRoot,
   McpServerRequest,
   McpServerRequestHandler,
   McpServerResponse,
 } from "../src/mcp/types.js";
 import { mcpResultToToolResult, mcpToolToAurigaTool } from "../src/mcp/adapter.js";
-import { loadMcpServer } from "../src/mcp/load.js";
+import { loadMcpServer, mcpRootsForCwd } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import { MapPluginHost } from "../src/plugin/host.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
@@ -549,6 +550,28 @@ describe("McpClient ping and server-initiated requests", () => {
     await expect(transport.emitServerRequest({ id: 4, method: "ping" })).resolves.toEqual({ result: {} });
   });
 
+  it("advertises configured roots and answers roots/list", async () => {
+    const roots: McpRoot[] = [{ uri: "file:///workspace", name: "workspace" }];
+    const transport = makeFakeTransport((method) => {
+      if (method === "initialize") {
+        return {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          serverInfo: { name: "mock", version: "1.0.0" },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport, { roots });
+    await client.connect();
+    expect((transport.calls[0]?.params as { capabilities?: unknown }).capabilities).toEqual({
+      roots: {},
+    });
+    await expect(transport.emitServerRequest({ id: 1, method: "roots/list" })).resolves.toEqual({
+      result: { roots },
+    });
+  });
+
   it("answers server-initiated ping requests over stdio", async () => {
     const transport = new StdioMcpTransport(command, [serverPath], { MCP_MOCK_SERVER_PING_ON_CALL: "1" });
     const client = new McpClient(transport);
@@ -718,6 +741,31 @@ describe("loadMcpServer", () => {
     } finally {
       await loaded.client.close();
     }
+  });
+
+  it("passes configured roots to an MCP server over stdio", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const roots: McpRoot[] = [{ uri: "file:///workspace", name: "workspace" }];
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_ROOTS_ON_CALL: "1" },
+      roots,
+    });
+    try {
+      const result = await loaded.client.callTool("echo", { message: "x" });
+      expect(result.content[0]?.text).toBe(`roots-result:${JSON.stringify(roots)}`);
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("builds a file URI root for a working directory", () => {
+    expect(mcpRootsForCwd("/workspace/demo")).toEqual([
+      { uri: "file:///workspace/demo", name: "demo" },
+    ]);
   });
 
   it("registers resource and prompt tools that reach the same executor", async () => {

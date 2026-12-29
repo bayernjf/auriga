@@ -10,6 +10,7 @@ function send(obj) {
 }
 
 const SERVER_PING_ID = 777;
+const SERVER_ROOTS_ID = 888;
 
 let tools = [
   {
@@ -60,6 +61,7 @@ const prompts = [
 ];
 
 let pendingPingToolCall = null;
+let pendingRootsToolCall = null;
 
 rl.on("line", (line) => {
   const text = line.trim();
@@ -71,6 +73,19 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.id === undefined || msg.id === null) return; // notification
+
+  if (msg.method === undefined && msg.id === SERVER_ROOTS_ID && pendingRootsToolCall !== null) {
+    const text = msg.error
+      ? `roots-error:${msg.error.code}`
+      : `roots-result:${JSON.stringify(msg.result?.roots)}`;
+    send({
+      jsonrpc: "2.0",
+      id: pendingRootsToolCall,
+      result: { content: [{ type: "text", text }] },
+    });
+    pendingRootsToolCall = null;
+    return;
+  }
 
   if (msg.method === undefined && msg.id === SERVER_PING_ID && pendingPingToolCall !== null) {
     const text = msg.error
@@ -191,6 +206,11 @@ rl.on("line", (line) => {
           const b = Number(params.arguments?.b ?? 0);
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a * b) }] } });
         } else if (params.name === "echo") {
+          if (process.env.MCP_MOCK_ROOTS_ON_CALL === "1") {
+            pendingRootsToolCall = msg.id;
+            send({ jsonrpc: "2.0", id: SERVER_ROOTS_ID, method: "roots/list" });
+            return;
+          }
           if (process.env.MCP_MOCK_SERVER_PING_ON_CALL === "1") {
             pendingPingToolCall = msg.id;
             send({ jsonrpc: "2.0", id: SERVER_PING_ID, method: "ping" });
