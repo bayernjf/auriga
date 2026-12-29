@@ -31,6 +31,9 @@ export const SUPPORTED_PROTOCOL_VERSIONS = new Set([
   PROTOCOL_VERSION,
 ]);
 
+/** Safety cap against a server that never stops returning a next cursor. */
+const MAX_LIST_PAGES = 1000;
+
 export interface McpClientOptions {
   /** Version sent in `initialize`; defaults to PROTOCOL_VERSION. */
   preferredProtocolVersion?: string;
@@ -110,10 +113,7 @@ export class McpClient {
   }
 
   async listTools(): Promise<McpTool[]> {
-    const result = await this.transport.request("tools/list");
-    const tools = (result as { tools?: McpTool[] } | undefined)?.tools;
-    if (!Array.isArray(tools)) throw new Error("MCP tools/list response missing tools array");
-    return tools;
+    return this.requestList<McpTool>("tools/list", "tools");
   }
 
   async callTool(name: string, args: unknown): Promise<McpCallToolResult> {
@@ -122,10 +122,7 @@ export class McpClient {
   }
 
   async listResources(): Promise<McpResource[]> {
-    const result = await this.transport.request("resources/list");
-    const resources = (result as { resources?: McpResource[] } | undefined)?.resources;
-    if (!Array.isArray(resources)) throw new Error("MCP resources/list response missing resources array");
-    return resources;
+    return this.requestList<McpResource>("resources/list", "resources");
   }
 
   async readResource(uri: string): Promise<McpResourceContent[]> {
@@ -136,10 +133,38 @@ export class McpClient {
   }
 
   async listPrompts(): Promise<McpPrompt[]> {
-    const result = await this.transport.request("prompts/list");
-    const prompts = (result as { prompts?: McpPrompt[] } | undefined)?.prompts;
-    if (!Array.isArray(prompts)) throw new Error("MCP prompts/list response missing prompts array");
-    return prompts;
+    return this.requestList<McpPrompt>("prompts/list", "prompts");
+  }
+
+  /**
+   * Follow `nextCursor` until the server reports the last page. MCP list
+   * endpoints are paginated, and silently keeping only the first page would
+   * make tools/resources/prompts disappear on larger servers.
+   */
+  private async requestList<T>(method: string, key: string): Promise<T[]> {
+    const items: T[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const result = await this.transport.request(
+        method,
+        cursor === undefined ? undefined : { cursor },
+      );
+      const batch = (result as Record<string, unknown> | undefined)?.[key];
+      if (!Array.isArray(batch)) throw new Error(`MCP ${method} response missing ${key} array`);
+      items.push(...(batch as T[]));
+      const next = (result as { nextCursor?: unknown } | undefined)?.nextCursor;
+      if (next === undefined || next === null) return items;
+      if (typeof next !== "string" || next.length === 0) {
+        throw new Error(`MCP ${method} response has invalid nextCursor`);
+      }
+      if (seenCursors.has(next)) {
+        throw new Error(`MCP ${method} pagination repeated cursor "${next}"`);
+      }
+      seenCursors.add(next);
+      cursor = next;
+    }
+    throw new Error(`MCP ${method} pagination exceeded ${MAX_LIST_PAGES} pages`);
   }
 
   async getPrompt(name: string, args?: unknown): Promise<McpGetPromptResult> {
