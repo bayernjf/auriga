@@ -119,7 +119,7 @@
 | [`iteration/2026-12-28-real-eval-goal-clarity.md`](iteration/2026-12-28-real-eval-goal-clarity.md) | 2026-12-28 real eval goal 澄清与 PR #60 合并收口：credential-paths PASS、usage-gaps 120 轮复验与 timeout |
 | [`iteration/2026-12-28-release-v0.9.0.md`](iteration/2026-12-28-release-v0.9.0.md) | v0.9.0 发布记录：AU-93～AU-124 范围、GitHub Release / tag / merge commit、tarball 校验冒烟与 npm 发布校验 |
 | [`iteration/2026-12-29-repomap-lsp-ab2.md`](iteration/2026-12-29-repomap-lsp-ab2.md) | 2026-12-29 model-hub Agnes 切中国站；repo-map / LSP 第二轮真实 A/B：LSP 11 vs 23 turns、首条非空诊断修复，repo-map 3/3 vs 1/3 任务（均保持 opt-in） |
-| [`iteration/2026-12-30-release-v0.10.0.md`](iteration/2026-12-30-release-v0.10.0.md) | v0.10.0 发布准备记录：AU-125～AU-141 范围、干净验证门、本地 tarball 校验冒烟与待执行发布步骤 |
+| [`iteration/2026-12-30-release-v0.10.0.md`](iteration/2026-12-30-release-v0.10.0.md) | v0.10.0 发布记录：AU-125～AU-141 范围、GitHub Release / tag / merge commit、tarball 校验冒烟与 npm 待发布状态 |
 
 ## 子目录
 
