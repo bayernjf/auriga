@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { once } from "node:events";
+import type { Socket } from "node:net";
 import { McpClient } from "../src/mcp/client.js";
 import type { McpNotification } from "../src/mcp/types.js";
 import { StreamableHttpMcpTransport } from "../src/mcp/http.js";
@@ -19,7 +20,18 @@ interface ServerHandle {
   seen: RequestSeen[];
   expireSessions: () => void;
   rejectNewSessions: () => void;
+  pushNotification: (notification: unknown, eventId?: string) => void;
+  dropNotificationStream: () => void;
+  waitForNotificationStream: (count?: number) => Promise<void>;
   close: () => Promise<void>;
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 async function startServer(opts: {
@@ -32,12 +44,17 @@ async function startServer(opts: {
   failStatus?: number;
   deleteStatus?: number;
   notifyOnResourcesList?: boolean;
+  getSse?: boolean;
 } = {}): Promise<ServerHandle> {
   const seen: RequestSeen[] = [];
   let sessionCounter = 0;
   let currentSessionId = opts.sessionId;
   const activeSessions = new Set<string>();
   let rejectNewSessions = false;
+  let notificationStream: ServerResponse | undefined;
+  let notificationStreamCount = 0;
+  const notificationStreamWaiters: Array<{ count: number; resolve: () => void }> = [];
+  const sockets = new Set<Socket>();
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -51,6 +68,40 @@ async function startServer(opts: {
         });
         res.writeHead(opts.deleteStatus ?? 204);
         res.end();
+        return;
+      }
+      if (req.method === "GET") {
+        seen.push({
+          method: "GET",
+          headers: req.headers as Record<string, string | string[] | undefined>,
+          body: undefined,
+        });
+        if (!opts.getSse) {
+          res.writeHead(405, { "content-type": "text/plain" });
+          res.end("no SSE stream");
+          return;
+        }
+        const incoming = req.headers["mcp-session-id"];
+        const incomingSession = Array.isArray(incoming) ? incoming[0] : incoming;
+        if (opts.sessionId && incomingSession !== undefined && !activeSessions.has(incomingSession)) {
+          res.writeHead(404, { "content-type": "text/plain" });
+          res.end("session expired");
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "text/event-stream",
+          ...(opts.sessionId && currentSessionId ? { "mcp-session-id": currentSessionId } : {}),
+        });
+        res.flushHeaders?.();
+        notificationStream = res;
+        notificationStreamCount += 1;
+        for (const waiter of notificationStreamWaiters.splice(0)) {
+          if (waiter.count <= notificationStreamCount) waiter.resolve();
+          else notificationStreamWaiters.push(waiter);
+        }
+        res.on("close", () => {
+          if (notificationStream === res) notificationStream = undefined;
+        });
         return;
       }
       const message = body ? (JSON.parse(body) as { id?: number | null; method?: string; params?: unknown }) : {};
@@ -172,6 +223,10 @@ async function startServer(opts: {
     });
   });
 
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -183,7 +238,26 @@ async function startServer(opts: {
     rejectNewSessions: () => {
       rejectNewSessions = true;
     },
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    pushNotification: (notification, eventId) => {
+      const stream = notificationStream;
+      if (!stream || stream.writableEnded) return;
+      const idLine = eventId !== undefined ? `id: ${eventId}\n` : "";
+      stream.write(`${idLine}event: message\ndata: ${JSON.stringify(notification)}\n\n`);
+    },
+    dropNotificationStream: () => {
+      const stream = notificationStream;
+      notificationStream = undefined;
+      if (stream && !stream.writableEnded) stream.end();
+    },
+    waitForNotificationStream: (count = 1) =>
+      new Promise<void>((resolve) => {
+        if (notificationStreamCount >= count) resolve();
+        else notificationStreamWaiters.push({ count, resolve });
+      }),
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
 
@@ -250,6 +324,107 @@ describe("StreamableHttpMcpTransport", () => {
       const notification = await received;
       expect(notification.method).toBe("notifications/resources/updated");
       expect(notification.params).toEqual({ uri: "file:///r" });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("opens a GET SSE stream and resumes it with Last-Event-ID", async () => {
+    handle = await startServer({ getSse: true, sessionId: "sess-get", protocolVersion: "2025-06-18" });
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(handle.url, {}, { reconnectDelayMs: 10 }),
+    );
+    try {
+      await client.connect();
+      await handle.waitForNotificationStream();
+      const seen: McpNotification[] = [];
+      client.onNotification((notification) => seen.push(notification));
+
+      handle.pushNotification(
+        { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri: "file:///r" } },
+        "evt-1",
+      );
+      await waitUntil(() => seen.length === 1);
+      expect(seen[0]).toEqual({
+        jsonrpc: "2.0",
+        method: "notifications/resources/updated",
+        params: { uri: "file:///r" },
+      });
+
+      const firstGet = handle.seen.find((entry) => entry.method === "GET");
+      expect(firstGet?.headers["accept"]).toBe("text/event-stream");
+      expect(firstGet?.headers["mcp-session-id"]).toBe("sess-get");
+      expect(firstGet?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+      expect(firstGet?.headers["last-event-id"]).toBeUndefined();
+
+      handle.dropNotificationStream();
+      await handle.waitForNotificationStream(2);
+      const gets = handle.seen.filter((entry) => entry.method === "GET");
+      expect(gets).toHaveLength(2);
+      expect(gets[1]?.headers["last-event-id"]).toBe("evt-1");
+      expect(gets[1]?.headers["mcp-session-id"]).toBe("sess-get");
+      expect(gets[1]?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+
+      handle.pushNotification(
+        { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri: "file:///r2" } },
+        "evt-2",
+      );
+      await waitUntil(() => seen.length === 2);
+      expect(seen[1]?.params).toEqual({ uri: "file:///r2" });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("reopens the GET stream with the new session after 404 reinitialization", async () => {
+    const server = await startServer({
+      getSse: true,
+      sessionId: "sess-reset",
+      protocolVersion: "2025-06-18",
+    });
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { reconnectDelayMs: 10 }),
+    );
+    try {
+      await client.connect();
+      await server.waitForNotificationStream(1);
+      const seen: McpNotification[] = [];
+      client.onNotification((notification) => seen.push(notification));
+      server.pushNotification(
+        { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri: "file:///r" } },
+        "old-1",
+      );
+      await waitUntil(() => seen.length === 1);
+
+      server.expireSessions();
+      await client.listTools();
+      await server.waitForNotificationStream(2);
+      const gets = server.seen.filter((entry) => entry.method === "GET");
+      expect(gets).toHaveLength(2);
+      expect(gets[1]?.headers["mcp-session-id"]).toBe("sess-reset-2");
+      expect(gets[1]?.headers["last-event-id"]).toBeUndefined();
+      expect(gets[1]?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("does not reopen the GET stream after a 405 response", async () => {
+    const server = await startServer();
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { reconnectDelayMs: 10 }),
+    );
+    try {
+      await client.connect();
+      await waitUntil(() => server.seen.some((entry) => entry.method === "GET"));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(server.seen.filter((entry) => entry.method === "GET")).toHaveLength(1);
+
+      await client.listTools();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(server.seen.filter((entry) => entry.method === "GET")).toHaveLength(1);
     } finally {
       await client.close();
     }
