@@ -194,6 +194,46 @@ describe("StreamableHttpMcpTransport", () => {
     }
   });
 
+  it("offers 2025-06-18 and replays MCP-Protocol-Version after negotiating it", async () => {
+    handle = await startServer({ sessionId: "sess-618", protocolVersion: "2025-06-18" });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      const init = await client.connect();
+      expect(init.protocolVersion).toBe("2025-06-18");
+
+      const initialize = handle.seen.find((s) => (s.body as { method?: string })?.method === "initialize");
+      expect((initialize?.body as { params?: { protocolVersion?: string } })?.params?.protocolVersion).toBe(
+        "2025-06-18",
+      );
+      const initialized = handle.seen.find(
+        (s) => (s.body as { method?: string })?.method === "notifications/initialized",
+      );
+      expect(initialized?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+      expect(initialized?.headers["mcp-session-id"]).toBe("sess-618");
+
+      await client.listTools();
+      const list = handle.seen.find((s) => (s.body as { method?: string })?.method === "tools/list");
+      expect(list?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+      expect(list?.headers["mcp-session-id"]).toBe("sess-618");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("does not send MCP-Protocol-Version to a 2024-11-05 server", async () => {
+    handle = await startServer();
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      const init = await client.connect();
+      expect(init.protocolVersion).toBe("2024-11-05");
+      await client.listTools();
+      const list = handle.seen.find((s) => (s.body as { method?: string })?.method === "tools/list");
+      expect(list?.headers["mcp-protocol-version"]).toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+
   it("refuses an unsupported protocol version", async () => {
     handle = await startServer({ protocolVersion: "2099-01-01" });
     const client = new McpClient(new StreamableHttpMcpTransport(handle.url));

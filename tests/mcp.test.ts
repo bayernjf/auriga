@@ -114,11 +114,34 @@ describe("McpClient over stdio", () => {
     );
     try {
       await expect(client.connect()).rejects.toThrow(
-        /speaks protocol version "2099-01-01".*only supports 2024-11-05/,
+        /speaks protocol version "2099-01-01".*only supports 2024-11-05, 2025-03-26, 2025-06-18/,
       );
     } finally {
       await client.close();
     }
+  });
+
+  it("accepts a server negotiating 2025-06-18 over stdio", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(command, [serverPath], { MCP_MOCK_PROTOCOL_VERSION: "2025-06-18" }),
+    );
+    try {
+      const info = await client.connect();
+      expect(info.protocolVersion).toBe("2025-06-18");
+      const echo = await client.callTool("echo", { message: "new" });
+      expect(echo.content[0]?.text).toBe("new");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses an unsupported preferred version before starting a transport", () => {
+    expect(
+      () =>
+        new McpClient(new StdioMcpTransport(command, [serverPath]), {
+          preferredProtocolVersion: "1999-01-01",
+        }),
+    ).toThrow(/cannot offer protocol version "1999-01-01"/);
   });
 
   it("refuses an initialize response without a protocol version", async () => {

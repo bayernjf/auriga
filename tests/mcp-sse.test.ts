@@ -21,6 +21,7 @@ interface ServerOptions {
   omitEndpoint?: boolean;
   dropMethod?: string;
   endStreamOnDrop?: boolean;
+  protocolVersion?: string;
 }
 
 interface ServerHandle {
@@ -29,7 +30,10 @@ interface ServerHandle {
   close: () => Promise<void>;
 }
 
-function replyFor(message: { id: number; method?: string; params?: unknown }): unknown {
+function replyFor(
+  message: { id: number; method?: string; params?: unknown },
+  protocolVersion = "2024-11-05",
+): unknown {
   const params = message.params as
     | { name?: string; arguments?: { message?: string }; uri?: string }
     | undefined;
@@ -39,7 +43,7 @@ function replyFor(message: { id: number; method?: string; params?: unknown }): u
         jsonrpc: "2.0",
         id: message.id,
         result: {
-          protocolVersion: "2024-11-05",
+          protocolVersion,
           capabilities: { resources: {}, prompts: {} },
           serverInfo: { name: "legacy", version: "1.0.0" },
         },
@@ -131,7 +135,10 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
         res.writeHead(202);
         res.end();
         if (body && body.id !== undefined && body.method !== options.dropMethod) {
-          const payload = replyFor(body as { id: number; method?: string; params?: unknown });
+          const payload = replyFor(
+            body as { id: number; method?: string; params?: unknown },
+            options.protocolVersion,
+          );
           const frame = `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
           setTimeout(() => {
             if (!stream || stream.writableEnded) return;
@@ -332,6 +339,27 @@ afterEach(async () => {
 });
 
 describe("SseMcpTransport", () => {
+  it("accepts 2025-06-18 and sends MCP-Protocol-Version on later legacy SSE POSTs", async () => {
+    handle = await startLegacyServer({ protocolVersion: "2025-06-18" });
+    const client = new McpClient(new SseMcpTransport(handle.url));
+    try {
+      const init = await client.connect();
+      expect(init.protocolVersion).toBe("2025-06-18");
+      const initialize = handle.seen.find(
+        (entry) => entry.method === "POST" && (entry.body as { method?: string })?.method === "initialize",
+      );
+      expect(initialize?.headers["mcp-protocol-version"]).toBeUndefined();
+
+      await client.listTools();
+      const list = handle.seen.find(
+        (entry) => entry.method === "POST" && (entry.body as { method?: string })?.method === "tools/list",
+      );
+      expect(list?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("speaks initialize/tools/resources/prompts over a legacy SSE stream", async () => {
     handle = await startLegacyServer({ crlf: true });
     const client = new McpClient(new SseMcpTransport(handle.url, { Authorization: "Bearer tok" }));
@@ -364,6 +392,10 @@ describe("SseMcpTransport", () => {
       expect(posts.every((entry) => entry.headers["authorization"] === "Bearer tok")).toBe(true);
       const initialize = posts.find((entry) => (entry.body as { method?: string }).method === "initialize");
       expect(initialize?.headers["content-type"]).toContain("application/json");
+      expect(
+        (initialize?.body as { params?: { protocolVersion?: string } })?.params?.protocolVersion,
+      ).toBe("2024-11-05");
+      expect(posts.every((entry) => entry.headers["mcp-protocol-version"] === undefined)).toBe(true);
     } finally {
       await client.close();
     }
