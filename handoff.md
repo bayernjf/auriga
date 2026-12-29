@@ -153,7 +153,7 @@
 
 ## 当前状态
 
-- **v0.10.0 发布准备完成（2026-12-30）**：`package.json` / `package-lock.json` 升至 `0.10.0`，`CHANGELOG.md` `[0.10.0] - 2026-12-30` 汇总 AU-125～AU-141；干净 `dist` 验证门全绿（**134 文件 / 1414 项，1411 passed / 3 skipped**），本地 `npm pack` 产出 `bayjf-auriga-0.10.0.tgz`（507 文件，533,054 bytes，SHA-256 `194699f9…24124`）并通过隔离安装 `--version`/`doctor`/`doctor --acp` 冒烟；等待 owner 授权 release PR、合并、tag、GitHub Release 与 npm 发布。详见 `docs/iteration/2026-12-30-release-v0.10.0.md`。
+- **v0.10.0 GitHub Release 已发布，npm 待发布（2026-12-30）**：PR #80 经 merge commit `5d046c4` 合并（PR CI `52577145613`、dev CI `52577072229`、main CI `52577653945` 全绿）；annotated tag `v0.10.0`（tag 对象 `54b19d3`）已推送，GitHub Release https://github.com/bayernjf/auriga/releases/tag/v0.10.0 已上线（Latest），附件 `bayjf-auriga-0.10.0.tgz`（507 文件，533,061 bytes，SHA-256 `cbe49719c4a03a349f7d9d0f5a343fe1d763631a1da08c9c1f497ef7ba2d0fea`）与 `.sha256` 通过下载校验与隔离安装冒烟（`--version` 0.10.0 / `doctor` / `doctor --acp` exit 0）。npm `@bayjf/auriga@0.10.0` 尚未发布：本机 `~/.npmrc` 对 registry 返回 401，等待 owner 提供 `bayjf` bypass-2FA token；npm `latest` 仍为 `0.9.0`。详见 `docs/iteration/2026-12-30-release-v0.10.0.md`。
 - **AU-141 MCP 请求超时取消通知已完成（2026-12-29）**：stdio/HTTP/SSE 超时前发送 `notifications/cancelled`（含 requestId 与 `"request timed out"`），仍忽略迟到响应；HTTP 超时错误统一为 `MCP HTTP request timed out after <n>ms`；测试 +3（`mcp.test` 48、`mcp-http` 23、`mcp-sse` 19），全量门 **134 文件 / 1414 项（1411 passed / 3 skipped）** + typecheck + build 全绿。详见 `docs/iteration/2026-12-29-au-141.md`。
 - **AU-140 MCP roots/list 支持已完成（2026-12-29）**：`McpClient` 配置 roots 时在 `initialize` 声明 `{ roots: {} }` 并自动应答 `roots/list`；`loadMcpServer` / `connectMcpServers` 支持 roots 配置，CLI 与 ACP 会话自动下发会话 `cwd` 的 `file://` root；测试 +3（`mcp.test` 47），全量门 **134 文件 / 1411 项（1408 passed / 3 skipped）** + typecheck + build 全绿。详见 `docs/iteration/2026-12-29-au-140.md`。
 - **AU-139 MCP 资源订阅恢复已完成（2026-12-29）**：`McpClient` 记录成功订阅的 URI，`unsubscribeResource` 成功时移除；会话 404 重初始化后在新会话声明 `resources.subscribe` 时自动重新订阅，单 URI 失败保留待下次重连；测试 +1（`mcp-http` 22），全量门 **134 文件 / 1408 项（1405 passed / 3 skipped）** + typecheck + build 全绿。详见 `docs/iteration/2026-12-29-au-139.md`。
@@ -243,6 +243,7 @@
 ## 最近变更
 
 - 2026-12-30（v0.10.0 发布准备）：版本号与 CHANGELOG 升至 `0.10.0`（AU-125～AU-141），干净验证门全绿（**134 文件 / 1414 项，1411 passed / 3 skipped**），本地 tarball 与隔离安装冒烟通过，新增 `docs/iteration/2026-12-30-release-v0.10.0.md`，更新中英文 README 与 docs 索引。
+- 2026-12-30（v0.10.0 GitHub Release）：PR #80 合并（merge commit `5d046c4`），main CI `52577653945` 全绿，annotated tag `v0.10.0` 与 GitHub Release 上线，附件下载校验与隔离安装冒烟通过；npm 发布等待 `bayjf` bypass-2FA token，回填发布记录、中英文 README 与 handoff。
 
 - 2026-12-29（MCP 请求超时取消，AU-141）：三个 transport 超时前发送 `notifications/cancelled`；测试 +3（`mcp.test` 48、`mcp-http` 23、`mcp-sse` 19），全量门 **134 文件 / 1414 项（1411 passed / 3 skipped）** + typecheck + build 全绿。详见 `docs/iteration/2026-12-29-au-141.md`。
 
