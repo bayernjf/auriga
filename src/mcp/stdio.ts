@@ -18,6 +18,8 @@ export interface McpTransport {
   setProtocolVersion?(version: string): void;
   /** Receive server-initiated notifications (messages without an id). */
   setNotificationHandler?(handler: McpNotificationHandler): void;
+  /** Open a server-to-client stream when the transport supports one (Streamable HTTP GET SSE). */
+  openNotificationStream?(): void;
 }
 
 /** Default per-request timeout, kept in line with the HTTP and SSE transports. */

@@ -122,6 +122,7 @@ export class McpClient {
     this.transport.setProtocolVersion?.(serverVersion);
     this._capabilities = result?.capabilities ?? {};
     await this.transport.notify("notifications/initialized");
+    this.transport.openNotificationStream?.();
     return {
       protocolVersion: serverVersion,
       capabilities: this._capabilities,

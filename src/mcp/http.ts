@@ -25,6 +25,8 @@ export class McpHttpSessionExpiredError extends Error {
 
 export interface StreamableHttpOptions {
   timeoutMs?: number;
+  /** Base delay before reconnecting a dropped GET SSE stream (default 100ms, exponential cap 5s). */
+  reconnectDelayMs?: number;
 }
 
 export class StreamableHttpMcpTransport implements McpTransport {
@@ -33,14 +35,24 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private timeoutMs: number;
   private protocolVersion: string | undefined;
   private sessionId: string | undefined;
+  private closed = false;
   private nextId = 1;
   private readonly activeControllers = new Set<AbortController>();
   private notificationHandler?: McpNotificationHandler;
+  private notificationStarted = false;
+  private notificationsUnsupported = false;
+  private notificationGeneration = 0;
+  private notificationController: AbortController | undefined;
+  private notificationRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private notificationRetryResolve: (() => void) | undefined;
+  private lastEventId: string | undefined;
+  private reconnectDelayMs: number;
 
   constructor(url: string, headers: Record<string, string> = {}, options: StreamableHttpOptions = {}) {
     this.url = url;
     this.headers = headers;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.reconnectDelayMs = options.reconnectDelayMs ?? 100;
   }
 
   async start(): Promise<void> {
@@ -63,6 +75,14 @@ export class StreamableHttpMcpTransport implements McpTransport {
     this.notificationHandler = handler;
   }
 
+  /** Open the Streamable HTTP GET SSE stream after initialization. */
+  openNotificationStream(): void {
+    if (this.closed || this.notificationsUnsupported || this.notificationStarted) return;
+    this.notificationStarted = true;
+    const generation = this.notificationGeneration;
+    void this.runNotificationStream(generation);
+  }
+
   async request(method: string, params?: unknown): Promise<unknown> {
     const id: JsonRpcId = this.nextId++;
     const req: McpRequest = {
@@ -83,6 +103,8 @@ export class StreamableHttpMcpTransport implements McpTransport {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    this.stopNotificationStream();
     for (const controller of this.activeControllers) controller.abort();
     this.activeControllers.clear();
     if (this.sessionId === undefined) return;
@@ -144,6 +166,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
           }
           this.sessionId = undefined;
           this.protocolVersion = undefined;
+          this.resetNotificationStream();
           throw new McpHttpSessionExpiredError();
         }
         const text = await res.text().catch(() => "");
@@ -178,6 +201,181 @@ export class StreamableHttpMcpTransport implements McpTransport {
       clearTimeout(timer);
       this.activeControllers.delete(controller);
     }
+  }
+  /** Stop the current GET stream and allow a fresh one after re-initialization. */
+  private resetNotificationStream(): void {
+    this.notificationGeneration += 1;
+    this.stopNotificationStream();
+    this.notificationStarted = false;
+    this.lastEventId = undefined;
+  }
+
+  private stopNotificationStream(): void {
+    this.notificationController?.abort();
+    this.notificationController = undefined;
+    if (this.notificationRetryTimer !== undefined) {
+      clearTimeout(this.notificationRetryTimer);
+      this.notificationRetryTimer = undefined;
+    }
+    this.notificationRetryResolve?.();
+    this.notificationRetryResolve = undefined;
+  }
+
+  private async runNotificationStream(generation: number): Promise<void> {
+    let attempt = 0;
+    while (
+      generation === this.notificationGeneration &&
+      !this.closed &&
+      !this.notificationsUnsupported
+    ) {
+      const controller = new AbortController();
+      this.notificationController = controller;
+      let retry = false;
+      try {
+        const headers = this.requestHeaders({
+          accept: "text/event-stream",
+          ...(this.lastEventId !== undefined ? { "last-event-id": this.lastEventId } : {}),
+        });
+        const res = await fetch(this.url, { method: "GET", headers, signal: controller.signal });
+        if (res.status === 405) {
+          await res.body?.cancel().catch(() => {});
+          this.notificationsUnsupported = true;
+          this.notificationStarted = false;
+          return;
+        }
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          this.notificationStarted = false;
+          return;
+        }
+        const contentType = res.headers.get("content-type") ?? "";
+        if (!contentType.toLowerCase().includes("text/event-stream")) {
+          await res.body?.cancel().catch(() => {});
+          this.notificationsUnsupported = true;
+          this.notificationStarted = false;
+          return;
+        }
+        attempt = 0;
+        await this.consumeNotificationStream(res, generation);
+        retry = true;
+      } catch {
+        if (generation !== this.notificationGeneration || this.closed) return;
+        retry = true;
+      } finally {
+        if (this.notificationController === controller) this.notificationController = undefined;
+      }
+      if (!retry || generation !== this.notificationGeneration || this.closed || this.notificationsUnsupported) {
+        return;
+      }
+      const delay = Math.min(this.reconnectDelayMs * 2 ** Math.min(attempt, 4), 5_000);
+      attempt += 1;
+      await this.waitForNotificationRetry(delay);
+      if (generation !== this.notificationGeneration || this.closed || this.notificationsUnsupported) return;
+    }
+  }
+
+  private waitForNotificationRetry(delay: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.notificationRetryResolve = resolve;
+      const timer = setTimeout(() => {
+        this.notificationRetryTimer = undefined;
+        this.notificationRetryResolve = undefined;
+        resolve();
+      }, delay);
+      if (typeof timer.unref === "function") timer.unref();
+      this.notificationRetryTimer = timer;
+    });
+  }
+
+  private async consumeNotificationStream(
+    res: Awaited<ReturnType<typeof fetch>>,
+    generation: number,
+  ): Promise<void> {
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("MCP HTTP notification stream had an empty body");
+    const decoder = new TextDecoder();
+    let lineBuffer = "";
+    let eventId = "";
+    let dataLines: string[] = [];
+
+    const dispatch = (): void => {
+      const data = dataLines.join("\n").trim();
+      const id = eventId;
+      eventId = "";
+      dataLines = [];
+      if (id !== "") this.lastEventId = id;
+      if (data === "") return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data) as unknown;
+      } catch {
+        return;
+      }
+      const messages = Array.isArray(parsed) ? parsed : [parsed];
+      for (const message of messages) {
+        this.handleNotificationMessage(message);
+      }
+    };
+
+    const consumeLine = (line: string): void => {
+      if (line === "") {
+        dispatch();
+        return;
+      }
+      if (line.startsWith(":")) return;
+      const colon = line.indexOf(":");
+      const field = colon === -1 ? line : line.slice(0, colon);
+      let value = colon === -1 ? "" : line.slice(colon + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      if (field === "id") eventId = value;
+      else if (field === "data") dataLines.push(value);
+    };
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (generation !== this.notificationGeneration || this.closed) return;
+        if (done) break;
+        if (!value) continue;
+        lineBuffer += decoder.decode(value, { stream: true });
+        let idx = lineBuffer.indexOf("\n");
+        while (idx >= 0) {
+          let line = lineBuffer.slice(0, idx);
+          lineBuffer = lineBuffer.slice(idx + 1);
+          if (line.endsWith("\r")) line = line.slice(0, -1);
+          consumeLine(line);
+          idx = lineBuffer.indexOf("\n");
+        }
+      }
+      const tail = lineBuffer + decoder.decode();
+      if (tail.length > 0) consumeLine(tail.endsWith("\r") ? tail.slice(0, -1) : tail);
+      dispatch();
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // The stream may already be released after abort.
+      }
+    }
+    if (generation === this.notificationGeneration && !this.closed) {
+      throw new Error("MCP HTTP notification stream closed");
+    }
+  }
+
+  private handleNotificationMessage(raw: unknown): void {
+    if (typeof raw !== "object" || raw === null) return;
+    const message = raw as { method?: unknown; id?: unknown; params?: unknown };
+    if (
+      typeof message.method !== "string" ||
+      (message.id !== undefined && message.id !== null)
+    ) {
+      return;
+    }
+    this.notificationHandler?.({
+      jsonrpc: "2.0",
+      method: message.method,
+      ...(message.params !== undefined ? { params: message.params } : {}),
+    } satisfies McpNotification);
   }
 }
 
