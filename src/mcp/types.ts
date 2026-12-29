@@ -42,6 +42,7 @@ export interface McpServerCapabilities {
   tools?: unknown;
   resources?: unknown;
   prompts?: unknown;
+  completions?: unknown;
   [key: string]: unknown;
 }
 
@@ -126,4 +127,21 @@ export interface McpPromptMessage {
 export interface McpGetPromptResult {
   description?: string;
   messages: McpPromptMessage[];
+}
+
+/** Reference to the prompt or resource template whose argument is being completed. */
+export type McpCompletionReference =
+  | { type: "ref/prompt"; name: string }
+  | { type: "ref/resource"; uri: string };
+
+export interface McpCompletionArgument {
+  name: string;
+  value: string;
+}
+
+/** Result of completion/complete: ranked suggestions with optional totals. */
+export interface McpCompletionResult {
+  values: string[];
+  total?: number;
+  hasMore?: boolean;
 }

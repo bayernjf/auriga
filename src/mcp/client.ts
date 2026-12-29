@@ -1,6 +1,9 @@
 import { McpHttpSessionExpiredError } from "./http.js";
 import type {
   McpCallToolResult,
+  McpCompletionArgument,
+  McpCompletionReference,
+  McpCompletionResult,
   McpGetPromptResult,
   McpInitializeResult,
   McpPrompt,
@@ -213,6 +216,36 @@ export class McpClient {
       });
     }
     return this.reconnectPromise;
+  }
+
+  /**
+   * Ask the server for argument autocompletion values for a prompt or a
+   * resource template (MCP completion/complete). Context arguments are sent
+   * as `context.arguments` only when at least one is provided.
+   */
+  async complete(
+    ref: McpCompletionReference,
+    argument: McpCompletionArgument,
+    contextArguments?: Record<string, string>,
+  ): Promise<McpCompletionResult> {
+    const params: Record<string, unknown> = { ref, argument };
+    if (contextArguments !== undefined && Object.keys(contextArguments).length > 0) {
+      params.context = { arguments: contextArguments };
+    }
+    const result = (await this.request("completion/complete", params)) as
+      | { completion?: { values?: unknown; total?: unknown; hasMore?: unknown } }
+      | undefined;
+    const completion = result?.completion;
+    if (!completion || !Array.isArray(completion.values)) {
+      throw new Error("MCP completion/complete response missing completion.values array");
+    }
+    if (!completion.values.every((value) => typeof value === "string")) {
+      throw new Error("MCP completion/complete completion.values must contain strings");
+    }
+    const out: McpCompletionResult = { values: completion.values as string[] };
+    if (typeof completion.total === "number") out.total = completion.total;
+    if (typeof completion.hasMore === "boolean") out.hasMore = completion.hasMore;
+    return out;
   }
 
   async close(): Promise<void> {

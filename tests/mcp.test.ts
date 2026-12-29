@@ -413,6 +413,64 @@ describe("mcpToolToAurigaTool outputSchema validation", () => {
   });
 });
 
+describe("McpClient completion", () => {
+  it("requests prompt argument completions with context arguments", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "completion/complete") {
+        return { completion: { values: ["python", "pytorch"], total: 10, hasMore: true } };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const result = await client.complete(
+      { type: "ref/prompt", name: "code_review" },
+      { name: "language", value: "py" },
+      { framework: "flask" },
+    );
+    expect(result).toEqual({ values: ["python", "pytorch"], total: 10, hasMore: true });
+    expect(transport.calls[0]).toEqual({
+      method: "completion/complete",
+      params: {
+        ref: { type: "ref/prompt", name: "code_review" },
+        argument: { name: "language", value: "py" },
+        context: { arguments: { framework: "flask" } },
+      },
+    });
+  });
+
+  it("omits empty context and optional result fields for resource completions", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "completion/complete") return { completion: { values: ["file:///a"] } };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const result = await client.complete(
+      { type: "ref/resource", uri: "file:///{path}" },
+      { name: "path", value: "" },
+      {},
+    );
+    expect(result).toEqual({ values: ["file:///a"] });
+    expect(transport.calls[0]).toEqual({
+      method: "completion/complete",
+      params: {
+        ref: { type: "ref/resource", uri: "file:///{path}" },
+        argument: { name: "path", value: "" },
+      },
+    });
+  });
+
+  it("rejects malformed completion responses", async () => {
+    const missing = new McpClient(makeFakeTransport(() => ({ completion: {} })));
+    await expect(
+      missing.complete({ type: "ref/prompt", name: "p" }, { name: "a", value: "" }),
+    ).rejects.toThrow(/missing completion\.values array/);
+    const badValues = new McpClient(makeFakeTransport(() => ({ completion: { values: ["ok", 3] } })));
+    await expect(
+      badValues.complete({ type: "ref/prompt", name: "p" }, { name: "a", value: "" }),
+    ).rejects.toThrow(/completion\.values must contain strings/);
+  });
+});
+
 describe("loadMcpServer", () => {
   it("connects and registers MCP tools under a namespaced name", async () => {
     const registry = new MapToolRegistry();
@@ -516,6 +574,91 @@ describe("loadMcpServer", () => {
     }
   });
 
+  it("registers and executes completion suggestions when the server advertises completions", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_COMPLETIONS: "1" },
+    });
+    try {
+      // 2 tools + 3 resource tools + 2 prompt tools + 1 completion tool.
+      expect(loaded.toolCount).toBe(8);
+      expect(registry.get("mcp__mock__complete_argument")).toBeDefined();
+
+      const executor = new DefaultToolExecutor(registry, 8000);
+      const promptCompletion = await executor.run(
+        {
+          id: "c1",
+          name: "mcp__mock__complete_argument",
+          arguments: { refType: "prompt", name: "summarize", argumentName: "text", argumentValue: "py" },
+        },
+        { cwd: "/tmp" },
+      );
+      expect(promptCompletion.ok).toBe(true);
+      expect(promptCompletion.output).toBe("python\npytorch\n(more completions available; total 7)");
+
+      const resourceCompletion = await executor.run(
+        {
+          id: "c2",
+          name: "mcp__mock__complete_argument",
+          arguments: {
+            refType: "resource",
+            uri: "file:///notes/{name}",
+            argumentName: "name",
+            argumentValue: "re",
+            context: { text: "done" },
+          },
+        },
+        { cwd: "/tmp" },
+      );
+      expect(resourceCompletion.ok).toBe(true);
+      expect(resourceCompletion.output).toContain("readme");
+      expect(resourceCompletion.output).toContain("notes");
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("validates completion tool arguments before calling the server", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_COMPLETIONS: "1" },
+    });
+    try {
+      const executor = new DefaultToolExecutor(registry, 8000);
+      const badRef = await executor.run(
+        {
+          id: "c3",
+          name: "mcp__mock__complete_argument",
+          arguments: { refType: "bogus", argumentName: "a", argumentValue: "" },
+        },
+        { cwd: "/tmp" },
+      );
+      expect(badRef.ok).toBe(false);
+      expect(badRef.error).toMatch(/refType must be "prompt" or "resource"/);
+
+      const missingName = await executor.run(
+        {
+          id: "c4",
+          name: "mcp__mock__complete_argument",
+          arguments: { refType: "prompt", argumentName: "a", argumentValue: "" },
+        },
+        { cwd: "/tmp" },
+      );
+      expect(missingName.ok).toBe(false);
+      expect(missingName.error).toMatch(/name must be a non-empty string/);
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
   it("skips resource and prompt tools when the server does not advertise them", async () => {
     const registry = new MapToolRegistry();
     const host = new MapPluginHost(registry);
@@ -530,6 +673,7 @@ describe("loadMcpServer", () => {
       expect(registry.get("mcp__mock__list_resources")).toBeUndefined();
       expect(registry.get("mcp__mock__list_resource_templates")).toBeUndefined();
       expect(registry.get("mcp__mock__list_prompts")).toBeUndefined();
+      expect(registry.get("mcp__mock__complete_argument")).toBeUndefined();
     } finally {
       await loaded.client.close();
     }

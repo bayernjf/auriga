@@ -5,6 +5,8 @@ import { redactSecrets } from "./redact.js";
 import { validateJsonSchema } from "./schema.js";
 import type {
   McpCallToolResult,
+  McpCompletionReference,
+  McpCompletionResult,
   McpPrompt,
   McpPromptMessage,
   McpResource,
@@ -216,6 +218,93 @@ export function mcpPromptTools(client: McpClient, serverName: string, secrets: r
   ];
 }
 
+export function mcpCompletionTools(client: McpClient, serverName: string, secrets: readonly string[] = []): Tool[] {
+  return [
+    {
+      name: mcpToolName(serverName, "complete_argument"),
+      description: `${serverName}: suggest completion values for a prompt or resource-template argument`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          refType: {
+            type: "string",
+            enum: ["prompt", "resource"],
+            description: "Whether the argument belongs to a prompt or a resource template.",
+          },
+          name: { type: "string", description: "Prompt name when refType is prompt." },
+          uri: { type: "string", description: "Resource URI template when refType is resource." },
+          argumentName: { type: "string", description: "Argument name to complete." },
+          argumentValue: { type: "string", description: "Current partial argument value." },
+          context: {
+            type: "object",
+            description: "Previously resolved argument values.",
+            additionalProperties: { type: "string" },
+          },
+        },
+        required: ["refType", "argumentName", "argumentValue"],
+      },
+      dangerLevel: 0,
+      timeoutMs: 0,
+      async execute(input: unknown): Promise<ToolResult> {
+        const raw = input as
+          | {
+              refType?: unknown;
+              name?: unknown;
+              uri?: unknown;
+              argumentName?: unknown;
+              argumentValue?: unknown;
+              context?: unknown;
+            }
+          | undefined;
+        const refType = raw?.refType;
+        if (refType !== "prompt" && refType !== "resource") {
+          return { ok: false, output: "", truncated: false, error: 'refType must be "prompt" or "resource"' };
+        }
+        const argumentName = raw?.argumentName;
+        if (typeof argumentName !== "string" || argumentName.length === 0) {
+          return { ok: false, output: "", truncated: false, error: "argumentName must be a non-empty string" };
+        }
+        const argumentValue = raw?.argumentValue;
+        if (typeof argumentValue !== "string") {
+          return { ok: false, output: "", truncated: false, error: "argumentValue must be a string" };
+        }
+        let ref: McpCompletionReference;
+        if (refType === "prompt") {
+          const name = raw?.name;
+          if (typeof name !== "string" || name.length === 0) {
+            return { ok: false, output: "", truncated: false, error: "name must be a non-empty string when refType is prompt" };
+          }
+          ref = { type: "ref/prompt", name };
+        } else {
+          const uri = raw?.uri;
+          if (typeof uri !== "string" || uri.length === 0) {
+            return { ok: false, output: "", truncated: false, error: "uri must be a non-empty string when refType is resource" };
+          }
+          ref = { type: "ref/resource", uri };
+        }
+        let contextArguments: Record<string, string> | undefined;
+        if (raw?.context !== undefined) {
+          if (typeof raw.context !== "object" || raw.context === null || Array.isArray(raw.context)) {
+            return { ok: false, output: "", truncated: false, error: "context must be an object mapping argument names to strings" };
+          }
+          const entries = Object.entries(raw.context as Record<string, unknown>);
+          if (!entries.every(([, value]) => typeof value === "string")) {
+            return { ok: false, output: "", truncated: false, error: "context values must be strings" };
+          }
+          contextArguments = Object.fromEntries(entries as Array<[string, string]>);
+        }
+        return runScrubbed(
+          async () =>
+            formatCompletionResult(
+              await client.complete(ref, { name: argumentName, value: argumentValue }, contextArguments),
+            ),
+          secrets,
+        );
+      },
+    },
+  ];
+}
+
 /** Register resource-discovery tools; returns how many were actually added. */
 export function registerMcpResources(
   host: PluginHost,
@@ -241,6 +330,22 @@ export function registerMcpPrompts(
 ): number {
   let registered = 0;
   for (const tool of mcpPromptTools(client, serverName, secrets)) {
+    if (host.hasTool?.(tool.name)) continue;
+    host.registerTool(tool);
+    registered += 1;
+  }
+  return registered;
+}
+
+/** Register argument-completion tools; returns how many were actually added. */
+export function registerMcpCompletions(
+  host: PluginHost,
+  client: McpClient,
+  serverName: string,
+  secrets: readonly string[] = [],
+): number {
+  let registered = 0;
+  for (const tool of mcpCompletionTools(client, serverName, secrets)) {
     if (host.hasTool?.(tool.name)) continue;
     host.registerTool(tool);
     registered += 1;
@@ -296,6 +401,16 @@ function formatPromptList(prompts: McpPrompt[]): string {
 
 function formatPromptMessages(messages: McpPromptMessage[]): string {
   return messages.map((m) => `[${m.role}] ${formatPromptContent(m.content)}`).join("\n");
+}
+
+function formatCompletionResult(result: McpCompletionResult): string {
+  if (result.values.length === 0 && !result.hasMore) return "(no completions)";
+  const lines = [...result.values];
+  if (result.hasMore) {
+    const total = result.total !== undefined ? `; total ${result.total}` : "";
+    lines.push(`(more completions available${total})`);
+  }
+  return lines.join("\n");
 }
 
 function formatPromptContent(content: unknown): string {
