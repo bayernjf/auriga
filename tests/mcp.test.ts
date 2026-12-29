@@ -351,6 +351,68 @@ describe("mcpToolToAurigaTool structured content", () => {
   });
 });
 
+describe("mcpToolToAurigaTool outputSchema validation", () => {
+  it("rejects structuredContent that does not match outputSchema", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "tools/call") return { content: [], structuredContent: { count: "two" } };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const tool = mcpToolToAurigaTool(
+      {
+        name: "count",
+        inputSchema: { type: "object", properties: {} },
+        outputSchema: {
+          type: "object",
+          properties: { count: { type: "number" } },
+          required: ["count"],
+        },
+      },
+      client,
+      "mock",
+    );
+    const result = await tool.execute({}, { cwd: "/tmp" });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/structuredContent does not match outputSchema: \$\.count: expected type number/);
+    expect(result.output).toBe('{"count":"two"}');
+  });
+
+  it("requires structuredContent for a successful result with outputSchema", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "tools/call") return { content: [{ type: "text", text: "plain" }] };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const tool = mcpToolToAurigaTool(
+      { name: "count", inputSchema: {}, outputSchema: { type: "object" } },
+      client,
+      "mock",
+    );
+    const result = await tool.execute({}, { cwd: "/tmp" });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/declared outputSchema but returned no structuredContent/);
+    expect(result.output).toBe("plain");
+  });
+
+  it("does not require structuredContent on an isError result", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "tools/call") {
+        return { content: [{ type: "text", text: "failed" }], isError: true };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const tool = mcpToolToAurigaTool(
+      { name: "count", inputSchema: {}, outputSchema: { type: "object" } },
+      client,
+      "mock",
+    );
+    const result = await tool.execute({}, { cwd: "/tmp" });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("failed");
+  });
+});
+
 describe("loadMcpServer", () => {
   it("connects and registers MCP tools under a namespaced name", async () => {
     const registry = new MapToolRegistry();

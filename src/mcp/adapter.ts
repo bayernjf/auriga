@@ -2,6 +2,7 @@ import type { Tool, ToolResult } from "../types.js";
 import type { PluginHost } from "../plugin/types.js";
 import type { McpClient } from "./client.js";
 import { redactSecrets } from "./redact.js";
+import { validateJsonSchema } from "./schema.js";
 import type {
   McpCallToolResult,
   McpPrompt,
@@ -32,7 +33,32 @@ export function mcpToolToAurigaTool(
     timeoutMs: 0,
     async execute(input: unknown): Promise<ToolResult> {
       try {
-        return scrub(mcpResultToToolResult(await client.callTool(mcpTool.name, input)), secrets);
+        const raw = await client.callTool(mcpTool.name, input);
+        const result = mcpResultToToolResult(raw);
+        if (!raw.isError && mcpTool.outputSchema !== undefined) {
+          if (raw.structuredContent === undefined) {
+            return scrub(
+              {
+                ...result,
+                ok: false,
+                error: `MCP tool "${mcpTool.name}" declared outputSchema but returned no structuredContent`,
+              },
+              secrets,
+            );
+          }
+          const problem = validateJsonSchema(mcpTool.outputSchema, raw.structuredContent);
+          if (problem) {
+            return scrub(
+              {
+                ...result,
+                ok: false,
+                error: `MCP tool "${mcpTool.name}" structuredContent does not match outputSchema: ${problem}`,
+              },
+              secrets,
+            );
+          }
+        }
+        return scrub(result, secrets);
       } catch (e) {
         return {
           ok: false,
