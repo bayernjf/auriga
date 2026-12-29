@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP list pagination (AU-129): `tools/list`, `resources/list` and
+  `prompts/list` follow `nextCursor` until the final page, reject invalid or
+  repeated cursors, and cap traversal at 1,000 pages.
+- MCP structured tool results (AU-129): `McpTool.outputSchema` and
+  `McpCallToolResult.structuredContent` are typed, and tool results without
+  text content expose the serialized structured JSON (including `isError`
+  results). Schema validation of `outputSchema` is not implemented yet.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
