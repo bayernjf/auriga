@@ -277,6 +277,64 @@ describe("mcpResultToToolResult", () => {
     expect(result.output).toBe("boom");
     expect(result.error).toBe("boom");
   });
+
+  it("prefers text content when structuredContent is also present", () => {
+    const result = mcpResultToToolResult({
+      content: [{ type: "text", text: "{\"temperature\":22.5}" }],
+      structuredContent: { temperature: 22.5 },
+    });
+    expect(result).toEqual({ ok: true, output: "{\"temperature\":22.5}", truncated: false });
+  });
+
+  it("falls back to structuredContent JSON when no text content is present", () => {
+    const result = mcpResultToToolResult({
+      content: [],
+      structuredContent: { temperature: 22.5, conditions: "Partly cloudy" },
+    });
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(result.output)).toEqual({ temperature: 22.5, conditions: "Partly cloudy" });
+  });
+
+  it("falls back to structuredContent JSON for an isError result without text", () => {
+    const result = mcpResultToToolResult({
+      content: [{ type: "image", data: "ignored" }],
+      structuredContent: { reason: "rate limited" },
+      isError: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.output).toBe('{"reason":"rate limited"}');
+    expect(result.error).toBe('{"reason":"rate limited"}');
+  });
+
+  it("keeps an empty output when neither text nor structuredContent exists", () => {
+    const result = mcpResultToToolResult({
+      content: [{ type: "image", data: "ignored" }],
+    });
+    expect(result).toEqual({ ok: true, output: "", truncated: false });
+  });
+});
+
+describe("mcpToolToAurigaTool structured content", () => {
+  it("exposes structuredContent-only results through the MCP adapter", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "tools/call") return { content: [], structuredContent: { count: 2 } };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const tool = mcpToolToAurigaTool(
+      {
+        name: "count",
+        description: "count items",
+        inputSchema: { type: "object", properties: {} },
+        outputSchema: { type: "object", properties: { count: { type: "number" } } },
+      },
+      client,
+      "mock",
+    );
+    const result = await tool.execute({}, { cwd: "/tmp" });
+    expect(result.ok).toBe(true);
+    expect(result.output).toBe('{"count":2}');
+  });
 });
 
 describe("loadMcpServer", () => {
