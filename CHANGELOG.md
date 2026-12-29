@@ -34,6 +34,12 @@ All notable changes to this project are documented here. The format follows
   re-runs `initialize` + `notifications/initialized`, and retries the original
   request once; concurrent expirations share one reconnect, and a second
   failure propagates without looping.
+- MCP argument completion (AU-134): add `McpClient.complete()` for
+  `completion/complete` with prompt/resource references and optional
+  `context.arguments`, validating the `completion.values` response; when a
+  server declares the `completions` capability, load a read-only
+  `mcp__<server>__complete_argument` tool that validates inputs and formats
+  suggestions.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
