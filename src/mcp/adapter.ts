@@ -59,12 +59,25 @@ function scrub(result: ToolResult, secrets: readonly string[]): ToolResult {
   };
 }
 
-/** Convert an MCP tools/call result into an auriga ToolResult. */
+/**
+ * Convert an MCP tools/call result into an auriga ToolResult. Text content
+ * wins because 2025-06-18 servers are expected to include the serialized JSON
+ * there for backwards compatibility; when a server returns only structured
+ * content, expose that JSON instead of an empty tool result.
+ */
 export function mcpResultToToolResult(result: McpCallToolResult): ToolResult {
-  const output = result.content
+  const content = Array.isArray(result.content) ? result.content : [];
+  const text = content
     .filter((item) => item.type === "text" && typeof item.text === "string")
     .map((item) => item.text ?? "")
     .join("");
+  const structured =
+    result.structuredContent !== null &&
+    typeof result.structuredContent === "object" &&
+    !Array.isArray(result.structuredContent)
+      ? JSON.stringify(result.structuredContent)
+      : "";
+  const output = text.length > 0 ? text : structured;
   if (result.isError) {
     return { ok: false, output, truncated: false, error: output };
   }

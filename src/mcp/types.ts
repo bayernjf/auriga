@@ -58,16 +58,22 @@ export interface McpTool {
   name: string;
   description?: string;
   inputSchema: object;
+  /** JSON Schema for `structuredContent` returned by this tool (2025-06-18). */
+  outputSchema?: object;
 }
 
-/** A single entry in a tools/call result; M1 handles text, ignores others. */
+/** A single entry in a tools/call result; text entries become the model-facing output. */
 export interface McpContentItem {
   type: string;
   text?: string;
+  data?: string;
+  mimeType?: string;
 }
 
 export interface McpCallToolResult {
   content: McpContentItem[];
+  /** JSON object result introduced by MCP 2025-06-18. */
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 

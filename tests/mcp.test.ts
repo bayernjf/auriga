@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpClient } from "../src/mcp/client.js";
 import { StdioMcpTransport } from "../src/mcp/stdio.js";
+import type { McpTransport } from "../src/mcp/stdio.js";
 import { mcpResultToToolResult, mcpToolToAurigaTool } from "../src/mcp/adapter.js";
 import { loadMcpServer } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
@@ -14,6 +15,22 @@ const command = process.execPath;
 
 function makeClient(): McpClient {
   return new McpClient(new StdioMcpTransport(command, [serverPath]));
+}
+
+function makeFakeTransport(
+  request: (method: string, params?: unknown) => unknown | Promise<unknown>,
+): McpTransport & { readonly calls: Array<{ method: string; params?: unknown }> } {
+  const calls: Array<{ method: string; params?: unknown }> = [];
+  return {
+    calls,
+    async start() {},
+    async request(method: string, params?: unknown) {
+      calls.push({ method, ...(params !== undefined ? { params } : {}) });
+      return await request(method, params);
+    },
+    async notify() {},
+    async close() {},
+  };
 }
 
 describe("McpClient over stdio", () => {
@@ -180,6 +197,66 @@ describe("McpClient over stdio", () => {
   });
 });
 
+describe("McpClient pagination", () => {
+  it("follows nextCursor across tools, resources and prompts", async () => {
+    const transport = makeFakeTransport((method, params) => {
+      const cursor = (params as { cursor?: string } | undefined)?.cursor;
+      if (method === "tools/list") {
+        return cursor === undefined
+          ? { tools: [{ name: "first", inputSchema: {} }], nextCursor: "tools-2" }
+          : { tools: [{ name: "second", inputSchema: {} }] };
+      }
+      if (method === "resources/list") {
+        return cursor === undefined
+          ? { resources: [{ uri: "file:///a", name: "a" }], nextCursor: "resources-2" }
+          : { resources: [{ uri: "file:///b", name: "b" }] };
+      }
+      if (method === "prompts/list") {
+        return cursor === undefined
+          ? { prompts: [{ name: "p1" }], nextCursor: "prompts-2" }
+          : { prompts: [{ name: "p2" }] };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+
+    expect((await client.listTools()).map((tool) => tool.name)).toEqual(["first", "second"]);
+    expect((await client.listResources()).map((resource) => resource.uri)).toEqual([
+      "file:///a",
+      "file:///b",
+    ]);
+    expect((await client.listPrompts()).map((prompt) => prompt.name)).toEqual(["p1", "p2"]);
+
+    expect(transport.calls).toEqual([
+      { method: "tools/list" },
+      { method: "tools/list", params: { cursor: "tools-2" } },
+      { method: "resources/list" },
+      { method: "resources/list", params: { cursor: "resources-2" } },
+      { method: "prompts/list" },
+      { method: "prompts/list", params: { cursor: "prompts-2" } },
+    ]);
+  });
+
+  it("rejects a repeated pagination cursor instead of looping forever", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "tools/list") return { tools: [], nextCursor: "same" };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    await expect(client.listTools()).rejects.toThrow(/pagination repeated cursor "same"/);
+    expect(transport.calls).toHaveLength(2);
+  });
+
+  it("rejects an invalid nextCursor value", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "resources/list") return { resources: [], nextCursor: 42 };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    await expect(client.listResources()).rejects.toThrow(/invalid nextCursor/);
+  });
+});
+
 describe("mcpResultToToolResult", () => {
   it("joins text content into output", () => {
     const result = mcpResultToToolResult({
@@ -199,6 +276,64 @@ describe("mcpResultToToolResult", () => {
     expect(result.ok).toBe(false);
     expect(result.output).toBe("boom");
     expect(result.error).toBe("boom");
+  });
+
+  it("prefers text content when structuredContent is also present", () => {
+    const result = mcpResultToToolResult({
+      content: [{ type: "text", text: "{\"temperature\":22.5}" }],
+      structuredContent: { temperature: 22.5 },
+    });
+    expect(result).toEqual({ ok: true, output: "{\"temperature\":22.5}", truncated: false });
+  });
+
+  it("falls back to structuredContent JSON when no text content is present", () => {
+    const result = mcpResultToToolResult({
+      content: [],
+      structuredContent: { temperature: 22.5, conditions: "Partly cloudy" },
+    });
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(result.output)).toEqual({ temperature: 22.5, conditions: "Partly cloudy" });
+  });
+
+  it("falls back to structuredContent JSON for an isError result without text", () => {
+    const result = mcpResultToToolResult({
+      content: [{ type: "image", data: "ignored" }],
+      structuredContent: { reason: "rate limited" },
+      isError: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.output).toBe('{"reason":"rate limited"}');
+    expect(result.error).toBe('{"reason":"rate limited"}');
+  });
+
+  it("keeps an empty output when neither text nor structuredContent exists", () => {
+    const result = mcpResultToToolResult({
+      content: [{ type: "image", data: "ignored" }],
+    });
+    expect(result).toEqual({ ok: true, output: "", truncated: false });
+  });
+});
+
+describe("mcpToolToAurigaTool structured content", () => {
+  it("exposes structuredContent-only results through the MCP adapter", async () => {
+    const transport = makeFakeTransport((method) => {
+      if (method === "tools/call") return { content: [], structuredContent: { count: 2 } };
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const tool = mcpToolToAurigaTool(
+      {
+        name: "count",
+        description: "count items",
+        inputSchema: { type: "object", properties: {} },
+        outputSchema: { type: "object", properties: { count: { type: "number" } } },
+      },
+      client,
+      "mock",
+    );
+    const result = await tool.execute({}, { cwd: "/tmp" });
+    expect(result.ok).toBe(true);
+    expect(result.output).toBe('{"count":2}');
   });
 });
 
