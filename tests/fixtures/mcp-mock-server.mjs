@@ -71,7 +71,9 @@ rl.on("line", (line) => {
         capabilities: omitCaps
           ? {}
           : {
-              resources: {},
+              resources: {
+                ...(process.env.MCP_MOCK_RESOURCE_SUBSCRIBE === "1" ? { subscribe: true } : {}),
+              },
               prompts: {},
               ...(process.env.MCP_MOCK_COMPLETIONS === "1" ? { completions: {} } : {}),
             },
@@ -95,6 +97,10 @@ rl.on("line", (line) => {
       });
       break;
     }
+    case "resources/subscribe":
+    case "resources/unsubscribe":
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      break;
     case "prompts/list":
       send({ jsonrpc: "2.0", id: msg.id, result: { prompts } });
       break;
@@ -139,6 +145,13 @@ rl.on("line", (line) => {
       const respond = () => {
         if (params.name === "echo") {
           const text = String(params.arguments?.message ?? "");
+          if (process.env.MCP_MOCK_NOTIFY_ON_CALL === "1") {
+            send({
+              jsonrpc: "2.0",
+              method: "notifications/resources/updated",
+              params: { uri: "file:///notes/readme" },
+            });
+          }
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
         } else if (params.name === "add") {
           const a = Number(params.arguments?.a ?? 0);

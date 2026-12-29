@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { McpClient } from "../src/mcp/client.js";
+import type { McpNotification } from "../src/mcp/types.js";
 import { StreamableHttpMcpTransport } from "../src/mcp/http.js";
 import { loadMcpServer } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
@@ -30,6 +31,7 @@ async function startServer(opts: {
   omitCapabilities?: boolean;
   failStatus?: number;
   deleteStatus?: number;
+  notifyOnResourcesList?: boolean;
 } = {}): Promise<ServerHandle> {
   const seen: RequestSeen[] = [];
   let sessionCounter = 0;
@@ -68,7 +70,7 @@ async function startServer(opts: {
         }
       }
 
-      const reply = (id: number, result: unknown): void => {
+      const reply = (id: number, result: unknown, notifications: unknown[] = []): void => {
         const payload = { jsonrpc: "2.0", id, result };
         const sessionHeader = opts.sessionId && currentSessionId ? { "mcp-session-id": currentSessionId } : {};
         if (opts.sse) {
@@ -77,7 +79,10 @@ async function startServer(opts: {
             ...sessionHeader,
           });
           const sep = opts.crlf ? "\r\n" : "\n";
-          res.end(`data: ${JSON.stringify(payload)}${sep}${sep}`);
+          const frames = [...notifications, payload]
+            .map((message) => `data: ${JSON.stringify(message)}${sep}${sep}`)
+            .join("");
+          res.end(frames);
         } else {
           res.writeHead(200, {
             "content-type": "application/json",
@@ -119,7 +124,19 @@ async function startServer(opts: {
             reply(id, { content: [{ type: "text", text: "ok" }] });
             return;
           case "resources/list":
-            reply(id, { resources: [{ uri: "file:///r", name: "r" }] });
+            reply(
+              id,
+              { resources: [{ uri: "file:///r", name: "r" }] },
+              opts.notifyOnResourcesList
+                ? [
+                    {
+                      jsonrpc: "2.0",
+                      method: "notifications/resources/updated",
+                      params: { uri: "file:///r" },
+                    },
+                  ]
+                : [],
+            );
             return;
           case "resources/read":
             reply(id, { contents: [{ uri: "file:///r", text: "body" }] });
@@ -216,6 +233,23 @@ describe("StreamableHttpMcpTransport", () => {
       expect(init.serverInfo.name).toBe("web");
       const tools = await client.listTools();
       expect(tools.map((t) => t.name)).toEqual(["echo"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("delivers inline SSE notifications to client listeners", async () => {
+    handle = await startServer({ sse: true, notifyOnResourcesList: true });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await client.connect();
+      const received = new Promise<McpNotification>((resolve) => {
+        client.onNotification(resolve);
+      });
+      await client.listResources();
+      const notification = await received;
+      expect(notification.method).toBe("notifications/resources/updated");
+      expect(notification.params).toEqual({ uri: "file:///r" });
     } finally {
       await client.close();
     }

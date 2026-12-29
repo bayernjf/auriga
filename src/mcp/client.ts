@@ -5,6 +5,7 @@ import type {
   McpCompletionReference,
   McpCompletionResult,
   McpGetPromptResult,
+  McpNotificationHandler,
   McpInitializeResult,
   McpPrompt,
   McpPromptMessage,
@@ -66,6 +67,7 @@ export class McpClient {
   private preferredProtocolVersion: string;
   private reconnectPromise: Promise<void> | undefined;
   private sessionGeneration = 0;
+  private readonly notificationHandlers = new Set<McpNotificationHandler>();
 
   constructor(transport: McpTransport, options: McpClientOptions = {}) {
     this.transport = transport;
@@ -77,6 +79,15 @@ export class McpClient {
       );
     }
     this.preferredProtocolVersion = preferred;
+    this.transport.setNotificationHandler?.((notification) => {
+      for (const handler of [...this.notificationHandlers]) {
+        try {
+          handler(notification);
+        } catch {
+          // A listener must not break the transport or other listeners.
+        }
+      }
+    });
   }
 
   /** Capabilities the server advertised during initialize (empty before connect). */
@@ -141,6 +152,22 @@ export class McpClient {
     const contents = (result as { contents?: McpResourceContent[] } | undefined)?.contents;
     if (!Array.isArray(contents)) throw new Error("MCP resources/read response missing contents array");
     return contents;
+  }
+
+  async subscribeResource(uri: string): Promise<void> {
+    await this.request("resources/subscribe", { uri });
+  }
+
+  async unsubscribeResource(uri: string): Promise<void> {
+    await this.request("resources/unsubscribe", { uri });
+  }
+
+  /** Listen for server-initiated notifications (e.g. resources/updated). */
+  onNotification(handler: McpNotificationHandler): () => void {
+    this.notificationHandlers.add(handler);
+    return () => {
+      this.notificationHandlers.delete(handler);
+    };
   }
 
   async listPrompts(): Promise<McpPrompt[]> {

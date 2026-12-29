@@ -3,7 +3,13 @@ import { McpClient } from "./client.js";
 import { StdioMcpTransport, type McpTransport } from "./stdio.js";
 import { StreamableHttpMcpTransport } from "./http.js";
 import { SseMcpTransport } from "./sse.js";
-import { registerMcpCompletions, registerMcpPrompts, registerMcpResources, registerMcpTools } from "./adapter.js";
+import {
+  registerMcpCompletions,
+  registerMcpPrompts,
+  registerMcpResourceSubscriptions,
+  registerMcpResources,
+  registerMcpTools,
+} from "./adapter.js";
 import { assertMcpServerName, McpConfigError } from "./config.js";
 import { redactSecrets } from "./redact.js";
 import type { McpServerInfo } from "./types.js";
@@ -86,7 +92,17 @@ export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Prom
     // Resources and prompts are only surfaced when the server advertises the
     // matching capability, so an unsupported method never becomes a tool the
     // model could call into a protocol error.
-    if (init.capabilities.resources) toolCount += registerMcpResources(host, client, spec.name, secrets);
+    if (init.capabilities.resources) {
+      toolCount += registerMcpResources(host, client, spec.name, secrets);
+      const resources = init.capabilities.resources;
+      if (
+        typeof resources === "object" &&
+        resources !== null &&
+        (resources as { subscribe?: unknown }).subscribe === true
+      ) {
+        toolCount += registerMcpResourceSubscriptions(host, client, spec.name, secrets);
+      }
+    }
     if (init.capabilities.prompts) toolCount += registerMcpPrompts(host, client, spec.name, secrets);
     if (init.capabilities.completions) toolCount += registerMcpCompletions(host, client, spec.name, secrets);
     return { name: spec.name, serverInfo: init.serverInfo, toolCount, client };

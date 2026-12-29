@@ -3,6 +3,7 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import { McpClient } from "../src/mcp/client.js";
+import type { McpNotification } from "../src/mcp/types.js";
 import { SseMcpTransport, sseReconnectDelay } from "../src/mcp/sse.js";
 import { loadMcpServer } from "../src/mcp/load.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
@@ -22,6 +23,7 @@ interface ServerOptions {
   dropMethod?: string;
   endStreamOnDrop?: boolean;
   protocolVersion?: string;
+  notifyOnSubscribe?: boolean;
 }
 
 interface ServerHandle {
@@ -74,6 +76,9 @@ function replyFor(
         id: message.id,
         result: { contents: [{ uri: params?.uri, text: "body" }] },
       };
+    case "resources/subscribe":
+    case "resources/unsubscribe":
+      return { jsonrpc: "2.0", id: message.id, result: {} };
     case "prompts/list":
       return { jsonrpc: "2.0", id: message.id, result: { prompts: [{ name: "p", description: "pd" }] } };
     case "prompts/get":
@@ -134,6 +139,18 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
       if (req.method === "POST" && req.url?.startsWith("/messages")) {
         res.writeHead(202);
         res.end();
+        if (options.notifyOnSubscribe && body?.method === "resources/subscribe") {
+          const uri = String((body.params as { uri?: unknown } | undefined)?.uri ?? "");
+          const note = {
+            jsonrpc: "2.0",
+            method: "notifications/resources/updated",
+            params: { uri },
+          };
+          setTimeout(() => {
+            if (!stream || stream.writableEnded) return;
+            stream.write(`event: message\ndata: ${JSON.stringify(note)}\n\n`);
+          }, 1);
+        }
         if (body && body.id !== undefined && body.method !== options.dropMethod) {
           const payload = replyFor(
             body as { id: number; method?: string; params?: unknown },
@@ -396,6 +413,23 @@ describe("SseMcpTransport", () => {
         (initialize?.body as { params?: { protocolVersion?: string } })?.params?.protocolVersion,
       ).toBe("2024-11-05");
       expect(posts.every((entry) => entry.headers["mcp-protocol-version"] === undefined)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("delivers legacy SSE resource notifications to client listeners", async () => {
+    handle = await startLegacyServer({ notifyOnSubscribe: true });
+    const client = new McpClient(new SseMcpTransport(handle.url));
+    try {
+      await client.connect();
+      const received = new Promise<McpNotification>((resolve) => {
+        client.onNotification(resolve);
+      });
+      await client.subscribeResource("file:///r");
+      const notification = await received;
+      expect(notification.method).toBe("notifications/resources/updated");
+      expect(notification.params).toEqual({ uri: "file:///r" });
     } finally {
       await client.close();
     }
