@@ -21,6 +21,8 @@ export const runShellTool: Tool = {
     required: ["command"],
   },
   dangerLevel: 3,
+  // Owns per-call timeoutMs (default 30s, max 600s); opt out of executor guard.
+  timeoutMs: 0,
   async execute(input, ctx: ToolContext): Promise<ToolResult> {
     const { command, timeoutMs: requestedTimeout } = input as { command?: unknown; timeoutMs?: unknown };
     if (typeof command !== "string") {

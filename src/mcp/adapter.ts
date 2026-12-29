@@ -27,6 +27,8 @@ export function mcpToolToAurigaTool(
     // The server name leads, so a client can tell where a tool came from.
     description: mcpTool.description ? `${serverName}: ${mcpTool.description}` : serverName,
     inputSchema: mcpTool.inputSchema,
+    // The MCP transport owns the request timeout; do not impose a second cap.
+    timeoutMs: 0,
     async execute(input: unknown): Promise<ToolResult> {
       try {
         return scrub(mcpResultToToolResult(await client.callTool(mcpTool.name, input)), secrets);
@@ -98,6 +100,7 @@ export function mcpResourceTools(client: McpClient, serverName: string, secrets:
       description: `${serverName}: list the resources this MCP server exposes`,
       inputSchema: { type: "object", properties: {} },
       dangerLevel: 0,
+      timeoutMs: 0,
       async execute(): Promise<ToolResult> {
         return runScrubbed(async () => formatResourceList(await client.listResources()), secrets);
       },
@@ -111,6 +114,7 @@ export function mcpResourceTools(client: McpClient, serverName: string, secrets:
         required: ["uri"],
       },
       dangerLevel: 0,
+      timeoutMs: 0,
       async execute(input: unknown): Promise<ToolResult> {
         const uri = (input as { uri?: unknown } | undefined)?.uri;
         if (typeof uri !== "string" || uri.length === 0) {
@@ -129,6 +133,7 @@ export function mcpPromptTools(client: McpClient, serverName: string, secrets: r
       description: `${serverName}: list the prompt templates this MCP server exposes`,
       inputSchema: { type: "object", properties: {} },
       dangerLevel: 0,
+      timeoutMs: 0,
       async execute(): Promise<ToolResult> {
         return runScrubbed(async () => formatPromptList(await client.listPrompts()), secrets);
       },
@@ -145,6 +150,7 @@ export function mcpPromptTools(client: McpClient, serverName: string, secrets: r
         required: ["name"],
       },
       dangerLevel: 0,
+      timeoutMs: 0,
       async execute(input: unknown): Promise<ToolResult> {
         const raw = input as { name?: unknown; arguments?: unknown } | undefined;
         const name = raw?.name;

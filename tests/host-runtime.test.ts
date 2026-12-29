@@ -5,7 +5,7 @@ import { buildRegistry, buildRuntime } from "../src/host/runtime.js";
 import { MockAdapter } from "../src/model/mock.js";
 import { SemanticMemoryStore } from "../src/memory/semantic-store.js";
 import { makeTempDir } from "./helpers/run-cli.js";
-import type { Permission, PermissionDecision, Tool, ToolCall, ToolContext } from "../src/types.js";
+import type { Permission, PermissionDecision, Tool, ToolCall, ToolContext, ToolResult } from "../src/types.js";
 import type { Skill } from "../src/skill/types.js";
 
 const model = new MockAdapter([{ role: "assistant", content: "Done." }]);
@@ -134,6 +134,20 @@ describe("buildRuntime", () => {
     expect(seen).toEqual(["read_file"]);
     expect(result.ok).toBe(false);
     expect(result.error).toBe("the host said no");
+  });
+
+  it("passes the executor tool timeout into the runtime", async () => {
+    const runtime = buildRuntime({ ...base, toolTimeoutMs: 25 });
+    runtime.registry.register({
+      name: "hang",
+      description: "never settles",
+      inputSchema: { type: "object" },
+      execute: () => new Promise<ToolResult>(() => {}),
+    });
+
+    const result = await runtime.executor.run({ id: "1", name: "hang", arguments: {} }, { cwd: "/tmp" });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('tool "hang" timed out after 25ms');
   });
 
   it("keeps two sessions independent", () => {

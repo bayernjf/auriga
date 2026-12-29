@@ -51,6 +51,8 @@ export function makeRunSkillScriptTool(skills: Skill[]): Tool {
       required: ["skill", "script"],
     },
     dangerLevel: 3,
+    // Owns per-call timeoutMs (default 30s, max 600s); opt out of executor guard.
+    timeoutMs: 0,
     async execute(input, ctx: ToolContext): Promise<ToolResult> {
       const raw = input as { skill?: unknown; script?: unknown; args?: unknown; timeoutMs?: unknown };
       if (typeof raw.skill !== "string") return fail("skill must be a string");

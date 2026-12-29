@@ -83,6 +83,8 @@ export interface RuntimeOptions extends RegistryOptions {
   backend?: ConfiguredBackendKind;
   /** Host lifecycle hooks (settings.json); passed to the tool executor. */
   hostHooks?: HostHooks;
+  /** Executor-level per-tool timeout in milliseconds (default 120000; 0 disables). */
+  toolTimeoutMs?: number;
 }
 
 export interface Runtime {
@@ -163,6 +165,7 @@ export function buildRuntime(options: RuntimeOptions): Runtime {
       config.maxOutputTokens,
       permission,
       options.hostHooks,
+      options.toolTimeoutMs,
     ),
     assembler,
     model: options.model,

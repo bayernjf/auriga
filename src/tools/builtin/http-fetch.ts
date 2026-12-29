@@ -100,6 +100,8 @@ export const httpFetchTool: Tool = {
   },
   dangerLevel: 3,
   outputContract: { requiredFields: ["status", "url", "body"] },
+  // Owns per-call timeoutMs (default 20s, max 60s); opt out of executor guard.
+  timeoutMs: 0,
   async execute(input, ctx: ToolContext): Promise<ToolResult> {
     const args = (input ?? {}) as FetchInput;
     if (typeof args.url !== "string" || args.url.trim() === "") {

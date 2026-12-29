@@ -123,6 +123,7 @@ Run:
   -C, --cwd <dir>          Working directory (default: current directory)
   --max-turns <n>          Turn cap (default: 50)
   --max-output-tokens <n>  Tool output cap (default: 8000)
+  --tool-timeout <ms>      Per-tool executor timeout; 0 disables the default guard (default: 120000)
   --danger-level <0-3>     Maximum allowed tool danger (default: 1)
   --dangerously-skip-permissions  Same as --danger-level 3
   --permission-mode <mode> default (keep the current level) | bypassPermissions (same as --danger-level 3)
@@ -1212,6 +1213,7 @@ async function runImproveCommand(args: CliArgs, model: ModelAdapter, usingMock: 
       // for interactive use, not the harness.
       dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
       ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+      ...(args.toolTimeoutMs !== undefined ? { toolTimeoutMs: args.toolTimeoutMs } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
       ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
       ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
@@ -1530,6 +1532,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     // Same as --improve: the disposable worktree needs D3 to run its tests.
     dangerLevel: resolveDangerLevel(args.dangerLevel ?? 3),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+    ...(args.toolTimeoutMs !== undefined ? { toolTimeoutMs: args.toolTimeoutMs } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(args.planMode ? { planMode: true } : {}),
@@ -1622,6 +1625,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     // Memory A/B tasks only write inside the workspace (D1), never run tests.
     dangerLevel: resolveDangerLevel(args.dangerLevel ?? 1),
     ...(args.maxOutputTokens !== undefined ? { maxOutputTokens: args.maxOutputTokens } : {}),
+    ...(args.toolTimeoutMs !== undefined ? { toolTimeoutMs: args.toolTimeoutMs } : {}),
     ...(args.compress !== undefined ? { compress: args.compress } : {}),
     ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
     ...(args.lsp ? { lsp: { ...(args.lspConfig !== undefined ? { config: args.lspConfig } : {}) } } : {}),
@@ -1777,6 +1781,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       dangerLevel: (args.dangerLevel ?? 0) as DangerLevel,
       maxTurns: args.maxTurns,
       maxOutputTokens: args.maxOutputTokens,
+      ...(args.toolTimeoutMs !== undefined ? { toolTimeoutMs: args.toolTimeoutMs } : {}),
       systemPrompt: loadPromptFile(args.promptFile).current(),
       ...(args.appendSystemPrompt !== undefined ? { appendSystemPrompt: args.appendSystemPrompt } : {}),
       ...(skills.length > 0 ? { skills } : {}),
@@ -2113,6 +2118,7 @@ async function main(): Promise<void> {
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
     maxOutputTokens: args.maxOutputTokens,
+    ...(args.toolTimeoutMs !== undefined ? { toolTimeoutMs: args.toolTimeoutMs } : {}),
     dangerLevel,
     permission: sessionPermission,
     model,

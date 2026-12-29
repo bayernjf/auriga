@@ -292,3 +292,19 @@ describe("parseArgs", () => {
     expect(args.goal).toBe("doctor");
   });
 });
+
+describe("--tool-timeout", () => {
+  it("parses a non-negative integer, including zero to disable the guard", () => {
+    expect(parseArgs(["goal"]).toolTimeoutMs).toBeUndefined();
+    expect(parseArgs(["--tool-timeout", "90000", "goal"]).toolTimeoutMs).toBe(90_000);
+    expect(parseArgs(["--tool-timeout", "0", "goal"]).toolTimeoutMs).toBe(0);
+    expect(parseArgs(["goal"]).usageError).toBeUndefined();
+  });
+
+  it("rejects missing and invalid values as usage errors", () => {
+    expect(parseArgs(["--tool-timeout"]).usageError).toContain("requires a value");
+    expect(parseArgs(["--tool-timeout", "-1", "goal"]).usageError).toContain("non-negative integer");
+    expect(parseArgs(["--tool-timeout", "1.5", "goal"]).usageError).toContain("non-negative integer");
+    expect(parseArgs(["--tool-timeout", "abc", "goal"]).usageError).toContain("non-negative integer");
+  });
+});
