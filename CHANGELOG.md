@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Unified per-tool execution timeout (AU-127): `DefaultToolExecutor` now bounds
+  tool calls at 120 seconds by default and returns a failed result instead of
+  hanging the loop when a plugin or custom tool never settles. `Tool.timeoutMs`
+  overrides the default (`0` opts out for self-timed tools), the executor aborts
+  a derived signal on timeout, and built-ins/MCP tools that own their own
+  deadlines opt out. `--tool-timeout <ms>` configures the default across CLI,
+  ACP, eval, improve, memory-ab and regression runs.
 - MCP stdio request timeout and lifecycle cleanup (AU-126): stdio requests now
   default to a 30-second timeout (`StdioMcpOptions.timeoutMs`), late responses
   are ignored after a timeout, and pending requests are rejected when the child
