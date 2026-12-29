@@ -104,6 +104,7 @@
 | [`iteration/2026-12-29-au-130.md`](iteration/2026-12-29-au-130.md) | AU-130 MCP 资源模板列表：resources/templates/list 分页、`list_resource_templates` 工具、格式化与传输测试 |
 | [`iteration/2026-12-29-au-131.md`](iteration/2026-12-29-au-131.md) | AU-131 Streamable HTTP 会话关闭清理：close 发送 best-effort DELETE（带 Mcp-Session-Id / 协议版本头），忽略 405 与网络错误 |
 | [`iteration/2026-12-29-au-132.md`](iteration/2026-12-29-au-132.md) | AU-132 MCP outputSchema 校验：成功结果必须匹配 structuredContent，失败返回 JSON 路径，附带 JSON Schema 子集校验器 |
+| [`iteration/2026-12-29-au-133.md`](iteration/2026-12-29-au-133.md) | AU-133 Streamable HTTP 会话过期恢复：404 时清除旧会话并重新 initialize，重试原请求一次，并发重连去重 |
 | [`iteration/2026-12-28-real-eval-au121-recheck.md`](iteration/2026-12-28-real-eval-au121-recheck.md) | 2026-12-28 real eval 单例复跑：credential-paths / usage-gaps 结果、失败原因与后续 |
 | [`iteration/2026-12-29-usage-gaps-completion.md`](iteration/2026-12-29-usage-gaps-completion.md) | 2026-12-29 usage-gaps 自然完成复验：maxTurns 160，139 turns / 1,452,565ms / 10,830,034 tokens，reason=completed |
 | [`iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`](iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md) | 2026-12-29 model-hub 接入 deepseek-v4.1-flash 与 real eval 六例新基线（6/6 PASS，254 turns / 11,229,609 tokens） |
@@ -117,7 +118,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 85 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 86 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

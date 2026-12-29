@@ -15,6 +15,14 @@ import type { McpTransport } from "./stdio.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** The server rejected a stateful session with 404; a new initialize is required. */
+export class McpHttpSessionExpiredError extends Error {
+  constructor() {
+    super("MCP HTTP session expired (status 404); a new session must be initialized");
+    this.name = "McpHttpSessionExpiredError";
+  }
+}
+
 export interface StreamableHttpOptions {
   timeoutMs?: number;
 }
@@ -112,19 +120,33 @@ export class StreamableHttpMcpTransport implements McpTransport {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     try {
+      const hadSession = this.sessionId !== undefined;
       const headers = this.requestHeaders({
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
       });
       const res = await fetch(this.url, { method: "POST", headers, body, signal: controller.signal });
 
-      const sid = res.headers.get("mcp-session-id");
-      if (sid) this.sessionId = sid;
-
       if (!res.ok) {
+        if (res.status === 404 && hadSession) {
+          // MCP 2025-06-18 §Session Management: a 404 for a request carrying
+          // Mcp-Session-Id means the session is gone; clear it so the client
+          // can send a fresh InitializeRequest without a session ID.
+          try {
+            await res.body?.cancel();
+          } catch {
+            // Ignore body cleanup errors; the 404 still means session expiry.
+          }
+          this.sessionId = undefined;
+          this.protocolVersion = undefined;
+          throw new McpHttpSessionExpiredError();
+        }
         const text = await res.text().catch(() => "");
         throw new Error(`MCP HTTP request failed with status ${String(res.status)}: ${truncate(text)}`);
       }
+
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) this.sessionId = sid;
 
       const raw = await res.text();
       if (expectId === undefined) return undefined; // a notification has no response to correlate

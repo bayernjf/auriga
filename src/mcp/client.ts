@@ -1,3 +1,4 @@
+import { McpHttpSessionExpiredError } from "./http.js";
 import type {
   McpCallToolResult,
   McpGetPromptResult,
@@ -60,6 +61,8 @@ export class McpClient {
   private transport: McpTransport;
   private _capabilities: McpServerCapabilities = {};
   private preferredProtocolVersion: string;
+  private reconnectPromise: Promise<void> | undefined;
+  private sessionGeneration = 0;
 
   constructor(transport: McpTransport, options: McpClientOptions = {}) {
     this.transport = transport;
@@ -118,7 +121,7 @@ export class McpClient {
   }
 
   async callTool(name: string, args: unknown): Promise<McpCallToolResult> {
-    const result = await this.transport.request("tools/call", { name, arguments: args });
+    const result = await this.request("tools/call", { name, arguments: args });
     return result as McpCallToolResult;
   }
 
@@ -131,7 +134,7 @@ export class McpClient {
   }
 
   async readResource(uri: string): Promise<McpResourceContent[]> {
-    const result = await this.transport.request("resources/read", { uri });
+    const result = await this.request("resources/read", { uri });
     const contents = (result as { contents?: McpResourceContent[] } | undefined)?.contents;
     if (!Array.isArray(contents)) throw new Error("MCP resources/read response missing contents array");
     return contents;
@@ -151,7 +154,7 @@ export class McpClient {
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
-      const result = await this.transport.request(
+      const result = await this.request(
         method,
         cursor === undefined ? undefined : { cursor },
       );
@@ -173,10 +176,43 @@ export class McpClient {
   }
 
   async getPrompt(name: string, args?: unknown): Promise<McpGetPromptResult> {
-    const result = await this.transport.request("prompts/get", { name, ...(args !== undefined ? { arguments: args } : {}) });
+    const result = await this.request("prompts/get", { name, ...(args !== undefined ? { arguments: args } : {}) });
     const messages = (result as { messages?: McpPromptMessage[] } | undefined)?.messages;
     if (!Array.isArray(messages)) throw new Error("MCP prompts/get response missing messages array");
     return result as McpGetPromptResult;
+  }
+
+  /**
+   * Send one request, transparently starting a fresh MCP session once when
+   * an HTTP session expires (404 on a request carrying Mcp-Session-Id). The
+   * original request is retried at most once after re-initialization.
+   */
+  private async request(method: string, params?: unknown): Promise<unknown> {
+    const generation = this.sessionGeneration;
+    try {
+      return await this.transport.request(method, params);
+    } catch (error) {
+      if (!(error instanceof McpHttpSessionExpiredError)) throw error;
+      if (generation === this.sessionGeneration) {
+        this.sessionGeneration += 1;
+        await this.reconnect();
+      } else if (this.reconnectPromise !== undefined) {
+        await this.reconnectPromise;
+      }
+      return await this.transport.request(method, params);
+    }
+  }
+
+  private reconnect(): Promise<void> {
+    if (this.reconnectPromise === undefined) {
+      this.reconnectPromise = (async () => {
+        this._capabilities = {};
+        await this.connect();
+      })().finally(() => {
+        this.reconnectPromise = undefined;
+      });
+    }
+    return this.reconnectPromise;
   }
 
   async close(): Promise<void> {

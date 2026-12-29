@@ -16,6 +16,8 @@ interface RequestSeen {
 interface ServerHandle {
   url: string;
   seen: RequestSeen[];
+  expireSessions: () => void;
+  rejectNewSessions: () => void;
   close: () => Promise<void>;
 }
 
@@ -30,6 +32,10 @@ async function startServer(opts: {
   deleteStatus?: number;
 } = {}): Promise<ServerHandle> {
   const seen: RequestSeen[] = [];
+  let sessionCounter = 0;
+  let currentSessionId = opts.sessionId;
+  const activeSessions = new Set<string>();
+  let rejectNewSessions = false;
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -52,19 +58,30 @@ async function startServer(opts: {
         body: message,
       });
 
+      if (opts.sessionId && message.method !== "initialize" && message.id !== undefined && message.id !== null) {
+        const incoming = req.headers["mcp-session-id"];
+        const incomingSession = Array.isArray(incoming) ? incoming[0] : incoming;
+        if (incomingSession !== undefined && !activeSessions.has(incomingSession)) {
+          res.writeHead(404, { "content-type": "text/plain" });
+          res.end("session expired");
+          return;
+        }
+      }
+
       const reply = (id: number, result: unknown): void => {
         const payload = { jsonrpc: "2.0", id, result };
+        const sessionHeader = opts.sessionId && currentSessionId ? { "mcp-session-id": currentSessionId } : {};
         if (opts.sse) {
           res.writeHead(200, {
             "content-type": "text/event-stream",
-            ...(opts.sessionId ? { "mcp-session-id": opts.sessionId } : {}),
+            ...sessionHeader,
           });
           const sep = opts.crlf ? "\r\n" : "\n";
           res.end(`data: ${JSON.stringify(payload)}${sep}${sep}`);
         } else {
           res.writeHead(200, {
             "content-type": "application/json",
-            ...(opts.sessionId ? { "mcp-session-id": opts.sessionId } : {}),
+            ...sessionHeader,
           });
           res.end(JSON.stringify(payload));
         }
@@ -78,6 +95,11 @@ async function startServer(opts: {
         }
         switch (method) {
           case "initialize": {
+            if (opts.sessionId) {
+              sessionCounter += 1;
+              currentSessionId = sessionCounter === 1 ? opts.sessionId : `${opts.sessionId}-${String(sessionCounter)}`;
+              if (!rejectNewSessions) activeSessions.add(currentSessionId);
+            }
             const result: Record<string, unknown> = {
               ...(opts.omitProtocolVersion ? {} : { protocolVersion: opts.protocolVersion ?? "2024-11-05" }),
               capabilities: opts.omitCapabilities ? {} : { resources: {}, prompts: {} },
@@ -115,6 +137,15 @@ async function startServer(opts: {
       };
 
       if (message.id === undefined || message.id === null) {
+        if (opts.sessionId) {
+          const incoming = req.headers["mcp-session-id"];
+          const incomingSession = Array.isArray(incoming) ? incoming[0] : incoming;
+          if (incomingSession !== undefined && !activeSessions.has(incomingSession)) {
+            res.writeHead(404, { "content-type": "text/plain" });
+            res.end("session expired");
+            return;
+          }
+        }
         // notification (e.g. notifications/initialized): 202 with no body.
         res.writeHead(202, { "content-type": "application/json" });
         res.end();
@@ -131,6 +162,10 @@ async function startServer(opts: {
   return {
     url: `http://127.0.0.1:${String(port)}/mcp`,
     seen,
+    expireSessions: () => activeSessions.clear(),
+    rejectNewSessions: () => {
+      rejectNewSessions = true;
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -264,6 +299,73 @@ describe("StreamableHttpMcpTransport", () => {
     await client.connect();
     await expect(client.close()).resolves.toBeUndefined();
     expect(handle.seen.filter((entry) => entry.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("reinitializes and retries once when a session expires with 404", async () => {
+    handle = await startServer({ sessionId: "sess-exp", protocolVersion: "2025-06-18" });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await client.connect();
+      handle.expireSessions();
+
+      const tools = await client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["echo"]);
+
+      const initializes = handle.seen.filter(
+        (entry) => (entry.body as { method?: string })?.method === "initialize",
+      );
+      expect(initializes).toHaveLength(2);
+      expect(initializes[1]?.headers["mcp-session-id"]).toBeUndefined();
+      expect(initializes[1]?.headers["mcp-protocol-version"]).toBeUndefined();
+
+      const initialized = handle.seen.filter(
+        (entry) => (entry.body as { method?: string })?.method === "notifications/initialized",
+      );
+      expect(initialized).toHaveLength(2);
+      expect(initialized[1]?.headers["mcp-session-id"]).toBe("sess-exp-2");
+      expect(initialized[1]?.headers["mcp-protocol-version"]).toBe("2025-06-18");
+
+      const listCalls = handle.seen.filter(
+        (entry) => (entry.body as { method?: string })?.method === "tools/list",
+      );
+      expect(listCalls).toHaveLength(2);
+      expect(listCalls[0]?.headers["mcp-session-id"]).toBe("sess-exp");
+      expect(listCalls[1]?.headers["mcp-session-id"]).toBe("sess-exp-2");
+    } finally {
+      await client.close();
+    }
+    const deletes = handle.seen.filter((entry) => entry.method === "DELETE");
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.headers["mcp-session-id"]).toBe("sess-exp-2");
+  });
+
+  it("keeps a 404 without a session id as a normal transport error", async () => {
+    handle = await startServer({ failStatus: 404 });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await expect(client.connect()).rejects.toThrow(/status 404/);
+    } finally {
+      await client.close();
+    }
+    expect(
+      handle.seen.filter((entry) => (entry.body as { method?: string })?.method === "initialize"),
+    ).toHaveLength(1);
+  });
+
+  it("does not loop when the new session is rejected during reinitialization", async () => {
+    handle = await startServer({ sessionId: "sess-reject", protocolVersion: "2025-06-18" });
+    const client = new McpClient(new StreamableHttpMcpTransport(handle.url));
+    try {
+      await client.connect();
+      handle.expireSessions();
+      handle.rejectNewSessions();
+      await expect(client.listTools()).rejects.toThrow(/session expired/);
+      expect(
+        handle.seen.filter((entry) => (entry.body as { method?: string })?.method === "initialize"),
+      ).toHaveLength(2);
+    } finally {
+      await client.close();
+    }
   });
 
   it("does not send MCP-Protocol-Version to a 2024-11-05 server", async () => {
