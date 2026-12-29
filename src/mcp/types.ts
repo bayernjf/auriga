@@ -5,6 +5,12 @@
 
 export type JsonRpcId = string | number;
 
+/** Per-request options shared by every MCP transport. */
+export interface McpRequestOptions {
+  /** Abort the request and send `notifications/cancelled` best-effort. */
+  signal?: AbortSignal;
+}
+
 export interface McpRequest {
   jsonrpc: "2.0";
   id: JsonRpcId;

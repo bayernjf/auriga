@@ -554,6 +554,39 @@ describe("StreamableHttpMcpTransport", () => {
     }
   });
 
+  it("aborts an in-flight request and sends notifications/cancelled on caller abort", async () => {
+    const server = await startServer({ callDelayMs: 500 });
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { timeoutMs: 5000 }),
+    );
+    try {
+      await client.connect();
+      const controller = new AbortController();
+      const pending = client.callTool("echo", {}, { signal: controller.signal });
+      setTimeout(() => controller.abort("caller cancelled"), 40);
+      await expect(pending).rejects.toMatchObject({
+        name: "AbortError",
+        message: /MCP HTTP request "tools\/call" aborted/,
+      });
+      await waitUntil(() =>
+        server.seen.some(
+          (entry) =>
+            entry.method === "POST" &&
+            (entry.body as { method?: unknown } | undefined)?.method === "notifications/cancelled",
+        ),
+      );
+      const cancel = server.seen.find(
+        (entry) =>
+          entry.method === "POST" &&
+          (entry.body as { method?: unknown } | undefined)?.method === "notifications/cancelled",
+      )?.body as { params?: unknown };
+      expect(cancel.params).toEqual({ requestId: 2, reason: "caller cancelled" });
+    } finally {
+      await client.close();
+    }
+  });
+
   it("parses CRLF-delimited SSE events", async () => {
     handle = await startServer({ sse: true, crlf: true });
     const client = new McpClient(new StreamableHttpMcpTransport(handle.url));

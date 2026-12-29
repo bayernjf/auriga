@@ -4,10 +4,12 @@ import type {
   McpNotification,
   McpNotificationHandler,
   McpRequest,
+  McpRequestOptions,
   McpResponse,
   McpServerRequest,
   McpServerRequestHandler,
 } from "./types.js";
+import { abortReasonText, mcpAbortError } from "./cancel.js";
 import { respondToServerRequest } from "./respond.js";
 import type { McpTransport } from "./stdio.js";
 
@@ -98,7 +100,9 @@ export class StreamableHttpMcpTransport implements McpTransport {
     void this.runNotificationStream(generation);
   }
 
-  async request(method: string, params?: unknown): Promise<unknown> {
+  async request(method: string, params?: unknown, options?: McpRequestOptions): Promise<unknown> {
+    const signal = options?.signal;
+    if (signal?.aborted) throw mcpAbortError("HTTP", method);
     const id: JsonRpcId = this.nextId++;
     const req: McpRequest = {
       jsonrpc: "2.0",
@@ -106,7 +110,10 @@ export class StreamableHttpMcpTransport implements McpTransport {
       method,
       ...(params !== undefined ? { params } : {}),
     };
-    const message = await this.post(JSON.stringify(req), id);
+    const message = await this.post(JSON.stringify(req), id, {
+      ...(signal ? { signal } : {}),
+      method,
+    });
     if (!message) throw new Error(`MCP HTTP request "${method}" got no response`);
     if (message.error) throw new Error(message.error.message);
     return message.result;
@@ -156,10 +163,24 @@ export class StreamableHttpMcpTransport implements McpTransport {
   }
 
   /** POST one JSON-RPC message; `expectId` correlating to a response is optional for notifications. */
-  private async post(body: string, expectId: JsonRpcId | undefined): Promise<McpResponse | undefined> {
+  private async post(
+    body: string,
+    expectId: JsonRpcId | undefined,
+    requestOptions?: { signal?: AbortSignal; method?: string },
+  ): Promise<McpResponse | undefined> {
     const controller = new AbortController();
     this.activeControllers.add(controller);
+    const signal = requestOptions?.signal;
     let timedOut = false;
+    let callerAborted = false;
+    const onAbort = (): void => {
+      callerAborted = true;
+      controller.abort();
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -207,6 +228,10 @@ export class StreamableHttpMcpTransport implements McpTransport {
       if (!match) throw new Error(`MCP HTTP response missing a result for id ${String(expectId)}`);
       return match;
     } catch (error) {
+      if (callerAborted) {
+        if (expectId !== undefined) this.sendCancelled(expectId, abortReasonText(signal?.reason));
+        throw mcpAbortError("HTTP", requestOptions?.method ?? "request");
+      }
       if (timedOut) {
         if (expectId !== undefined) this.sendCancelled(expectId, "request timed out");
         throw new Error(`MCP HTTP request timed out after ${this.timeoutMs}ms`);
@@ -214,6 +239,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
       throw error;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       this.activeControllers.delete(controller);
     }
   }

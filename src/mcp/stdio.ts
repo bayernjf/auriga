@@ -8,7 +8,9 @@ import type {
   McpServerRequest,
   McpServerRequestHandler,
 } from "./types.js";
+import { abortReasonText, mcpAbortError } from "./cancel.js";
 import { respondToServerRequest } from "./respond.js";
+import type { McpRequestOptions } from "./types.js";
 
 /**
  * Transport abstraction over which an McpClient speaks JSON-RPC. stdio is the
@@ -18,7 +20,7 @@ import { respondToServerRequest } from "./respond.js";
  */
 export interface McpTransport {
   start(): Promise<void>;
-  request(method: string, params?: unknown): Promise<unknown>;
+  request(method: string, params?: unknown, options?: McpRequestOptions): Promise<unknown>;
   notify(method: string, params?: unknown): void | Promise<void>;
   close(): Promise<void>;
   /** Protocol revision this transport should offer in `initialize` (defaults to latest). */
@@ -135,11 +137,13 @@ export class StdioMcpTransport implements McpTransport {
     });
   }
 
-  request(method: string, params?: unknown): Promise<unknown> {
+  request(method: string, params?: unknown, options?: McpRequestOptions): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error("MCP stdio transport closed"));
     if (this.failure) return Promise.reject(this.failure);
     const child = this.child;
     if (!child) throw new Error("transport not started");
+    const signal = options?.signal;
+    if (signal?.aborted) return Promise.reject(mcpAbortError("stdio", method));
     const id: JsonRpcId = this.nextId++;
     const req: McpRequest = {
       jsonrpc: "2.0",
@@ -148,7 +152,20 @@ export class StdioMcpTransport implements McpTransport {
       ...(params !== undefined ? { params } : {}),
     };
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let timer: ReturnType<typeof setTimeout>;
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = (): void => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        cleanup();
+        this.sendCancelled(id, abortReasonText(signal?.reason));
+        reject(mcpAbortError("stdio", method));
+      };
+      timer = setTimeout(() => {
         const entry = this.pending.get(id);
         if (!entry) return;
         this.pending.delete(id);
@@ -158,15 +175,22 @@ export class StdioMcpTransport implements McpTransport {
       timer.unref?.();
       this.pending.set(id, {
         resolve: (value: unknown) => {
-          clearTimeout(timer);
+          cleanup();
           resolve(value);
         },
         reject: (err: Error) => {
-          clearTimeout(timer);
+          cleanup();
           reject(err);
         },
         timer,
       });
+      if (signal?.aborted) {
+        this.pending.delete(id);
+        cleanup();
+        reject(mcpAbortError("stdio", method));
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
       try {
         child.stdin.write(`${JSON.stringify(req)}\n`, (err?: Error | null) => {
           if (err) this.rejectPending(id, new Error(`MCP stdio transport write failed: ${err.message}`));

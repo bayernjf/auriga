@@ -12,6 +12,7 @@ import type {
   McpInitializeResult,
   McpPrompt,
   McpPromptMessage,
+  McpRequestOptions,
   McpResource,
   McpResourceContent,
   McpResourceTemplate,
@@ -168,37 +169,45 @@ export class McpClient {
     };
   }
 
-  async listTools(): Promise<McpTool[]> {
-    return this.requestList<McpTool>("tools/list", "tools");
+  async listTools(options?: McpRequestOptions): Promise<McpTool[]> {
+    return this.requestList<McpTool>("tools/list", "tools", options);
   }
 
-  async callTool(name: string, args: unknown): Promise<McpCallToolResult> {
-    const result = await this.request("tools/call", { name, arguments: args });
+  async callTool(
+    name: string,
+    args: unknown,
+    options?: McpRequestOptions,
+  ): Promise<McpCallToolResult> {
+    const result = await this.request("tools/call", { name, arguments: args }, options);
     return result as McpCallToolResult;
   }
 
-  async listResources(): Promise<McpResource[]> {
-    return this.requestList<McpResource>("resources/list", "resources");
+  async listResources(options?: McpRequestOptions): Promise<McpResource[]> {
+    return this.requestList<McpResource>("resources/list", "resources", options);
   }
 
-  async listResourceTemplates(): Promise<McpResourceTemplate[]> {
-    return this.requestList<McpResourceTemplate>("resources/templates/list", "resourceTemplates");
+  async listResourceTemplates(options?: McpRequestOptions): Promise<McpResourceTemplate[]> {
+    return this.requestList<McpResourceTemplate>(
+      "resources/templates/list",
+      "resourceTemplates",
+      options,
+    );
   }
 
-  async readResource(uri: string): Promise<McpResourceContent[]> {
-    const result = await this.request("resources/read", { uri });
+  async readResource(uri: string, options?: McpRequestOptions): Promise<McpResourceContent[]> {
+    const result = await this.request("resources/read", { uri }, options);
     const contents = (result as { contents?: McpResourceContent[] } | undefined)?.contents;
     if (!Array.isArray(contents)) throw new Error("MCP resources/read response missing contents array");
     return contents;
   }
 
-  async subscribeResource(uri: string): Promise<void> {
-    await this.request("resources/subscribe", { uri });
+  async subscribeResource(uri: string, options?: McpRequestOptions): Promise<void> {
+    await this.request("resources/subscribe", { uri }, options);
     this.resourceSubscriptions.add(uri);
   }
 
-  async unsubscribeResource(uri: string): Promise<void> {
-    await this.request("resources/unsubscribe", { uri });
+  async unsubscribeResource(uri: string, options?: McpRequestOptions): Promise<void> {
+    await this.request("resources/unsubscribe", { uri }, options);
     this.resourceSubscriptions.delete(uri);
   }
 
@@ -210,8 +219,8 @@ export class McpClient {
     };
   }
 
-  async listPrompts(): Promise<McpPrompt[]> {
-    return this.requestList<McpPrompt>("prompts/list", "prompts");
+  async listPrompts(options?: McpRequestOptions): Promise<McpPrompt[]> {
+    return this.requestList<McpPrompt>("prompts/list", "prompts", options);
   }
 
   /**
@@ -219,7 +228,11 @@ export class McpClient {
    * endpoints are paginated, and silently keeping only the first page would
    * make tools/resources/prompts disappear on larger servers.
    */
-  private async requestList<T>(method: string, key: string): Promise<T[]> {
+  private async requestList<T>(
+    method: string,
+    key: string,
+    options?: McpRequestOptions,
+  ): Promise<T[]> {
     const items: T[] = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
@@ -227,6 +240,7 @@ export class McpClient {
       const result = await this.request(
         method,
         cursor === undefined ? undefined : { cursor },
+        options,
       );
       const batch = (result as Record<string, unknown> | undefined)?.[key];
       if (!Array.isArray(batch)) throw new Error(`MCP ${method} response missing ${key} array`);
@@ -245,8 +259,16 @@ export class McpClient {
     throw new Error(`MCP ${method} pagination exceeded ${MAX_LIST_PAGES} pages`);
   }
 
-  async getPrompt(name: string, args?: unknown): Promise<McpGetPromptResult> {
-    const result = await this.request("prompts/get", { name, ...(args !== undefined ? { arguments: args } : {}) });
+  async getPrompt(
+    name: string,
+    args?: unknown,
+    options?: McpRequestOptions,
+  ): Promise<McpGetPromptResult> {
+    const result = await this.request(
+      "prompts/get",
+      { name, ...(args !== undefined ? { arguments: args } : {}) },
+      options,
+    );
     const messages = (result as { messages?: McpPromptMessage[] } | undefined)?.messages;
     if (!Array.isArray(messages)) throw new Error("MCP prompts/get response missing messages array");
     return result as McpGetPromptResult;
@@ -257,10 +279,14 @@ export class McpClient {
    * an HTTP session expires (404 on a request carrying Mcp-Session-Id). The
    * original request is retried at most once after re-initialization.
    */
-  private async request(method: string, params?: unknown): Promise<unknown> {
+  private async request(
+    method: string,
+    params?: unknown,
+    options?: McpRequestOptions,
+  ): Promise<unknown> {
     const generation = this.sessionGeneration;
     try {
-      return await this.transport.request(method, params);
+      return await this.transport.request(method, params, options);
     } catch (error) {
       if (!(error instanceof McpHttpSessionExpiredError)) throw error;
       if (generation === this.sessionGeneration) {
@@ -269,7 +295,7 @@ export class McpClient {
       } else if (this.reconnectPromise !== undefined) {
         await this.reconnectPromise;
       }
-      return await this.transport.request(method, params);
+      return await this.transport.request(method, params, options);
     }
   }
 
@@ -317,12 +343,13 @@ export class McpClient {
     ref: McpCompletionReference,
     argument: McpCompletionArgument,
     contextArguments?: Record<string, string>,
+    options?: McpRequestOptions,
   ): Promise<McpCompletionResult> {
     const params: Record<string, unknown> = { ref, argument };
     if (contextArguments !== undefined && Object.keys(contextArguments).length > 0) {
       params.context = { arguments: contextArguments };
     }
-    const result = (await this.request("completion/complete", params)) as
+    const result = (await this.request("completion/complete", params, options)) as
       | { completion?: { values?: unknown; total?: unknown; hasMore?: unknown } }
       | undefined;
     const completion = result?.completion;
@@ -339,8 +366,8 @@ export class McpClient {
   }
 
   /** Send an MCP ping request; a healthy server answers with an empty result object. */
-  async ping(): Promise<void> {
-    const result = await this.request("ping");
+  async ping(options?: McpRequestOptions): Promise<void> {
+    const result = await this.request("ping", undefined, options);
     if (typeof result !== "object" || result === null || Array.isArray(result)) {
       throw new Error("MCP ping response missing result object");
     }
