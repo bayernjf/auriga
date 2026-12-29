@@ -25,6 +25,7 @@ interface ServerOptions {
   protocolVersion?: string;
   notifyOnSubscribe?: boolean;
   serverRequestOnSubscribe?: boolean;
+  callDelayMs?: number;
 }
 
 interface ServerHandle {
@@ -173,6 +174,7 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
             options.protocolVersion,
           );
           const frame = `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
+          const delay = body.method === "tools/call" ? (options.callDelayMs ?? 2) : 2;
           setTimeout(() => {
             if (!stream || stream.writableEnded) return;
             const halfway = Math.floor(frame.length / 2);
@@ -181,7 +183,7 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
               if (!stream || stream.writableEnded) return;
               stream.write(frame.slice(halfway));
             }, 2);
-          }, 2);
+          }, delay);
         } else if (body?.method === options.dropMethod && options.endStreamOnDrop) {
           setTimeout(() => {
             if (stream && !stream.writableEnded) stream.end();
@@ -694,6 +696,33 @@ describe("SseMcpTransport", () => {
       expect(reconnect.getCount()).toBe(2);
     } finally {
       await transport.close();
+    }
+  });
+
+  it("sends notifications/cancelled when an SSE request times out", async () => {
+    const server = await startLegacyServer({ callDelayMs: 500 });
+    handle = server;
+    const client = new McpClient(new SseMcpTransport(server.url, {}, { timeoutMs: 100 }));
+    try {
+      await client.connect();
+      await expect(client.callTool("echo", { message: "slow" })).rejects.toThrow(
+        /timed out after 100ms/,
+      );
+      await waitUntil(() =>
+        server.seen.some(
+          (entry) =>
+            entry.body !== undefined &&
+            (entry.body as { method?: unknown }).method === "notifications/cancelled",
+        ),
+      );
+      const cancel = server.seen.find(
+        (entry) =>
+          entry.body !== undefined &&
+          (entry.body as { method?: unknown }).method === "notifications/cancelled",
+      )?.body as { params?: unknown };
+      expect(cancel.params).toEqual({ requestId: 2, reason: "request timed out" });
+    } finally {
+      await client.close();
     }
   });
 

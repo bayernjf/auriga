@@ -46,6 +46,7 @@ async function startServer(opts: {
   notifyOnResourcesList?: boolean;
   getSse?: boolean;
   resourceSubscribe?: boolean;
+  callDelayMs?: number;
 } = {}): Promise<ServerHandle> {
   const seen: RequestSeen[] = [];
   let sessionCounter = 0;
@@ -185,6 +186,13 @@ async function startServer(opts: {
             });
             return;
           case "tools/call":
+            if (opts.callDelayMs !== undefined) {
+              setTimeout(() => {
+                if (res.writableEnded || res.destroyed) return;
+                reply(id, { content: [{ type: "text", text: "ok" }] });
+              }, opts.callDelayMs);
+              return;
+            }
             reply(id, { content: [{ type: "text", text: "ok" }] });
             return;
           case "resources/list":
@@ -514,6 +522,33 @@ describe("StreamableHttpMcpTransport", () => {
       await client.listTools();
       expect(postsFor("resources/subscribe")).toHaveLength(2);
       expect(postsFor("resources/unsubscribe")).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("sends notifications/cancelled when an HTTP request times out", async () => {
+    const server = await startServer({ callDelayMs: 500 });
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { timeoutMs: 100 }),
+    );
+    try {
+      await client.connect();
+      await expect(client.callTool("echo", {})).rejects.toThrow(/timed out after 100ms/);
+      await waitUntil(() =>
+        server.seen.some(
+          (entry) =>
+            entry.method === "POST" &&
+            (entry.body as { method?: unknown } | undefined)?.method === "notifications/cancelled",
+        ),
+      );
+      const cancel = server.seen.find(
+        (entry) =>
+          entry.method === "POST" &&
+          (entry.body as { method?: unknown } | undefined)?.method === "notifications/cancelled",
+      )?.body as { params?: unknown };
+      expect(cancel.params).toEqual({ requestId: 2, reason: "request timed out" });
     } finally {
       await client.close();
     }

@@ -125,6 +125,33 @@ describe("McpClient over stdio", () => {
     }
   });
 
+  it("sends notifications/cancelled when a request times out", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(
+        command,
+        [serverPath],
+        {
+          MCP_MOCK_CALL_DELAY_MS: "500",
+          MCP_MOCK_DELAY_TOOL: "echo",
+          MCP_MOCK_REPORT_CANCELLATIONS: "1",
+        },
+        { timeoutMs: 150 },
+      ),
+    );
+    try {
+      await client.connect();
+      await expect(client.callTool("echo", { message: "slow" })).rejects.toThrow(
+        /timed out after 150ms/,
+      );
+      const report = await client.callTool("add", { a: 1, b: 2 });
+      expect(report.content[0]?.text).toBe(
+        'cancelled:[{"requestId":2,"reason":"request timed out"}]',
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rejects the pending request when the server exits mid-call", async () => {
     const client = new McpClient(
       new StdioMcpTransport(command, [serverPath], { MCP_MOCK_EXIT_ON_CALL: "1" }, { timeoutMs: 5000 }),

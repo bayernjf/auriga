@@ -159,7 +159,11 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private async post(body: string, expectId: JsonRpcId | undefined): Promise<McpResponse | undefined> {
     const controller = new AbortController();
     this.activeControllers.add(controller);
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     try {
       const hadSession = this.sessionId !== undefined;
@@ -202,10 +206,28 @@ export class StreamableHttpMcpTransport implements McpTransport {
       const match = messages.find((m): m is McpResponse => "id" in m && m.id === expectId);
       if (!match) throw new Error(`MCP HTTP response missing a result for id ${String(expectId)}`);
       return match;
+    } catch (error) {
+      if (timedOut) {
+        if (expectId !== undefined) this.sendCancelled(expectId, "request timed out");
+        throw new Error(`MCP HTTP request timed out after ${this.timeoutMs}ms`);
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
       this.activeControllers.delete(controller);
     }
+  }
+
+  private sendCancelled(requestId: JsonRpcId, reason: string): void {
+    if (this.closed) return;
+    const notification = {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId, reason },
+    };
+    void this.post(JSON.stringify(notification), undefined).catch(() => {
+      // Best-effort cancellation must not mask the timeout error.
+    });
   }
   /** Stop the current GET stream and allow a fresh one after re-initialization. */
   private resetNotificationStream(): void {
