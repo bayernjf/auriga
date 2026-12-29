@@ -726,6 +726,37 @@ describe("SseMcpTransport", () => {
     }
   });
 
+  it("aborts an in-flight request and sends notifications/cancelled on caller abort", async () => {
+    const server = await startLegacyServer({ callDelayMs: 500 });
+    handle = server;
+    const client = new McpClient(new SseMcpTransport(server.url, {}, { timeoutMs: 5000 }));
+    try {
+      await client.connect();
+      const controller = new AbortController();
+      const pending = client.callTool("echo", { message: "slow" }, { signal: controller.signal });
+      setTimeout(() => controller.abort("caller cancelled"), 40);
+      await expect(pending).rejects.toMatchObject({
+        name: "AbortError",
+        message: /MCP SSE request "tools\/call" aborted/,
+      });
+      await waitUntil(() =>
+        server.seen.some(
+          (entry) =>
+            entry.body !== undefined &&
+            (entry.body as { method?: unknown }).method === "notifications/cancelled",
+        ),
+      );
+      const cancel = server.seen.find(
+        (entry) =>
+          entry.body !== undefined &&
+          (entry.body as { method?: unknown }).method === "notifications/cancelled",
+      )?.body as { params?: unknown };
+      expect(cancel.params).toEqual({ requestId: 2, reason: "caller cancelled" });
+    } finally {
+      await client.close();
+    }
+  });
+
   it("times out when the server never announces an endpoint", async () => {
     handle = await startLegacyServer({ omitEndpoint: true });
     const transport = new SseMcpTransport(handle.url, {}, { timeoutMs: 60 });

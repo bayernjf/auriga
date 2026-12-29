@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- MCP caller cancellation (AU-142): `McpClient` methods accept optional
+  `{ signal?: AbortSignal }`; stdio, Streamable HTTP and legacy SSE transports
+  abort in-flight requests, send best-effort `notifications/cancelled` with
+  the caller's reason, and reject with an `AbortError`. Pre-aborted signals do
+  not send a request. MCP adapter tools forward `ToolContext.signal` so
+  tool-level cancellation reaches the server.
+
 ## [0.10.0] - 2026-12-30
 
 This release rolls up AU-125 through AU-141 that landed on `dev` after 0.9.0:

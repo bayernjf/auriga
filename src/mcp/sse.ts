@@ -3,10 +3,12 @@ import type {
   McpNotification,
   McpNotificationHandler,
   McpRequest,
+  McpRequestOptions,
   McpResponse,
   McpServerRequest,
   McpServerRequestHandler,
 } from "./types.js";
+import { abortReasonText, mcpAbortError } from "./cancel.js";
 import { respondToServerRequest } from "./respond.js";
 import { LEGACY_PROTOCOL_VERSION } from "./client.js";
 import type { McpTransport } from "./stdio.js";
@@ -145,10 +147,12 @@ export class SseMcpTransport implements McpTransport {
     return this.startPromise;
   }
 
-  async request(method: string, params?: unknown): Promise<unknown> {
+  async request(method: string, params?: unknown, options?: McpRequestOptions): Promise<unknown> {
     if (this.closed) throw new Error("MCP SSE transport closed");
     if (this.failure) throw this.failure;
     if (!this.startPromise) throw new Error("MCP SSE transport not started");
+    const signal = options?.signal;
+    if (signal?.aborted) throw mcpAbortError("SSE", method);
     const id: JsonRpcId = this.nextId++;
     const req: McpRequest = {
       jsonrpc: "2.0",
@@ -158,15 +162,47 @@ export class SseMcpTransport implements McpTransport {
     };
     const body = JSON.stringify(req);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let timer: ReturnType<typeof setTimeout>;
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = (): void => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        cleanup();
+        if (entry.posted) this.sendCancelled(id, abortReasonText(signal?.reason));
+        reject(mcpAbortError("SSE", method));
+      };
+      timer = setTimeout(() => {
         const entry = this.pending.get(id);
         if (!entry) return;
         this.pending.delete(id);
         this.sendCancelled(id, "request timed out");
-        reject(new Error(`MCP SSE request "${method}" timed out after ${this.timeoutMs}ms`));
+        entry.reject(new Error(`MCP SSE request "${method}" timed out after ${this.timeoutMs}ms`));
       }, this.timeoutMs);
       timer.unref?.();
-      this.pending.set(id, { resolve, reject, timer, req: body, posted: false });
+      this.pending.set(id, {
+        resolve: (value: unknown) => {
+          cleanup();
+          resolve(value);
+        },
+        reject: (err: Error) => {
+          cleanup();
+          reject(err);
+        },
+        timer,
+        req: body,
+        posted: false,
+      });
+      if (signal?.aborted) {
+        this.pending.delete(id);
+        cleanup();
+        reject(mcpAbortError("SSE", method));
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
       void this.dispatchRequest(id, body).catch((err: unknown) => {
         this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
       });

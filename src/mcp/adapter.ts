@@ -1,4 +1,4 @@
-import type { Tool, ToolResult } from "../types.js";
+import type { Tool, ToolContext, ToolResult } from "../types.js";
 import type { PluginHost } from "../plugin/types.js";
 import type { McpClient } from "./client.js";
 import { redactSecrets } from "./redact.js";
@@ -9,6 +9,7 @@ import type {
   McpCompletionResult,
   McpPrompt,
   McpPromptMessage,
+  McpRequestOptions,
   McpResource,
   McpResourceContent,
   McpResourceTemplate,
@@ -33,9 +34,9 @@ export function mcpToolToAurigaTool(
     inputSchema: mcpTool.inputSchema,
     // The MCP transport owns the request timeout; do not impose a second cap.
     timeoutMs: 0,
-    async execute(input: unknown): Promise<ToolResult> {
+    async execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
       try {
-        const raw = await client.callTool(mcpTool.name, input);
+        const raw = await client.callTool(mcpTool.name, input, requestOptions(ctx));
         const result = mcpResultToToolResult(raw);
         if (!raw.isError && mcpTool.outputSchema !== undefined) {
           if (raw.structuredContent === undefined) {
@@ -160,8 +161,11 @@ export function mcpResourceTools(client: McpClient, serverName: string, secrets:
       inputSchema: { type: "object", properties: {} },
       dangerLevel: 0,
       timeoutMs: 0,
-      async execute(): Promise<ToolResult> {
-        return runScrubbed(async () => formatResourceList(await client.listResources()), secrets);
+      async execute(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+        return runScrubbed(
+          async () => formatResourceList(await client.listResources(requestOptions(ctx))),
+          secrets,
+        );
       },
     },
     {
@@ -170,8 +174,12 @@ export function mcpResourceTools(client: McpClient, serverName: string, secrets:
       inputSchema: { type: "object", properties: {} },
       dangerLevel: 0,
       timeoutMs: 0,
-      async execute(): Promise<ToolResult> {
-        return runScrubbed(async () => formatResourceTemplateList(await client.listResourceTemplates()), secrets);
+      async execute(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+        return runScrubbed(
+          async () =>
+            formatResourceTemplateList(await client.listResourceTemplates(requestOptions(ctx))),
+          secrets,
+        );
       },
     },
     {
@@ -184,12 +192,15 @@ export function mcpResourceTools(client: McpClient, serverName: string, secrets:
       },
       dangerLevel: 0,
       timeoutMs: 0,
-      async execute(input: unknown): Promise<ToolResult> {
+      async execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
         const uri = (input as { uri?: unknown } | undefined)?.uri;
         if (typeof uri !== "string" || uri.length === 0) {
           return { ok: false, output: "", truncated: false, error: "uri must be a non-empty string" };
         }
-        return runScrubbed(async () => formatResourceContents(await client.readResource(uri)), secrets);
+        return runScrubbed(
+          async () => formatResourceContents(await client.readResource(uri, requestOptions(ctx))),
+          secrets,
+        );
       },
     },
   ];
@@ -203,8 +214,11 @@ export function mcpPromptTools(client: McpClient, serverName: string, secrets: r
       inputSchema: { type: "object", properties: {} },
       dangerLevel: 0,
       timeoutMs: 0,
-      async execute(): Promise<ToolResult> {
-        return runScrubbed(async () => formatPromptList(await client.listPrompts()), secrets);
+      async execute(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
+        return runScrubbed(
+          async () => formatPromptList(await client.listPrompts(requestOptions(ctx))),
+          secrets,
+        );
       },
     },
     {
@@ -220,14 +234,17 @@ export function mcpPromptTools(client: McpClient, serverName: string, secrets: r
       },
       dangerLevel: 0,
       timeoutMs: 0,
-      async execute(input: unknown): Promise<ToolResult> {
+      async execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
         const raw = input as { name?: unknown; arguments?: unknown } | undefined;
         const name = raw?.name;
         if (typeof name !== "string" || name.length === 0) {
           return { ok: false, output: "", truncated: false, error: "name must be a non-empty string" };
         }
         return runScrubbed(
-          async () => formatPromptMessages((await client.getPrompt(name, raw?.arguments)).messages),
+          async () =>
+            formatPromptMessages(
+              (await client.getPrompt(name, raw?.arguments, requestOptions(ctx))).messages,
+            ),
           secrets,
         );
       },
@@ -262,7 +279,7 @@ export function mcpCompletionTools(client: McpClient, serverName: string, secret
       },
       dangerLevel: 0,
       timeoutMs: 0,
-      async execute(input: unknown): Promise<ToolResult> {
+      async execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
         const raw = input as
           | {
               refType?: unknown;
@@ -313,7 +330,12 @@ export function mcpCompletionTools(client: McpClient, serverName: string, secret
         return runScrubbed(
           async () =>
             formatCompletionResult(
-              await client.complete(ref, { name: argumentName, value: argumentValue }, contextArguments),
+              await client.complete(
+                ref,
+                { name: argumentName, value: argumentValue },
+                contextArguments,
+                requestOptions(ctx),
+              ),
             ),
           secrets,
         );
@@ -337,14 +359,14 @@ export function mcpResourceSubscriptionTools(
     },
     dangerLevel: 0,
     timeoutMs: 0,
-    async execute(input: unknown): Promise<ToolResult> {
+    async execute(input: unknown, ctx: ToolContext): Promise<ToolResult> {
       const uri = (input as { uri?: unknown } | undefined)?.uri;
       if (typeof uri !== "string" || uri.length === 0) {
         return { ok: false, output: "", truncated: false, error: "uri must be a non-empty string" };
       }
       return runScrubbed(async () => {
-        if (action === "subscribe") await client.subscribeResource(uri);
-        else await client.unsubscribeResource(uri);
+        if (action === "subscribe") await client.subscribeResource(uri, requestOptions(ctx));
+        else await client.unsubscribeResource(uri, requestOptions(ctx));
         return `(${action === "subscribe" ? "subscribed" : "unsubscribed"} ${uri})`;
       }, secrets);
     },
@@ -417,6 +439,11 @@ export function registerMcpCompletions(
     registered += 1;
   }
   return registered;
+}
+
+/** Forward the tool's abort signal to the MCP client when the executor supplies one. */
+function requestOptions(ctx: ToolContext | undefined): McpRequestOptions | undefined {
+  return ctx?.signal ? { signal: ctx.signal } : undefined;
 }
 
 /** Wrap a read-only MCP call into a ToolResult, scrubbing credentials on failure. */

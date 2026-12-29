@@ -6,6 +6,7 @@ import { StdioMcpTransport } from "../src/mcp/stdio.js";
 import type { McpTransport } from "../src/mcp/stdio.js";
 import type {
   McpNotification,
+  McpRequestOptions,
   McpRoot,
   McpServerRequest,
   McpServerRequestHandler,
@@ -33,7 +34,7 @@ function makeClient(): McpClient {
 }
 
 function makeFakeTransport(
-  request: (method: string, params?: unknown) => unknown | Promise<unknown>,
+  request: (method: string, params?: unknown, options?: McpRequestOptions) => unknown | Promise<unknown>,
 ): McpTransport & {
   readonly calls: Array<{ method: string; params?: unknown }>;
   emitNotification: (notification: McpNotification) => void;
@@ -45,9 +46,9 @@ function makeFakeTransport(
   return {
     calls,
     async start() {},
-    async request(method: string, params?: unknown) {
+    async request(method: string, params?: unknown, options?: McpRequestOptions) {
       calls.push({ method, ...(params !== undefined ? { params } : {}) });
-      return await request(method, params);
+      return await request(method, params, options);
     },
     async notify() {},
     async close() {},
@@ -147,6 +148,56 @@ describe("McpClient over stdio", () => {
       expect(report.content[0]?.text).toBe(
         'cancelled:[{"requestId":2,"reason":"request timed out"}]',
       );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("aborts an in-flight request when the caller signal fires", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(
+        command,
+        [serverPath],
+        {
+          MCP_MOCK_CALL_DELAY_MS: "500",
+          MCP_MOCK_DELAY_TOOL: "echo",
+          MCP_MOCK_REPORT_CANCELLATIONS: "1",
+        },
+        { timeoutMs: 5000 },
+      ),
+    );
+    try {
+      await client.connect();
+      const controller = new AbortController();
+      const pending = client.callTool("echo", { message: "slow" }, { signal: controller.signal });
+      setTimeout(() => controller.abort("caller cancelled"), 40);
+      await expect(pending).rejects.toMatchObject({
+        name: "AbortError",
+        message: /MCP stdio request "tools\/call" aborted/,
+      });
+      const report = await client.callTool("add", { a: 1, b: 2 });
+      expect(report.content[0]?.text).toBe(
+        'cancelled:[{"requestId":2,"reason":"caller cancelled"}]',
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rejects an already-aborted request without sending it", async () => {
+    const client = new McpClient(new StdioMcpTransport(command, [serverPath], {}, { timeoutMs: 5000 }));
+    try {
+      await client.connect();
+      const controller = new AbortController();
+      controller.abort();
+      await expect(
+        client.callTool("echo", { message: "x" }, { signal: controller.signal }),
+      ).rejects.toMatchObject({
+        name: "AbortError",
+        message: /MCP stdio request "tools\/call" aborted/,
+      });
+      const add = await client.callTool("add", { a: 2, b: 3 });
+      expect(add.content[0]?.text).toBe("5");
     } finally {
       await client.close();
     }
@@ -409,6 +460,29 @@ describe("mcpToolToAurigaTool structured content", () => {
     const result = await tool.execute({}, { cwd: "/tmp" });
     expect(result.ok).toBe(true);
     expect(result.output).toBe('{"count":2}');
+  });
+});
+
+describe("mcpToolToAurigaTool cancellation", () => {
+  it("forwards the tool context signal to MCP requests", async () => {
+    let seen: McpRequestOptions | undefined;
+    const transport = makeFakeTransport((method, _params, options) => {
+      if (method === "tools/call") {
+        seen = options;
+        return { content: [{ type: "text", text: "ok" }] };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const client = new McpClient(transport);
+    const tool = mcpToolToAurigaTool(
+      { name: "echo", inputSchema: { type: "object", properties: {} } },
+      client,
+      "mock",
+    );
+    const controller = new AbortController();
+    const result = await tool.execute({}, { cwd: "/tmp", signal: controller.signal });
+    expect(result.ok).toBe(true);
+    expect(seen?.signal).toBe(controller.signal);
   });
 });
 
