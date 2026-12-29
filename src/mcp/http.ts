@@ -2,10 +2,11 @@ import type { JsonRpcId, McpIncoming, McpRequest, McpResponse } from "./types.js
 import type { McpTransport } from "./stdio.js";
 
 /**
- * Streamable HTTP transport for MCP (2025-03-26): every JSON-RPC message is a
- * POST to one endpoint, answered with either `application/json` (a single
- * message) or `text/event-stream` (one or more messages). The session id is
- * carried in the `Mcp-Session-Id` header once the server hands one out.
+ * Streamable HTTP transport for MCP (2025-03-26 and 2025-06-18): every JSON-RPC
+ * message is a POST to one endpoint, answered with either `application/json`
+ * (a single message) or `text/event-stream` (one or more messages). The session
+ * id is carried in the `Mcp-Session-Id` header once the server hands one out,
+ * and 2025-06-18+ also requires `MCP-Protocol-Version` on subsequent requests.
  *
  * The URL is user configuration (like a model base URL), so it is trusted and
  * not routed through the SSRF guard that protects model- or agent-supplied
@@ -22,6 +23,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private url: string;
   private headers: Record<string, string>;
   private timeoutMs: number;
+  private protocolVersion: string | undefined;
   private sessionId?: string;
   private nextId = 1;
   private readonly activeControllers = new Set<AbortController>();
@@ -42,6 +44,10 @@ export class StreamableHttpMcpTransport implements McpTransport {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error(`MCP http url must be http(s): ${this.url}`);
     }
+  }
+
+  setProtocolVersion(version: string): void {
+    this.protocolVersion = version;
   }
 
   async request(method: string, params?: unknown): Promise<unknown> {
@@ -80,6 +86,9 @@ export class StreamableHttpMcpTransport implements McpTransport {
         accept: "application/json, text/event-stream",
         ...(this.sessionId !== undefined ? { "mcp-session-id": this.sessionId } : {}),
         ...this.headers,
+        ...(this.protocolVersion !== undefined && this.protocolVersion >= "2025-06-18"
+          ? { "mcp-protocol-version": this.protocolVersion }
+          : {}),
       };
       const res = await fetch(this.url, { method: "POST", headers, body, signal: controller.signal });
 

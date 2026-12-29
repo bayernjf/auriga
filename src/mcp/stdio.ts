@@ -12,6 +12,10 @@ export interface McpTransport {
   request(method: string, params?: unknown): Promise<unknown>;
   notify(method: string, params?: unknown): void | Promise<void>;
   close(): Promise<void>;
+  /** Protocol revision this transport should offer in `initialize` (defaults to latest). */
+  readonly defaultProtocolVersion?: string;
+  /** HTTP transports remember the negotiated revision for subsequent headers. */
+  setProtocolVersion?(version: string): void;
 }
 
 /** Default per-request timeout, kept in line with the HTTP and SSE transports. */

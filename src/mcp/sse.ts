@@ -1,4 +1,5 @@
 import type { JsonRpcId, McpRequest, McpResponse } from "./types.js";
+import { LEGACY_PROTOCOL_VERSION } from "./client.js";
 import type { McpTransport } from "./stdio.js";
 
 /**
@@ -54,9 +55,11 @@ interface PendingNotification {
 }
 
 export class SseMcpTransport implements McpTransport {
+  readonly defaultProtocolVersion = LEGACY_PROTOCOL_VERSION;
   private readonly url: string;
   private readonly headers: Record<string, string>;
   private readonly timeoutMs: number;
+  private protocolVersion: string | undefined;
   private readonly reconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
   private readonly jitterRatio: number;
@@ -91,6 +94,10 @@ export class SseMcpTransport implements McpTransport {
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
     this.jitterRatio = Math.min(1, Math.max(0, options.jitterRatio ?? DEFAULT_JITTER_RATIO));
     this.random = options.random ?? Math.random;
+  }
+
+  setProtocolVersion(version: string): void {
+    this.protocolVersion = version;
   }
 
   start(): Promise<void> {
@@ -183,6 +190,7 @@ export class SseMcpTransport implements McpTransport {
       const headers: Record<string, string> = {
         accept: "text/event-stream",
         ...this.headers,
+        ...this.protocolVersionHeader(),
       };
       if (this.lastEventId !== undefined) headers["last-event-id"] = this.lastEventId;
       const res = await fetch(this.url, { method: "GET", headers, signal: controller.signal });
@@ -395,6 +403,7 @@ export class SseMcpTransport implements McpTransport {
         headers: {
           "content-type": "application/json",
           ...this.headers,
+          ...this.protocolVersionHeader(),
         },
         body,
         signal: controller.signal,
@@ -415,6 +424,12 @@ export class SseMcpTransport implements McpTransport {
       clearTimeout(timer);
       this.postControllers.delete(controller);
     }
+  }
+
+  private protocolVersionHeader(): Record<string, string> {
+    return this.protocolVersion !== undefined && this.protocolVersion >= "2025-06-18"
+      ? { "mcp-protocol-version": this.protocolVersion }
+      : {};
   }
 
   private clearStart(): void {

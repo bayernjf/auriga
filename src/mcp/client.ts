@@ -11,15 +11,30 @@ import type {
 } from "./types.js";
 import type { McpTransport } from "./stdio.js";
 
-/** The protocol version this client offers to a server. */
-export const PROTOCOL_VERSION = "2024-11-05";
+export const LEGACY_PROTOCOL_VERSION = "2024-11-05";
+export const STREAMABLE_HTTP_PROTOCOL_VERSION = "2025-03-26";
 
 /**
- * Versions this client can actually speak. A server that negotiates a version
- * outside this set is refused, because continuing would mean guessing at a wire
- * shape the client does not implement.
+ * Preferred revision for stdio and Streamable HTTP. Legacy HTTP+SSE stays on
+ * 2024-11-05, the only revision that defined that transport.
  */
-export const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2024-11-05"]);
+export const PROTOCOL_VERSION = "2025-06-18";
+
+/**
+ * Handshake-era revisions this client can actually speak. A server that
+ * negotiates a version outside this set is refused, because continuing would
+ * mean guessing at a wire shape the client does not implement.
+ */
+export const SUPPORTED_PROTOCOL_VERSIONS = new Set([
+  LEGACY_PROTOCOL_VERSION,
+  STREAMABLE_HTTP_PROTOCOL_VERSION,
+  PROTOCOL_VERSION,
+]);
+
+export interface McpClientOptions {
+  /** Version sent in `initialize`; defaults to PROTOCOL_VERSION. */
+  preferredProtocolVersion?: string;
+}
 
 /** initialize returned a protocol version this client cannot speak. */
 export class McpVersionError extends Error {
@@ -40,9 +55,18 @@ export class McpVersionError extends Error {
 export class McpClient {
   private transport: McpTransport;
   private _capabilities: McpServerCapabilities = {};
+  private preferredProtocolVersion: string;
 
-  constructor(transport: McpTransport) {
+  constructor(transport: McpTransport, options: McpClientOptions = {}) {
     this.transport = transport;
+    const preferred =
+      options.preferredProtocolVersion ?? transport.defaultProtocolVersion ?? PROTOCOL_VERSION;
+    if (!SUPPORTED_PROTOCOL_VERSIONS.has(preferred)) {
+      throw new Error(
+        `MCP client cannot offer protocol version "${preferred}"; supported: ${[...SUPPORTED_PROTOCOL_VERSIONS].join(", ")}`,
+      );
+    }
+    this.preferredProtocolVersion = preferred;
   }
 
   /** Capabilities the server advertised during initialize (empty before connect). */
@@ -53,7 +77,7 @@ export class McpClient {
   async connect(): Promise<McpInitializeResult> {
     await this.transport.start();
     const raw = await this.transport.request("initialize", {
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: this.preferredProtocolVersion,
       capabilities: {},
       clientInfo: { name: "auriga", version: "0.1.0" },
     });
@@ -72,6 +96,9 @@ export class McpClient {
       throw new McpVersionError(serverVersion);
     }
 
+    // Let HTTP transports stamp the negotiated version on every request from
+    // `notifications/initialized` onward (required by 2025-06-18).
+    this.transport.setProtocolVersion?.(serverVersion);
     this._capabilities = result?.capabilities ?? {};
     await this.transport.notify("notifications/initialized");
     return {

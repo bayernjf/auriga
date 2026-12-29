@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
+  Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
+  `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
+  HTTP-based transports send `MCP-Protocol-Version` on requests after a
+  `2025-06-18` negotiation.
 - Unified per-tool execution timeout (AU-127): `DefaultToolExecutor` now bounds
   tool calls at 120 seconds by default and returns a failed result instead of
   hanging the loop when a plugin or custom tool never settles. `Tool.timeoutMs`
