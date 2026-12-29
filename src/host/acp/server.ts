@@ -20,7 +20,7 @@ import { updateFor } from "../update.js";
 import { InvalidSessionIdError, SessionStore } from "../session/store.js";
 import { ClientPermission } from "./permission.js";
 import { MapPluginHost } from "../../plugin/host.js";
-import { closeMcpServers, connectMcpServers } from "../../mcp/load.js";
+import { closeMcpServers, connectMcpServers, mcpRootsForCwd } from "../../mcp/load.js";
 import type { McpServerSpec } from "../../mcp/load.js";
 import type { McpServerEntry } from "../../mcp/config.js";
 import type { McpClient } from "../../mcp/client.js";
@@ -168,7 +168,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       runtime,
       planController,
       log,
-      mcpClients: await attachMcpServers(runtime, specs),
+      mcpClients: await attachMcpServers(runtime, specs, cwd),
       abort: undefined,
       ...(lsp ? { lsp } : {}),
     };
@@ -540,8 +540,12 @@ function mergeMcpSpecs(base: readonly McpServerSpec[], extra: readonly McpServer
  * is reported on stderr and skipped: the session is still usable, and the
  * reason must not travel as an update, an error or model context (design §7.5).
  */
-async function attachMcpServers(runtime: Runtime, specs: readonly McpServerSpec[]): Promise<McpClient[]> {
-  return connectMcpServers(new MapPluginHost(runtime.registry), specs);
+async function attachMcpServers(
+  runtime: Runtime,
+  specs: readonly McpServerSpec[],
+  cwd: string,
+): Promise<McpClient[]> {
+  return connectMcpServers(new MapPluginHost(runtime.registry), specs, mcpRootsForCwd(cwd));
 }
 
 function sessionRuntime(

@@ -15,6 +15,7 @@ import type {
   McpResource,
   McpResourceContent,
   McpResourceTemplate,
+  McpRoot,
   McpServerCapabilities,
   McpTool,
 } from "./types.js";
@@ -46,6 +47,8 @@ const MAX_LIST_PAGES = 1000;
 export interface McpClientOptions {
   /** Version sent in `initialize`; defaults to PROTOCOL_VERSION. */
   preferredProtocolVersion?: string;
+  /** Filesystem roots advertised to the server (MCP `roots/list`). */
+  roots?: readonly McpRoot[];
 }
 
 /** initialize returned a protocol version this client cannot speak. */
@@ -71,6 +74,7 @@ export class McpClient {
   private reconnectPromise: Promise<void> | undefined;
   private sessionGeneration = 0;
   private readonly resourceSubscriptions = new Set<string>();
+  private readonly roots: McpRoot[] | undefined;
   private readonly notificationHandlers = new Set<McpNotificationHandler>();
   private serverRequestHandler?: McpServerRequestHandler;
 
@@ -84,6 +88,7 @@ export class McpClient {
       );
     }
     this.preferredProtocolVersion = preferred;
+    this.roots = options.roots?.map((root) => ({ ...root }));
     this.transport.setNotificationHandler?.((notification) => {
       for (const handler of [...this.notificationHandlers]) {
         try {
@@ -103,6 +108,9 @@ export class McpClient {
 
   private async handleServerRequest(request: McpServerRequest): Promise<McpServerResponse> {
     if (request.method === "ping") return { result: {} };
+    if (request.method === "roots/list" && this.roots !== undefined) {
+      return { result: { roots: this.roots.map((root) => ({ ...root })) } };
+    }
     if (!this.serverRequestHandler) {
       return {
         error: { code: -32601, message: `MCP server request "${request.method}" is not supported` },
@@ -128,7 +136,7 @@ export class McpClient {
     await this.transport.start();
     const raw = await this.transport.request("initialize", {
       protocolVersion: this.preferredProtocolVersion,
-      capabilities: {},
+      capabilities: this.roots !== undefined ? { roots: {} } : {},
       clientInfo: { name: "auriga", version: "0.1.0" },
     });
     const result = raw as Partial<McpInitializeResult> | undefined;

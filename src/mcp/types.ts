@@ -27,6 +27,11 @@ export interface McpNotification {
 
 export type McpNotificationHandler = (notification: McpNotification) => void;
 
+export interface McpRoot {
+  uri: string;
+  name?: string;
+}
+
 export interface McpServerRequest {
   id: JsonRpcId;
   method: string;
