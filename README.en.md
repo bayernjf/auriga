@@ -9,10 +9,10 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.10.0: GitHub Release published on 2026-12-30 (PR #80 merged to
-  `main`, annotated tag `v0.10.0`, and GitHub Release published); npm is not
-  published yet pending a `bayjf` publish token, so npm `latest` remains
-  `0.9.0` (0.5.0 remains unpublished on npm and is tracked separately). 0.10.0 rolls up AU-125 through AU-141: MCP
+- Version 0.10.0: released on 2026-12-30 (PR #80 merged to `main`,
+  annotated tag `v0.10.0`, GitHub Release and npm `@bayjf/auriga@0.10.0`
+  published with `latest = 0.10.0`; 0.5.0 remains unpublished on npm and is
+  tracked separately). 0.10.0 rolls up AU-125 through AU-141: MCP
   protocol and transport completeness (SSE reconnect polish, stdio timeouts,
   unified 120-second tool timeout, protocol version 2025-06-18, pagination,
   structured content and output schema validation, resource templates, HTTP
@@ -46,12 +46,14 @@ long-term goal of an auditable self-improvement loop.
   Release asset and a fresh-cache isolated-install smoke pass (`--version`,
   `doctor`, `doctor --acp`). See `docs/iteration/2026-12-28-release-v0.9.0.md`
   for scope and verification.
-- Release record (0.10.0): GitHub Release assets `bayjf-auriga-0.10.0.tgz`
-  (507 files, 533,061 bytes, SHA-256 `cbe49719…d0fea`) and its `.sha256`
-  passed download verification and isolated-install smoke checks; npm
-  publication is pending (`~/.npmrc` returns 401; needs a `bayjf` bypass-2FA
-  token). See `docs/iteration/2026-12-30-release-v0.10.0.md` for scope,
-  verification and remaining steps.
+- Release record (0.10.0): the GitHub Release assets
+  (`bayjf-auriga-0.10.0.tgz`, 507 files, 533,061 bytes, SHA-256
+  `cbe49719…d0fea`, and its `.sha256`) passed download verification and
+  isolated-install smoke checks; npm `@bayjf/auriga@0.10.0` is published as
+  `latest`, with a registry tarball SHA-256 matching the GitHub Release asset
+  and a fresh-cache isolated-install smoke pass (`--version`, `doctor`,
+  `doctor --acp`). See `docs/iteration/2026-12-30-release-v0.10.0.md` for
+  scope and verification.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -62,16 +64,15 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.9.0` as `latest`; the `0.10.0` GitHub Release tarball
-(`bayjf-auriga-0.10.0.tgz`) is available (npm publication pending) and source
-is also available.
+npm serves `0.10.0` as `latest`; the `0.10.0` GitHub Release tarball
+(`bayjf-auriga-0.10.0.tgz`) and source are also available.
 
-From npm (`latest` is `0.9.0`):
+From npm (`latest` is `0.10.0`):
 
 ```bash
-npm i -g @bayjf/auriga@0.9.0
+npm i -g @bayjf/auriga@0.10.0
 # or
-npx @bayjf/auriga@0.9.0 --version
+npx @bayjf/auriga@0.10.0 --version
 ```
 
 From the `0.10.0` GitHub Release tarball:
