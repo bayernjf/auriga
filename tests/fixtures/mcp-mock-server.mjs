@@ -68,7 +68,13 @@ rl.on("line", (line) => {
       const omitCaps = process.env.MCP_MOCK_OMIT_CAPABILITIES === "1";
       const result = {
         ...(omitVersion ? {} : { protocolVersion: version }),
-        capabilities: omitCaps ? {} : { resources: {}, prompts: {} },
+        capabilities: omitCaps
+          ? {}
+          : {
+              resources: {},
+              prompts: {},
+              ...(process.env.MCP_MOCK_COMPLETIONS === "1" ? { completions: {} } : {}),
+            },
         serverInfo: { name: "mock", version: "1.0.0" },
       };
       send({ jsonrpc: "2.0", id: msg.id, result });
@@ -101,6 +107,23 @@ rl.on("line", (line) => {
         result: {
           messages: [{ role: "user", content: { type: "text", text: `summarize: ${text}` } }],
         },
+      });
+      break;
+    }
+    case "completion/complete": {
+      const ref = msg.params?.ref ?? {};
+      const argument = msg.params?.argument ?? {};
+      const context = msg.params?.context?.arguments ?? {};
+      let values = [];
+      if (ref.type === "ref/prompt" && ref.name === "summarize") {
+        values = argument.name === "text" && argument.value === "py" ? ["python", "pytorch"] : ["other"];
+      } else if (ref.type === "ref/resource" && ref.uri === "file:///notes/{name}") {
+        values = context.text === "done" ? ["readme", "notes"] : ["missing-context"];
+      }
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { completion: { values, total: 7, hasMore: true } },
       });
       break;
     }
