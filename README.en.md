@@ -9,21 +9,21 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.9.0: released on 2026-12-28 (PR #57 merged to `main`,
-  annotated tag `v0.9.0`, and GitHub Release published); npm
-  `@bayjf/auriga@0.9.0` is published with `latest = 0.9.0` (0.5.0 remains
-  unpublished on npm and is tracked separately).
-  0.9.0 rolls up AU-93 through AU-124: hardened eval isolation and gates, the
-  Linux bubblewrap sandbox and policy observability, MCP Streamable HTTP and
-  legacy SSE transports (including reconnect with `Last-Event-ID`),
-  resources/prompts support, slash completion improvements, ACP MCP and hook
-  lifecycle fixes, improvement pipeline proposals and rollback, and rate-limit
-  retries. `dev` also carries unreleased AU-125: queued SSE notifications
-  during reconnect, server `retry:` backoff base, and bounded jitter. 0.8.0
-  rolled up the 0.6.0–0.8.0 capability batches (AU-84 through AU-91); 0.4.0 was
-  released on 2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public
-  release; 0.2.1 is deprecated because its tarball omitted a runtime
-  dependency.
+- Version 0.10.0: release preparation complete on `dev` (version and CHANGELOG
+  bumped, awaiting owner authorization for the release PR, merge, tag and
+  publish; the latest published release is GitHub `v0.9.0` and npm
+  `@bayjf/auriga@0.9.0`, with `latest = 0.9.0`; 0.5.0 remains unpublished on
+  npm and is tracked separately). 0.10.0 rolls up AU-125 through AU-141: MCP
+  protocol and transport completeness (SSE reconnect polish, stdio timeouts,
+  unified 120-second tool timeout, protocol version 2025-06-18, pagination,
+  structured content and output schema validation, resource templates, HTTP
+  session cleanup and expiry recovery, argument completion, notifications and
+  resource subscriptions, GET SSE listener, server-initiated requests and
+  ping, dynamic tool refresh, subscription recovery, roots/list, and timeout
+  cancellation). 0.9.0 rolled up AU-93 through AU-124; 0.8.0 rolled up the
+  0.6.0–0.8.0 capability batches (AU-84 through AU-91); 0.4.0 was released on
+  2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public release; 0.2.1
+  is deprecated because its tarball omitted a runtime dependency.
 - Core loop, sessions and resume, context compression, Dream memory, MCP
   client, skills, plugins, the ACP v1 server, structured output, eval and
   self-improvement are implemented.
@@ -47,6 +47,10 @@ long-term goal of an auditable self-improvement loop.
   Release asset and a fresh-cache isolated-install smoke pass (`--version`,
   `doctor`, `doctor --acp`). See `docs/iteration/2026-12-28-release-v0.9.0.md`
   for scope and verification.
+- Release preparation on `dev` (0.10.0, awaiting publish): AU-125 to AU-141
+  are recorded under `CHANGELOG.md` `[0.10.0] - 2026-12-30`; see
+  `docs/iteration/2026-12-30-release-v0.10.0.md` for scope, verification and
+  remaining release steps.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -58,7 +62,8 @@ long-term goal of an auditable self-improvement loop.
 ## Install
 
 npm serves `0.9.0` as `latest`; the `0.9.0` GitHub Release tarball
-(`bayjf-auriga-0.9.0.tgz`) and source are also available.
+(`bayjf-auriga-0.9.0.tgz`) and source are also available. `0.10.0` is prepared
+on `dev` but has not been tagged or published yet.
 
 From npm (`latest` is `0.9.0`):
 
@@ -89,8 +94,8 @@ auriga --version
 From a tarball:
 
 ```bash
-npm pack          # prepack builds first; current source produces bayjf-auriga-0.9.0.tgz
-npm i -g ./bayjf-auriga-0.9.0.tgz
+npm pack          # prepack builds first; current dev source produces bayjf-auriga-0.10.0.tgz (unpublished)
+npm i -g ./bayjf-auriga-0.10.0.tgz
 auriga --version
 ```
 
