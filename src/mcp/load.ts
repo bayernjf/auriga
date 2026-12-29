@@ -15,6 +15,8 @@ export interface McpStdioSpec {
   args?: string[];
   /** Credentials for the child, merged over the process environment. */
   env?: Record<string, string>;
+  /** Per-request timeout in milliseconds (default 30s). */
+  timeoutMs?: number;
 }
 
 /** One HTTP-based MCP server: Streamable HTTP (default) or legacy SSE. */
@@ -25,6 +27,8 @@ export interface McpHttpSpec {
   headers?: Record<string, string>;
   /** Omit (or "http") for Streamable HTTP; "sse" selects the legacy 2024-11-05 transport. */
   transport?: "http" | "sse";
+  /** Per-request timeout in milliseconds (default 30s). */
+  timeoutMs?: number;
 }
 
 export type McpServerSpec = McpStdioSpec | McpHttpSpec;
@@ -49,14 +53,20 @@ function specSecrets(spec: McpServerSpec): string[] {
 
 function makeTransport(spec: McpServerSpec): McpTransport {
   if (isHttpSpec(spec)) {
+    const options = spec.timeoutMs !== undefined ? { timeoutMs: spec.timeoutMs } : {};
     return spec.transport === "sse"
-      ? new SseMcpTransport(spec.url, spec.headers)
-      : new StreamableHttpMcpTransport(spec.url, spec.headers);
+      ? new SseMcpTransport(spec.url, spec.headers, options)
+      : new StreamableHttpMcpTransport(spec.url, spec.headers, options);
   }
   if (spec.command.length === 0) {
     throw new McpConfigError(`MCP server "${spec.name}" needs a command`);
   }
-  return new StdioMcpTransport(spec.command, spec.args ?? [], spec.env);
+  return new StdioMcpTransport(
+    spec.command,
+    spec.args ?? [],
+    spec.env,
+    spec.timeoutMs !== undefined ? { timeoutMs: spec.timeoutMs } : {},
+  );
 }
 
 /**

@@ -11,6 +11,8 @@ export interface McpStdioEntry {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /** Per-request timeout in milliseconds (default 30s). */
+  timeoutMs?: number;
 }
 
 /** One HTTP-based MCP server, ready to load. */
@@ -20,6 +22,8 @@ export interface McpHttpEntry {
   headers?: Record<string, string>;
   /** Present only for legacy SSE configs (`type: "sse"`); otherwise Streamable HTTP. */
   transport?: "sse";
+  /** Per-request timeout in milliseconds (default 30s). */
+  timeoutMs?: number;
 }
 
 export type McpServerEntry = McpStdioEntry | McpHttpEntry;
@@ -37,6 +41,14 @@ export function assertMcpServerName(name: string): void {
   }
 }
 
+function parseTimeoutMs(raw: unknown, name: string, where: string): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1) {
+    throw new McpConfigError(`${where}: server "${name}" has an invalid "timeoutMs" (must be a positive integer)`);
+  }
+  return raw;
+}
+
 function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
   if (!isRecord(raw)) throw new McpConfigError(`${where}: server "${name}" must be an object`);
   const type = raw.type;
@@ -45,6 +57,7 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
       `${where}: server "${name}" has unsupported type "${String(type)}"; only "stdio", "http" and "sse" are supported`,
     );
   }
+  const timeoutMs = parseTimeoutMs(raw.timeoutMs, name, where);
   const hasUrl = raw.url !== undefined;
   const hasCommand = raw.command !== undefined;
   const isHttp = type === "http" || type === "sse" || (type === undefined && hasUrl);
@@ -67,6 +80,7 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
       url: raw.url,
       ...(type === "sse" ? { transport: "sse" as const } : {}),
       ...(headers ? { headers: headers as Record<string, string> } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     };
   }
 
@@ -90,6 +104,7 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
     command,
     args: args as string[],
     ...(env ? { env: env as Record<string, string> } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   };
 }
 

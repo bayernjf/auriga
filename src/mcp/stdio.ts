@@ -14,31 +14,57 @@ export interface McpTransport {
   close(): Promise<void>;
 }
 
+/** Default per-request timeout, kept in line with the HTTP and SSE transports. */
+export const DEFAULT_STDIO_TIMEOUT_MS = 30_000;
+
+export interface StdioMcpOptions {
+  /** Per-request timeout in milliseconds; defaults to 30 seconds. */
+  timeoutMs?: number;
+}
+
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
  * Stdio transport: spawn a server command and speak newline-delimited JSON-RPC
  * over its stdin/stdout. Responses are correlated to requests by id.
+ *
+ * Every pending request is bounded by `timeoutMs` and is rejected when the
+ * child exits, fails, or the transport is closed; otherwise a hung server or
+ * one that dies mid-call would leave the agent loop waiting forever.
  */
 export class StdioMcpTransport implements McpTransport {
   private command: string;
   private args: string[];
   private env: Record<string, string> | undefined;
+  private timeoutMs: number;
   private child?: ChildProcessWithoutNullStreams;
   private nextId = 1;
   private pending = new Map<JsonRpcId, Pending>();
   private buffer = "";
+  private closed = false;
+  private exited = false;
+  private failure?: Error;
+  private closePromise?: Promise<void>;
 
-  constructor(command: string, args: string[] = [], env?: Record<string, string>) {
+  constructor(
+    command: string,
+    args: string[] = [],
+    env?: Record<string, string>,
+    options: StdioMcpOptions = {},
+  ) {
     this.command = command;
     this.args = args;
     this.env = env;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_STDIO_TIMEOUT_MS;
   }
 
   start(): Promise<void> {
+    if (this.closed) return Promise.reject(new Error("MCP stdio transport closed"));
+    if (this.child) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const child = spawn(this.command, this.args, {
         stdio: ["pipe", "pipe", "pipe"],
@@ -46,18 +72,43 @@ export class StdioMcpTransport implements McpTransport {
         ...(this.env ? { env: { ...process.env, ...this.env } } : {}),
       });
       this.child = child;
+      let spawned = false;
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => this.onData(chunk));
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", () => {
         // MCP reserves stderr for diagnostics; ignore in M1.
       });
-      child.once("error", (err) => reject(err));
-      child.once("spawn", () => resolve());
+      child.stdin.on("error", (err: Error) => {
+        // EPIPE after the server dies must not become an unhandled error event.
+        const failure = this.failure ?? new Error(`MCP stdio transport write failed: ${err.message}`);
+        this.failure ??= failure;
+        this.failPending(failure);
+      });
+      child.once("error", (err: Error) => {
+        this.exited = true;
+        const failure = new Error(`MCP stdio server error: ${err.message}`);
+        this.failure ??= failure;
+        this.failPending(failure);
+        if (!spawned) reject(err);
+      });
+      child.once("spawn", () => {
+        spawned = true;
+        resolve();
+      });
+      child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+        this.exited = true;
+        const how = signal !== null ? `signal ${signal}` : `code ${String(code)}`;
+        const failure = new Error(`MCP stdio server exited (${how})`);
+        this.failure ??= failure;
+        this.failPending(this.failure);
+      });
     });
   }
 
   request(method: string, params?: unknown): Promise<unknown> {
+    if (this.closed) return Promise.reject(new Error("MCP stdio transport closed"));
+    if (this.failure) return Promise.reject(this.failure);
     const child = this.child;
     if (!child) throw new Error("transport not started");
     const id: JsonRpcId = this.nextId++;
@@ -68,30 +119,105 @@ export class StdioMcpTransport implements McpTransport {
       ...(params !== undefined ? { params } : {}),
     };
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      child.stdin.write(`${JSON.stringify(req)}\n`);
+      const timer = setTimeout(() => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        entry.reject(new Error(`MCP stdio request "${method}" timed out after ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+      timer.unref?.();
+      this.pending.set(id, {
+        resolve: (value: unknown) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (err: Error) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+        timer,
+      });
+      try {
+        child.stdin.write(`${JSON.stringify(req)}\n`, (err?: Error | null) => {
+          if (err) this.rejectPending(id, new Error(`MCP stdio transport write failed: ${err.message}`));
+        });
+      } catch (err) {
+        this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
   notify(method: string, params?: unknown): void {
+    if (this.closed) throw new Error("MCP stdio transport closed");
+    if (this.failure) throw this.failure;
     const child = this.child;
     if (!child) throw new Error("transport not started");
     const msg = { jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) };
-    child.stdin.write(`${JSON.stringify(msg)}\n`);
+    try {
+      child.stdin.write(`${JSON.stringify(msg)}\n`, (err?: Error | null) => {
+        if (!err) return;
+        const failure = this.failure ?? new Error(`MCP stdio transport write failed: ${err.message}`);
+        this.failure ??= failure;
+        this.failPending(failure);
+      });
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      this.failure ??= failure;
+      this.failPending(failure);
+    }
   }
 
   close(): Promise<void> {
-    return new Promise((resolve) => {
-      const child = this.child;
-      if (!child || child.exitCode !== null) {
+    if (this.closePromise) return this.closePromise;
+    this.closed = true;
+    this.failPending(new Error("MCP stdio transport closed"));
+    const child = this.child;
+    if (!child || this.exited) {
+      this.closePromise = Promise.resolve();
+      return this.closePromise;
+    }
+    this.closePromise = new Promise<void>((resolve) => {
+      let finished = false;
+      const finish = (): void => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
         resolve();
-        return;
+      };
+      const timer = setTimeout(() => {
+        child.kill();
+        finish();
+      }, 1000);
+      timer.unref?.();
+      child.once("close", finish);
+      try {
+        child.stdin.end();
+      } catch {
+        try {
+          child.kill();
+        } catch {
+          // already gone
+        }
+        finish();
       }
-      child.once("close", () => resolve());
-      child.stdin.end();
-      const timer = setTimeout(() => child.kill(), 1000);
-      timer.unref();
     });
+    return this.closePromise;
+  }
+
+  private rejectPending(id: JsonRpcId, err: Error): void {
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    this.pending.delete(id);
+    entry.reject(err);
+  }
+
+  private failPending(err: Error): void {
+    const entries = [...this.pending.values()];
+    this.pending.clear();
+    for (const entry of entries) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
   }
 
   private onData(chunk: string): void {
