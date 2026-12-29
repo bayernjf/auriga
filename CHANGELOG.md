@@ -56,6 +56,10 @@ All notable changes to this project are documented here. The format follows
 - MCP dynamic tool refresh (AU-138): add optional `unregisterTool` on hosts
   and registries, track MCP-owned tool names, and refresh tool definitions,
   removals and additions when the server emits `notifications/tools/list_changed`.
+- MCP resource subscription recovery (AU-139): remember successful
+  `resources/subscribe` URIs, drop them on unsubscribe, and re-subscribe
+  desired URIs after a 404 session reinitialization when the new session
+  advertises `resources.subscribe`.
 - MCP protocol version negotiation through 2025-06-18 (AU-128): stdio and
   Streamable HTTP now offer `2025-06-18` and accept `2024-11-05`,
   `2025-03-26` and `2025-06-18`; legacy SSE keeps offering `2024-11-05`.
