@@ -45,6 +45,7 @@ async function startServer(opts: {
   deleteStatus?: number;
   notifyOnResourcesList?: boolean;
   getSse?: boolean;
+  resourceSubscribe?: boolean;
 } = {}): Promise<ServerHandle> {
   const seen: RequestSeen[] = [];
   let sessionCounter = 0;
@@ -165,7 +166,12 @@ async function startServer(opts: {
             }
             const result: Record<string, unknown> = {
               ...(opts.omitProtocolVersion ? {} : { protocolVersion: opts.protocolVersion ?? "2024-11-05" }),
-              capabilities: opts.omitCapabilities ? {} : { resources: {}, prompts: {} },
+              capabilities: opts.omitCapabilities
+                ? {}
+                : {
+                    resources: opts.resourceSubscribe ? { subscribe: true } : {},
+                    prompts: {},
+                  },
               serverInfo: { name: "web", version: "1.0.0" },
             };
             reply(id, result);
@@ -198,6 +204,10 @@ async function startServer(opts: {
             return;
           case "resources/read":
             reply(id, { contents: [{ uri: "file:///r", text: "body" }] });
+            return;
+          case "resources/subscribe":
+          case "resources/unsubscribe":
+            reply(id, {});
             return;
           case "prompts/list":
             reply(id, { prompts: [{ name: "p", description: "pd" }] });
@@ -465,6 +475,45 @@ describe("StreamableHttpMcpTransport", () => {
       await client.listTools();
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(server.seen.filter((entry) => entry.method === "GET")).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("restores resource subscriptions after session reinitialization", async () => {
+    const server = await startServer({
+      sessionId: "sess-sub",
+      protocolVersion: "2025-06-18",
+      resourceSubscribe: true,
+      getSse: true,
+    });
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { reconnectDelayMs: 10 }),
+    );
+    const postsFor = (method: string) =>
+      server.seen.filter(
+        (entry) =>
+          entry.method === "POST" &&
+          (entry.body as { method?: unknown } | undefined)?.method === method,
+      );
+    try {
+      await client.connect();
+      await client.subscribeResource("file:///r");
+      expect(postsFor("resources/subscribe")).toHaveLength(1);
+
+      server.expireSessions();
+      await client.listTools();
+      expect(postsFor("resources/subscribe")).toHaveLength(2);
+      expect(
+        (postsFor("resources/subscribe")[1]?.body as { params?: unknown } | undefined)?.params,
+      ).toEqual({ uri: "file:///r" });
+
+      await client.unsubscribeResource("file:///r");
+      server.expireSessions();
+      await client.listTools();
+      expect(postsFor("resources/subscribe")).toHaveLength(2);
+      expect(postsFor("resources/unsubscribe")).toHaveLength(1);
     } finally {
       await client.close();
     }

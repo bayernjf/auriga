@@ -70,6 +70,7 @@ export class McpClient {
   private preferredProtocolVersion: string;
   private reconnectPromise: Promise<void> | undefined;
   private sessionGeneration = 0;
+  private readonly resourceSubscriptions = new Set<string>();
   private readonly notificationHandlers = new Set<McpNotificationHandler>();
   private serverRequestHandler?: McpServerRequestHandler;
 
@@ -185,10 +186,12 @@ export class McpClient {
 
   async subscribeResource(uri: string): Promise<void> {
     await this.request("resources/subscribe", { uri });
+    this.resourceSubscriptions.add(uri);
   }
 
   async unsubscribeResource(uri: string): Promise<void> {
     await this.request("resources/unsubscribe", { uri });
+    this.resourceSubscriptions.delete(uri);
   }
 
   /** Listen for server-initiated notifications (e.g. resources/updated). */
@@ -267,11 +270,34 @@ export class McpClient {
       this.reconnectPromise = (async () => {
         this._capabilities = {};
         await this.connect();
+        await this.restoreResourceSubscriptions();
       })().finally(() => {
         this.reconnectPromise = undefined;
       });
     }
     return this.reconnectPromise;
+  }
+
+  /**
+   * Re-subscribe desired resources after a fresh session; failures leave the
+   * URI in the set so the next reconnect can try again.
+   */
+  private async restoreResourceSubscriptions(): Promise<void> {
+    const resources = this._capabilities.resources;
+    if (
+      typeof resources !== "object" ||
+      resources === null ||
+      (resources as { subscribe?: unknown }).subscribe !== true
+    ) {
+      return;
+    }
+    for (const uri of [...this.resourceSubscriptions]) {
+      try {
+        await this.transport.request("resources/subscribe", { uri });
+      } catch {
+        // Best effort; keep the desired subscription for the next reconnect.
+      }
+    }
   }
 
   /**
