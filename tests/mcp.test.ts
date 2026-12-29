@@ -180,6 +180,9 @@ describe("McpClient over stdio", () => {
       const resources = await client.listResources();
       expect(resources.map((r) => r.name)).toEqual(["readme"]);
 
+      const templates = await client.listResourceTemplates();
+      expect(templates.map((t) => t.uriTemplate)).toEqual(["file:///notes/{name}"]);
+
       const contents = await client.readResource("file:///notes/readme");
       expect(contents[0]?.text).toBe("resource body for file:///notes/readme");
 
@@ -198,7 +201,7 @@ describe("McpClient over stdio", () => {
 });
 
 describe("McpClient pagination", () => {
-  it("follows nextCursor across tools, resources and prompts", async () => {
+  it("follows nextCursor across tools, resources, resource templates and prompts", async () => {
     const transport = makeFakeTransport((method, params) => {
       const cursor = (params as { cursor?: string } | undefined)?.cursor;
       if (method === "tools/list") {
@@ -210,6 +213,11 @@ describe("McpClient pagination", () => {
         return cursor === undefined
           ? { resources: [{ uri: "file:///a", name: "a" }], nextCursor: "resources-2" }
           : { resources: [{ uri: "file:///b", name: "b" }] };
+      }
+      if (method === "resources/templates/list") {
+        return cursor === undefined
+          ? { resourceTemplates: [{ uriTemplate: "file:///a/{x}", name: "a" }], nextCursor: "templates-2" }
+          : { resourceTemplates: [{ uriTemplate: "file:///b/{x}", name: "b" }] };
       }
       if (method === "prompts/list") {
         return cursor === undefined
@@ -225,6 +233,10 @@ describe("McpClient pagination", () => {
       "file:///a",
       "file:///b",
     ]);
+    expect((await client.listResourceTemplates()).map((template) => template.uriTemplate)).toEqual([
+      "file:///a/{x}",
+      "file:///b/{x}",
+    ]);
     expect((await client.listPrompts()).map((prompt) => prompt.name)).toEqual(["p1", "p2"]);
 
     expect(transport.calls).toEqual([
@@ -232,6 +244,8 @@ describe("McpClient pagination", () => {
       { method: "tools/list", params: { cursor: "tools-2" } },
       { method: "resources/list" },
       { method: "resources/list", params: { cursor: "resources-2" } },
+      { method: "resources/templates/list" },
+      { method: "resources/templates/list", params: { cursor: "templates-2" } },
       { method: "prompts/list" },
       { method: "prompts/list", params: { cursor: "prompts-2" } },
     ]);
@@ -344,8 +358,8 @@ describe("loadMcpServer", () => {
     const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
     try {
       expect(loaded.serverInfo.name).toBe("mock");
-      // 2 tools + 2 resource tools + 2 prompt tools.
-      expect(loaded.toolCount).toBe(6);
+      // 2 tools + 3 resource tools + 2 prompt tools.
+      expect(loaded.toolCount).toBe(7);
 
       const executor = new DefaultToolExecutor(registry, 8000);
       const result = await executor.run(
@@ -393,8 +407,8 @@ describe("loadMcpServer", () => {
     host.registerTool(taken);
     const loaded = await loadMcpServer(host, { name: "mock", command, args: [serverPath] });
     try {
-      // 1 tool (add) + 2 resource tools + 2 prompt tools; echo is already taken.
-      expect(loaded.toolCount).toBe(5);
+      // 1 tool (add) + 3 resource tools + 2 prompt tools; echo is already taken.
+      expect(loaded.toolCount).toBe(6);
       expect(registry.get("mcp__mock__echo")).toBe(taken);
     } finally {
       await loaded.client.close();
@@ -414,6 +428,13 @@ describe("loadMcpServer", () => {
       );
       expect(list.ok).toBe(true);
       expect(list.output).toContain("file:///notes/readme");
+
+      const templates = await executor.run(
+        { id: "1b", name: "mcp__mock__list_resource_templates", arguments: {} },
+        { cwd: "/tmp" },
+      );
+      expect(templates.ok).toBe(true);
+      expect(templates.output).toContain("file:///notes/{name}");
 
       const read = await executor.run(
         { id: "2", name: "mcp__mock__read_resource", arguments: { uri: "file:///notes/readme" } },
@@ -445,6 +466,7 @@ describe("loadMcpServer", () => {
     try {
       expect(loaded.toolCount).toBe(2);
       expect(registry.get("mcp__mock__list_resources")).toBeUndefined();
+      expect(registry.get("mcp__mock__list_resource_templates")).toBeUndefined();
       expect(registry.get("mcp__mock__list_prompts")).toBeUndefined();
     } finally {
       await loaded.client.close();

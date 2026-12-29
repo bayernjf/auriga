@@ -81,6 +81,16 @@ export interface McpCallToolResult {
 export interface McpResource {
   uri: string;
   name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** A parameterized resource advertised by resources/templates/list. */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
   description?: string;
   mimeType?: string;
 }

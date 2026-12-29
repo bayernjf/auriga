@@ -6,6 +6,7 @@ import type {
   McpPromptMessage,
   McpResource,
   McpResourceContent,
+  McpResourceTemplate,
   McpServerCapabilities,
   McpTool,
 } from "./types.js";
@@ -123,6 +124,10 @@ export class McpClient {
 
   async listResources(): Promise<McpResource[]> {
     return this.requestList<McpResource>("resources/list", "resources");
+  }
+
+  async listResourceTemplates(): Promise<McpResourceTemplate[]> {
+    return this.requestList<McpResourceTemplate>("resources/templates/list", "resourceTemplates");
   }
 
   async readResource(uri: string): Promise<McpResourceContent[]> {

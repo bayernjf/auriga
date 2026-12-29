@@ -263,9 +263,10 @@ describe("loadMcpServer over Streamable HTTP", () => {
     const loaded = await loadMcpServer(host, { name: "web", url: handle.url });
     try {
       expect(loaded.serverInfo.name).toBe("web");
-      expect(loaded.toolCount).toBe(5); // 1 tool + 2 resource tools + 2 prompt tools
+      expect(loaded.toolCount).toBe(6); // 1 tool + 3 resource tools + 2 prompt tools
       expect(registry.get("mcp__web__echo")).toBeDefined();
       expect(registry.get("mcp__web__list_resources")).toBeDefined();
+      expect(registry.get("mcp__web__list_resource_templates")).toBeDefined();
       expect(registry.get("mcp__web__get_prompt")).toBeDefined();
     } finally {
       await loaded.client.close();
