@@ -19,6 +19,14 @@ import { DefaultToolExecutor } from "../src/tools/executor.js";
 const serverPath = fileURLToPath(new URL("./fixtures/mcp-mock-server.mjs", import.meta.url));
 const command = process.execPath;
 
+async function waitUntil(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 function makeClient(): McpClient {
   return new McpClient(new StdioMcpTransport(command, [serverPath]));
 }
@@ -671,6 +679,42 @@ describe("loadMcpServer", () => {
       // 1 tool (add) + 3 resource tools + 2 prompt tools; echo is already taken.
       expect(loaded.toolCount).toBe(6);
       expect(registry.get("mcp__mock__echo")).toBe(taken);
+    } finally {
+      await loaded.client.close();
+    }
+  });
+
+  it("refreshes MCP tools when the server signals tools/list_changed", async () => {
+    const registry = new MapToolRegistry();
+    const host = new MapPluginHost(registry);
+    const loaded = await loadMcpServer(host, {
+      name: "mock",
+      command,
+      args: [serverPath],
+      env: { MCP_MOCK_DYNAMIC_TOOLS: "1" },
+    });
+    try {
+      expect(registry.get("mcp__mock__add")).toBeDefined();
+      const executor = new DefaultToolExecutor(registry, 8000);
+      const mutation = await executor.run(
+        { id: "1", name: "mcp__mock__mutate_tools", arguments: {} },
+        { cwd: "/tmp" },
+      );
+      expect(mutation.ok).toBe(true);
+      expect(mutation.output).toBe("mutated");
+      await waitUntil(
+        () =>
+          registry.get("mcp__mock__multiply") !== undefined &&
+          registry.get("mcp__mock__add") === undefined &&
+          registry.get("mcp__mock__mutate_tools") === undefined,
+      );
+      expect(registry.get("mcp__mock__echo")?.description).toBe("mock: echo the message back (v2)");
+      const multiply = await executor.run(
+        { id: "2", name: "mcp__mock__multiply", arguments: { a: 3, b: 4 } },
+        { cwd: "/tmp" },
+      );
+      expect(multiply.ok).toBe(true);
+      expect(multiply.output).toBe("12");
     } finally {
       await loaded.client.close();
     }

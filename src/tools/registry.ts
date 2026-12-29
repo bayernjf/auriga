@@ -2,6 +2,7 @@ import type { Tool } from "../types.js";
 
 export interface ToolRegistry {
   register(tool: Tool): void;
+  unregister?(name: string): boolean;
   get(name: string): Tool | undefined;
   list(): Tool[];
   isAllowed(name: string): boolean;
@@ -13,6 +14,10 @@ export class MapToolRegistry implements ToolRegistry {
 
   register(tool: Tool): void {
     this.tools.set(tool.name, tool);
+  }
+
+  unregister(name: string): boolean {
+    return this.tools.delete(name);
   }
 
   get(name: string): Tool | undefined {

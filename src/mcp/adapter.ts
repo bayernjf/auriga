@@ -113,20 +113,37 @@ export function mcpResultToToolResult(result: McpCallToolResult): ToolResult {
   return { ok: true, output, truncated: false };
 }
 
-/** Register every listed MCP tool; returns how many were actually added. */
+/**
+ * Register or refresh every listed MCP tool; returns how many names were newly
+ * added. `ownedNames` tracks names this server actually registered so a later
+ * refresh can replace their definitions and unregister tools the server
+ * removed without touching built-ins or names it never owned.
+ */
 export function registerMcpTools(
   host: PluginHost,
   tools: McpTool[],
   client: McpClient,
   serverName: string,
   secrets: readonly string[] = [],
+  ownedNames: Set<string> = new Set(),
 ): number {
   let registered = 0;
+  const desired = new Set<string>();
   for (const tool of tools) {
+    const name = mcpToolName(serverName, tool.name);
+    desired.add(name);
+    const owned = ownedNames.has(name);
     // A built-in keeps its name: an MCP tool never shadows what is already there.
-    if (host.hasTool?.(mcpToolName(serverName, tool.name))) continue;
+    if (!owned && host.hasTool?.(name)) continue;
     host.registerTool(mcpToolToAurigaTool(tool, client, serverName, secrets));
-    registered += 1;
+    if (!owned) {
+      ownedNames.add(name);
+      registered += 1;
+    }
+  }
+  for (const name of [...ownedNames]) {
+    if (desired.has(name)) continue;
+    if (host.unregisterTool?.(name)) ownedNames.delete(name);
   }
   return registered;
 }
