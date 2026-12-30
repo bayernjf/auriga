@@ -228,7 +228,9 @@ and never blocks the edit or the loop. Only paths inside the workspace are
 diagnosed (`..` and symlink escapes are refused). `auriga doctor` reports
 whether `typescript-language-server` is executable in `node_modules/.bin` or
 on `PATH` (warn when missing), and `auriga doctor --mcp-config <file>` validates
-MCP config files without starting servers or printing `env`/`headers` values.
+MCP config files without starting servers or printing `env`/`headers` values;
+the `hooks` check validates optional `~/.auriga/settings.json` hook config
+(warn, not fail, when malformed, matching non-fatal session behavior).
 Eval, improve and memory-AB
 children keep explicit opt-in; ACP and eval/improve children
 accept the same flags; eval reports record `settings.lsp`.
