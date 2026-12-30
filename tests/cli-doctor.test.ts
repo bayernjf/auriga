@@ -29,7 +29,7 @@ describe("runDoctor", () => {
       lspServerPath: null,
     });
     expect(report.exitCode).toBe(0);
-    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok", "warn"]);
+    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok", "warn", "ok"]);
   });
 
   it("fails when Node is below the engines lower bound", () => {
@@ -128,6 +128,36 @@ describe("lsp check", () => {
   });
 });
 
+describe("mcp config check", () => {
+  it("validates --mcp-config files, reports server names, and never prints secrets", () => {
+    const home = tempDir();
+    const good = join(home, "mcp.json");
+    writeFileSync(
+      good,
+      JSON.stringify({
+        mcpServers: {
+          demo: { command: "node", args: ["server.js"], env: { TOKEN: "mcp-secret-value" } },
+          docs: { url: "https://example.test/mcp", headers: { Authorization: "Bearer mcp-secret-value" } },
+        },
+      }),
+    );
+    const base = { env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0", lspServerPath: null };
+    const goodReport = runDoctor({ ...base, mcpConfig: [good] });
+    const check = goodReport.checks.find((c) => c.label === "mcp config");
+    expect(check?.status).toBe("ok");
+    expect(check?.detail).toContain("2 server(s): demo, docs");
+    expect(formatDoctorReport(goodReport)).not.toContain("mcp-secret-value");
+
+    const bad = join(home, "bad-mcp.json");
+    writeFileSync(bad, "{not json");
+    const badReport = runDoctor({ ...base, mcpConfig: [bad] });
+    const badCheck = badReport.checks.find((c) => c.label === "mcp config");
+    expect(badCheck?.status).toBe("fail");
+    expect(badCheck?.detail).toContain("not valid JSON");
+    expect(badReport.exitCode).toBe(1);
+  });
+});
+
 describe("acpSelfCheck", () => {
   it("completes a handshake with a spawned auriga acp", async () => {
     const check = await acpSelfCheck({
@@ -159,6 +189,7 @@ describe("auriga doctor", () => {
     expect(res.stdout).toContain("[ok] session dir:");
     expect(res.stdout).toMatch(/\[(ok|warn)\] sandbox: /);
     expect(res.stdout).toMatch(/\[(ok|warn)\] lsp: /);
+    expect(res.stdout).toMatch(/\[(ok|warn|fail)\] mcp config: /);
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 

@@ -3,6 +3,7 @@ import { accessSync, constants, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { defaultModelConfigPath, loadModelConfigFile, resolveModel } from "../model/config.js";
+import { loadMcpConfig } from "../mcp/config.js";
 import { sandboxBackendInfo, type SandboxBackendInfo } from "../tools/sandbox.js";
 
 /**
@@ -39,6 +40,8 @@ export interface DoctorOptions {
   cwd?: string;
   /** Override the TypeScript language-server path for the LSP check. */
   lspServerPath?: string | null;
+  /** `--mcp-config` files to validate; omitted means none configured. */
+  mcpConfig?: readonly string[];
 }
 
 export interface DoctorReport {
@@ -206,11 +209,40 @@ function lspCheck(opts: DoctorOptions): DoctorCheck {
 }
 
 /**
- * Run every check. The MCP config, settings.json and hooks checks arrive with
- * H3 and H5, when the flags and files they inspect exist.
+ * Validate `--mcp-config` files without starting servers or printing values.
+ * Invalid config is a failure (sessions would exit 2 on it); no files is fine.
+ */
+function mcpConfigCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "mcp config";
+  const paths = opts.mcpConfig ?? [];
+  if (paths.length === 0) {
+    return { status: "ok", label, detail: "none specified (pass --mcp-config <file> to validate)" };
+  }
+  try {
+    const servers = loadMcpConfig(paths);
+    if (servers.length === 0) {
+      return { status: "warn", label, detail: `no servers defined in ${paths.join(", ")}` };
+    }
+    const names = servers.map((server) => server.name).join(", ");
+    return { status: "ok", label, detail: `${servers.length} server(s): ${names} (validated ${paths.length} file(s))` };
+  } catch (err) {
+    return { status: "fail", label, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * Run every check. Settings and hooks checks arrive with H5 when the files
+ * they inspect exist.
  */
 export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
-  const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts), sandboxCheck(opts), lspCheck(opts)];
+  const checks = [
+    nodeCheck(opts),
+    modelCheck(opts),
+    sessionDirCheck(opts),
+    sandboxCheck(opts),
+    lspCheck(opts),
+    mcpConfigCheck(opts),
+  ];
   return { checks, exitCode: checks.some((c) => c.status === "fail") ? 1 : 0 };
 }
 
