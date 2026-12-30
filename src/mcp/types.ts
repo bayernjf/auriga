@@ -48,7 +48,15 @@ export type McpServerResponse =
   | { result: unknown }
   | { error: { code: number; message: string } };
 
-export type McpServerRequestHandler = (request: McpServerRequest) => McpServerResponse | Promise<McpServerResponse>;
+export interface McpServerRequestContext {
+  /** Aborted when the peer sends notifications/cancelled for this request. */
+  signal: AbortSignal;
+}
+
+export type McpServerRequestHandler = (
+  request: McpServerRequest,
+  context: McpServerRequestContext,
+) => McpServerResponse | Promise<McpServerResponse>;
 
 /** Inbound messages from the server: a response or a notification. */
 export type McpIncoming = McpResponse | McpNotification;

@@ -5,11 +5,12 @@ import type {
   McpNotification,
   McpNotificationHandler,
   McpRequest,
+  McpResponse,
   McpServerRequest,
   McpServerRequestHandler,
 } from "./types.js";
 import { abortReasonText, mcpAbortError } from "./cancel.js";
-import { respondToServerRequest } from "./respond.js";
+import { McpServerRequestTracker } from "./server-requests.js";
 import type { McpRequestOptions } from "./types.js";
 
 /**
@@ -72,6 +73,7 @@ export class StdioMcpTransport implements McpTransport {
   private closePromise?: Promise<void>;
   private notificationHandler?: McpNotificationHandler;
   private requestHandler?: McpServerRequestHandler;
+  private readonly serverRequests = new McpServerRequestTracker(() => this.requestHandler);
 
   constructor(
     command: string,
@@ -238,23 +240,25 @@ export class StdioMcpTransport implements McpTransport {
   }
 
   private handleServerRequest(request: McpServerRequest): void {
-    void respondToServerRequest(this.requestHandler, request).then((response) => {
-      if (this.closed || this.failure !== undefined) return;
-      const child = this.child;
-      if (!child) return;
-      try {
-        child.stdin.write(`${JSON.stringify(response)}\n`, (err?: Error | null) => {
-          if (!err) return;
-          const failure = this.failure ?? new Error(`MCP stdio transport write failed: ${err.message}`);
-          this.failure ??= failure;
-          this.failPending(failure);
-        });
-      } catch (err) {
-        const failure = err instanceof Error ? err : new Error(String(err));
+    this.serverRequests.track(request, (response) => this.sendServerResponse(response));
+  }
+
+  private sendServerResponse(response: McpResponse): void {
+    if (this.closed || this.failure !== undefined) return;
+    const child = this.child;
+    if (!child) return;
+    try {
+      child.stdin.write(`${JSON.stringify(response)}\n`, (err?: Error | null) => {
+        if (!err) return;
+        const failure = this.failure ?? new Error(`MCP stdio transport write failed: ${err.message}`);
         this.failure ??= failure;
         this.failPending(failure);
-      }
-    });
+      });
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      this.failure ??= failure;
+      this.failPending(failure);
+    }
   }
 
   close(): Promise<void> {
@@ -302,6 +306,7 @@ export class StdioMcpTransport implements McpTransport {
   }
 
   private failPending(err: Error): void {
+    this.serverRequests.abortAll(err.message);
     const entries = [...this.pending.values()];
     this.pending.clear();
     for (const entry of entries) {
@@ -341,7 +346,9 @@ export class StdioMcpTransport implements McpTransport {
           ...(maybeRequest.params !== undefined ? { params: maybeRequest.params } : {}),
         });
       } else {
-        this.notificationHandler?.(msg as McpNotification);
+        const notification = msg as McpNotification;
+        this.serverRequests.cancelFromNotification(notification);
+        this.notificationHandler?.(notification);
       }
       return;
     }

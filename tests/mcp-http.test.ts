@@ -468,6 +468,57 @@ describe("StreamableHttpMcpTransport", () => {
     }
   });
 
+  it("aborts a server request on notifications/cancelled and suppresses its response", async () => {
+    const server = await startServer({
+      getSse: true,
+      sessionId: "sess-cancel",
+      protocolVersion: "2025-06-18",
+    });
+    handle = server;
+    const client = new McpClient(
+      new StreamableHttpMcpTransport(server.url, {}, { reconnectDelayMs: 10 }),
+    );
+    let aborted = false;
+    client.setRequestHandler(async (_request, context) => {
+      await new Promise<void>((resolve) => {
+        if (context.signal.aborted) resolve();
+        else {
+          context.signal.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              resolve();
+            },
+            { once: true },
+          );
+        }
+      });
+      return { result: { ok: true } };
+    });
+    try {
+      await client.connect();
+      await server.waitForNotificationStream();
+      server.pushNotification({ jsonrpc: "2.0", id: "srv-cancel", method: "sampling/createMessage" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      server.pushNotification({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: "srv-cancel", reason: "server cancelled" },
+      });
+      await waitUntil(() => aborted);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(
+        server.seen.some(
+          (entry) =>
+            entry.method === "POST" &&
+            (entry.body as { id?: unknown } | undefined)?.id === "srv-cancel",
+        ),
+      ).toBe(false);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("does not reopen the GET stream after a 405 response", async () => {
     const server = await startServer();
     handle = server;

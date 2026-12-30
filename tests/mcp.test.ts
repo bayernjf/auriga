@@ -63,7 +63,7 @@ function makeFakeTransport(
     },
     async emitServerRequest(request) {
       if (!requestHandler) return { error: { code: -32601, message: "no request handler" } };
-      return await requestHandler(request);
+      return await requestHandler(request, { signal: new AbortController().signal });
     },
   };
 }
@@ -437,6 +437,53 @@ describe("mcpResultToToolResult", () => {
       content: [{ type: "image", data: "ignored" }],
     });
     expect(result).toEqual({ ok: true, output: "", truncated: false });
+  });
+});
+
+describe("MCP server request cancellation", () => {
+  it("aborts a server-initiated handler on notifications/cancelled and suppresses its response", async () => {
+    const client = new McpClient(
+      new StdioMcpTransport(
+        command,
+        [serverPath],
+        {
+          MCP_MOCK_CANCEL_SERVER_REQUEST_ON_CALL: "1",
+          MCP_MOCK_REPORT_SERVER_REQUEST_RESPONSES: "1",
+        },
+        { timeoutMs: 5000 },
+      ),
+    );
+    let signal: AbortSignal | undefined;
+    let aborted = false;
+    client.setRequestHandler(async (_request, context) => {
+      signal = context.signal;
+      await new Promise<void>((resolve) => {
+        if (context.signal.aborted) resolve();
+        else {
+          context.signal.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              resolve();
+            },
+            { once: true },
+          );
+        }
+      });
+      return { result: { ok: true } };
+    });
+    try {
+      await client.connect();
+      const echo = await client.callTool("echo", { message: "trigger" });
+      expect(echo.content[0]?.text).toBe("trigger");
+      await waitUntil(() => aborted);
+      expect(signal?.aborted).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const report = await client.callTool("add", { a: 1, b: 2 });
+      expect(report.content[0]?.text).toBe("server-request-responses:0");
+    } finally {
+      await client.close();
+    }
   });
 });
 

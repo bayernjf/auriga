@@ -9,7 +9,7 @@ import type {
   McpServerRequestHandler,
 } from "./types.js";
 import { abortReasonText, mcpAbortError } from "./cancel.js";
-import { respondToServerRequest } from "./respond.js";
+import { McpServerRequestTracker } from "./server-requests.js";
 import { LEGACY_PROTOCOL_VERSION } from "./client.js";
 import type { McpTransport } from "./stdio.js";
 
@@ -98,6 +98,7 @@ export class SseMcpTransport implements McpTransport {
   private dataLines: string[] = [];
   private notificationHandler?: McpNotificationHandler;
   private requestHandler?: McpServerRequestHandler;
+  private readonly serverRequests = new McpServerRequestTracker(() => this.requestHandler);
 
   constructor(url: string, headers: Record<string, string> = {}, options: SseMcpOptions = {}) {
     this.url = url;
@@ -420,7 +421,9 @@ export class SseMcpTransport implements McpTransport {
           ...(candidate.params !== undefined ? { params: candidate.params } : {}),
         });
       } else {
-        this.notificationHandler?.(raw as McpNotification);
+        const notification = raw as McpNotification;
+        this.serverRequests.cancelFromNotification(notification);
+        this.notificationHandler?.(notification);
       }
       return;
     }
@@ -436,7 +439,7 @@ export class SseMcpTransport implements McpTransport {
   }
 
   private handleServerRequest(request: McpServerRequest): void {
-    void respondToServerRequest(this.requestHandler, request).then((response) => {
+    this.serverRequests.track(request, (response) => {
       if (this.closed || this.failure !== undefined) return;
       void this.post(JSON.stringify(response)).catch(() => {
         // A server-initiated request during reconnect may lose its response;
@@ -530,6 +533,7 @@ export class SseMcpTransport implements McpTransport {
   }
 
   private rejectOutstanding(err: Error): void {
+    this.serverRequests.abortAll(err.message);
     if (this.startReject) {
       const reject = this.startReject;
       this.clearStart();

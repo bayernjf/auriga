@@ -7,6 +7,7 @@ import type {
   McpGetPromptResult,
   McpNotificationHandler,
   McpServerRequest,
+  McpServerRequestContext,
   McpServerRequestHandler,
   McpServerResponse,
   McpInitializeResult,
@@ -99,7 +100,7 @@ export class McpClient {
         }
       }
     });
-    this.transport.setRequestHandler?.((request) => this.handleServerRequest(request));
+    this.transport.setRequestHandler?.((request, context) => this.handleServerRequest(request, context));
   }
 
   /** Take over non-ping server-initiated requests (e.g. roots/list, sampling). */
@@ -107,7 +108,10 @@ export class McpClient {
     this.serverRequestHandler = handler;
   }
 
-  private async handleServerRequest(request: McpServerRequest): Promise<McpServerResponse> {
+  private async handleServerRequest(
+    request: McpServerRequest,
+    context: McpServerRequestContext,
+  ): Promise<McpServerResponse> {
     if (request.method === "ping") return { result: {} };
     if (request.method === "roots/list" && this.roots !== undefined) {
       return { result: { roots: this.roots.map((root) => ({ ...root })) } };
@@ -118,7 +122,7 @@ export class McpClient {
       };
     }
     try {
-      return await this.serverRequestHandler(request);
+      return await this.serverRequestHandler(request, context);
     } catch (error) {
       const detailed = error as { code?: unknown };
       const code = typeof detailed?.code === "number" ? detailed.code : -32603;

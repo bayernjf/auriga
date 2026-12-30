@@ -1,4 +1,4 @@
-import type { McpResponse, McpServerRequest, McpServerRequestHandler } from "./types.js";
+import type { McpResponse, McpServerRequest, McpServerRequestContext, McpServerRequestHandler } from "./types.js";
 
 /**
  * Turn a server-initiated JSON-RPC request into a response object. A missing
@@ -8,6 +8,7 @@ import type { McpResponse, McpServerRequest, McpServerRequestHandler } from "./t
 export async function respondToServerRequest(
   handler: McpServerRequestHandler | undefined,
   request: McpServerRequest,
+  context: McpServerRequestContext = { signal: new AbortController().signal },
 ): Promise<McpResponse> {
   if (!handler) {
     return {
@@ -17,7 +18,7 @@ export async function respondToServerRequest(
     };
   }
   try {
-    const response = await handler(request);
+    const response = await handler(request, context);
     return { jsonrpc: "2.0", id: request.id, ...response };
   } catch (error) {
     const detailed = error as { code?: unknown; message?: unknown };
