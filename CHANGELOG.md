@@ -20,6 +20,15 @@ All notable changes to this project are documented here. The format follows
   response across stdio, Streamable HTTP and legacy SSE transports. Closing or
   failing a transport aborts all in-flight server request handlers.
 
+### Changed
+
+- Repository map default on (AU-144): ordinary CLI sessions and ACP sessions
+  now inject the repository symbol map by default; `--no-repo-map` disables it
+  and conflicts with explicit repo-map flags. Eval, improve and memory-AB child
+  runs keep explicit opt-in (`--no-repo-map` is forwarded when not configured)
+  so existing baselines stay comparable. Fix `--repo-map` being treated as a
+  value-taking flag during subcommand detection.
+
 ## [0.10.0] - 2026-12-30
 
 This release rolls up AU-125 through AU-141 that landed on `dev` after 0.9.0:
