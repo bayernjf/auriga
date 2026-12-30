@@ -4,7 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-30
+
+This release rolls up AU-142 through AU-149 that landed on `dev` after 0.10.0:
+MCP caller and server-request cancellation, repo-map and LSP diagnostics on by
+default for ordinary CLI and ACP sessions, and doctor preflight checks for LSP
+availability/config, MCP config, and hooks settings.
 
 ### Added
 
