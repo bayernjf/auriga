@@ -157,6 +157,9 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
   if (opts.lsp) {
     argv.push("--lsp");
     if (opts.lsp.config !== undefined) argv.push("--lsp-config", resolve(opts.lsp.config));
+  } else {
+    // Ordinary CLI sessions default LSP diagnostics on; eval/improve stay explicit.
+    argv.push("--no-lsp");
   }
   if (opts.modelConfig !== undefined) argv.push("--model-config", resolve(opts.modelConfig));
   if (opts.fallbackModels !== undefined && opts.fallbackModels.length > 0) {

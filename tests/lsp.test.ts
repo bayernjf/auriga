@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseLspConfig, loadLspServers, selectLspServer, TYPESCRIPT_LSP_SERVER, type LspServerSpec } from "../src/lsp/config.js";
 import { LspDiagnosticsService, toDiagnosticItems } from "../src/lsp/diagnostics.js";
-import { parseArgs } from "../src/cli/args.js";
+import { effectiveLsp, parseArgs } from "../src/cli/args.js";
 import { evalChildArgv, evalRunSettings } from "../src/cli/eval.js";
 import { runAgentLoop } from "../src/loop/loop.js";
 import { FullReplayAssembler } from "../src/session.js";
@@ -340,9 +340,13 @@ describe("loop integration", () => {
 });
 
 describe("CLI and eval wiring", () => {
-  it("parses --lsp and --lsp-config (the latter implies --lsp)", () => {
+  it("defaults LSP diagnostics on and supports --no-lsp", () => {
     expect(parseArgs(["goal"]).lsp).toBeUndefined();
+    expect(effectiveLsp(parseArgs(["goal"]))).toBe(true);
     expect(parseArgs(["--lsp", "goal"]).lsp).toBe(true);
+    expect(parseArgs(["--no-lsp", "goal"]).noLsp).toBe(true);
+    expect(effectiveLsp(parseArgs(["--no-lsp", "goal"]))).toBe(false);
+    expect(parseArgs(["--lsp", "--no-lsp", "goal"]).usageError).toContain("conflict");
     const args = parseArgs(["--lsp-config", "/tmp/lsp.json", "goal"]);
     expect(args.lsp).toBe(true);
     expect(args.lspConfig).toBe("/tmp/lsp.json");
@@ -351,10 +355,13 @@ describe("CLI and eval wiring", () => {
 
   it("forwards --lsp flags to eval children and records them in settings", () => {
     const base = { cliEntry: "/repo/dist/cli.js", logDir: "/logs", maxTurns: 40, dangerLevel: 3 };
-    const argv = evalChildArgv({ ...base, lsp: { config: "/tmp/lsp.json" } }, "go", "/ws", "/logs/x.jsonl");
-    expect(argv.indexOf("--lsp")).toBeGreaterThan(-1);
-    expect(argv[argv.indexOf("--lsp-config") + 1]).toBe("/tmp/lsp.json");
-    expect(argv.indexOf("--")).toBeLessThan(argv.indexOf("go"));
+    const explicit = evalChildArgv({ ...base, lsp: { config: "/tmp/lsp.json" } }, "go", "/ws", "/logs/x.jsonl");
+    expect(explicit.indexOf("--lsp")).toBeGreaterThan(-1);
+    expect(explicit[explicit.indexOf("--lsp-config") + 1]).toBe("/tmp/lsp.json");
+    expect(explicit.indexOf("--")).toBeLessThan(explicit.indexOf("go"));
+    const plain = evalChildArgv(base, "go", "/ws", "/logs/x.jsonl");
+    expect(plain).toContain("--no-lsp");
+    expect(plain).not.toContain("--lsp");
     const settings = evalRunSettings({ ...base, lsp: {} }, {});
     expect(settings.lsp).toEqual({});
   });

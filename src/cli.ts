@@ -69,7 +69,7 @@ import { buildRuntime } from "./host/runtime.js";
 import { loadHookSettings } from "./host/hooks/settings.js";
 import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
-import { effectiveRepoMap, parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
+import { effectiveLsp, effectiveRepoMap, parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { resolveBackendKind } from "./execution/index.js";
 import { sandboxAvailable, sandboxUnavailableError } from "./tools/sandbox.js";
 import { exitCodeForReason } from "./cli/exit.js";
@@ -159,7 +159,8 @@ Context and improvement:
   --no-repo-map            Disable the repository symbol map for this run
   --repo-map-tokens <n>    Repo map token ceiling (default: 2048)
   --repo-map-symbols <n>   Repo map symbol ceiling (default: 250)
-  --lsp                    Feed post-edit LSP diagnostics back (TypeScript; needs typescript-language-server)
+  --lsp                    Feed post-edit LSP diagnostics back (default on; needs typescript-language-server)
+  --no-lsp                 Disable post-edit LSP diagnostics for this run
   --lsp-config <path>      Extra LSP servers JSON (implies --lsp)
   --plan                   Draft a structured plan in read-only mode
   --context-window <n>     Model context window in tokens (enables request budget)
@@ -1727,7 +1728,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   if (!mcpEntries) return;
 
   let lspServers: LspServerSpec[] | undefined;
-  if (args.lsp) {
+  if (effectiveLsp(args)) {
     try {
       lspServers = loadLspServers(args.lspConfig);
     } catch (err) {
@@ -2091,7 +2092,7 @@ async function main(): Promise<void> {
 
   const dangerLevel: DangerLevel = resolveDangerLevel(args.dangerLevel);
   let lspService: LspDiagnosticsService | undefined;
-  if (args.lsp) {
+  if (effectiveLsp(args)) {
     try {
       lspService = new LspDiagnosticsService({ cwd: workspaceCwd, servers: loadLspServers(args.lspConfig) });
     } catch (err) {
