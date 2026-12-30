@@ -3,7 +3,7 @@
 ## 待办登记（标准）
 
 > 本段是本产品唯一活跃待办入口；完成一项改 `[x]`，并在「最近变更」留证据。
-> 最近同步：2026-12-30
+> 最近同步：2026-12-31
 
 <!-- tier0:todos v1 -->
 | id | title | status | priority | owner | next | evidence | updated |
@@ -157,9 +157,12 @@
 | AU-147 | `auriga doctor` 校验 `--mcp-config` | done | p1 | self | 已落地：`runDoctor` 新增 `mcp config` 检查（复用 `loadMcpConfig`，不启动 server；未配置 ok；空 server warn；合法输出数量与 server 名称、不泄露 `env`/`headers`；非法配置 fail 且退出 1）；`cli.ts` doctor 传 `args.mcpConfig`；测试 `cli-doctor` 18 项（+1），全量门 **134 文件 / 1427 项（1424 passed / 3 skipped）** + typecheck + build 全绿；真实 doctor 冒烟合法配置 ok、非法 JSON fail 退出 1 | `docs/iteration/2026-12-30-au-147.md` + `src/cli/doctor.ts` + `src/cli.ts` + `tests/cli-doctor.test.ts` | 2026-12-30 |
 | AU-148 | `auriga doctor` 校验 `~/.auriga/settings.json` hooks | done | p1 | self | 已落地：`runDoctor` 新增 `hooks` 检查（只读用户级 settings，复用 `loadHookSettings`，不执行 hook、不打印 command；缺失/空 ok，合法输出事件数与命令数，非法 JSON/结构 warn 不改变退出码，与会话非致命行为一致）；测试 `cli-doctor` 19 项（+1），全量门 **134 文件 / 1428 项（1425 passed / 3 skipped）** + typecheck + build 全绿；真实 doctor 冒烟合法 ok 不泄 secret、非法 JSON warn exit 0 | `docs/iteration/2026-12-30-au-148.md` + `src/cli/doctor.ts` + `tests/cli-doctor.test.ts` | 2026-12-30 |
 | AU-149 | `auriga doctor` 校验 `--lsp-config` 并报告 server 可用性 | done | p1 | self | 已落地：`lspCheck` 支持 `lspConfig`，`loadLspServers` 校验失败 fail 退出 1；合法输出自定义 server 名与 available/missing（不打印 args）及内置 TS 状态；缺失命令/无可用 server warn；`cli.ts` doctor 传 `args.lspConfig`；测试 `cli-doctor` 20 项（+1），全量门 **134 文件 / 1429 项（1426 passed / 3 skipped）** + typecheck + build 全绿；真实冒烟合法 ok、非法 JSON fail 退出 1 | `docs/iteration/2026-12-30-au-149.md` + `src/cli/doctor.ts` + `src/cli.ts` + `tests/cli-doctor.test.ts` | 2026-12-30 |
+| AU-150 | 默认 `agnes-flash` 失败用例单例复验与 harness 决策 | open | p1 | self | 本轮已跑：`usage-gaps` 有效复跑仍 FAIL（160 turns max_turns，34 次编辑越界 `src/cli/args.ts`、0 次测试命令；与 12-30 的 49 轮只读形态不同）；`usage-swallow` 复跑因 `usage-gaps` 消耗约 2000 万 prompt tokens 触发上游当日额度限速（1 次/5 分钟）而中止、不计入基线。本轮不改 harness，最新全量基线仍为 12-30 的 4/6；eval 子进程默认仍传 `--no-repo-map --no-lsp`（12-30 4/6 已是当前 eval 默认配置基线）。下一步：配额恢复后**先单独跑 `usage-swallow`**（同参数），有效复验后再决定是否做通用 prompt/loop A/B 或只更新基线 | `docs/iteration/2026-12-31-real-eval-recheck.md` + `.auriga/recheck-20261231/usage-gaps.json`（本地） | 2026-12-31 |
 <!-- /tier0:todos -->
 
 ## 当前状态
+
+- **AU-150 默认 `agnes-flash` 单例复验阶段结果（2026-12-31）**：澄清 AU-144/145 的 repo-map / LSP 默认开启只作用于普通 CLI/ACP，`--eval` 子进程默认仍传 `--no-repo-map --no-lsp`（且本机缺 `typescript-language-server`），故 2026-12-30 的 4/6 已是当前 eval 默认配置基线。单例复跑：`usage-gaps` FAIL（160 turns `max_turns` / 562,270ms / 20,057,554 tokens，160 次模型调用全成功、0 次测试/类型检查命令，自行加 `--usage-feature` 改了 allowPaths 外的 `src/cli/args.ts`，判分范围检查短路）；`usage-swallow` 第 2 次模型调用耗时 301,358ms 才跨过上游“今日文本额度已用完，每 5 分钟可请求 1 次”（直连探测确认 HTTP 429 `rate_limit_exceeded`）窗口，继续跑必超时，已人工中止且不计入模型基线。决策：本轮不改 harness 代码、不更新全量基线；配额恢复后先单跑 `usage-swallow`。详见 `docs/iteration/2026-12-31-real-eval-recheck.md`。
 
 - **v0.11.0 已完整发布（GitHub + npm，2026-12-30）**：PR #93 经 merge commit `51c6731` 合并（PR CI `52783900016` / `52783917951`、main CI `52784353726` 全绿）；annotated tag `v0.11.0`（tag 对象 `e20eb94`）已推送，GitHub Release https://github.com/bayernjf/auriga/releases/tag/v0.11.0 已上线（Latest），附件 `bayjf-auriga-0.11.0.tgz`（513 文件，541,525 bytes，SHA-256 `7b9de0997a3923db5156654ad56976338d69540861b951393306e8296a00d924`）与 `.sha256` 通过下载校验与隔离安装冒烟（`--version` 0.11.0 / `doctor` / `doctor --acp` exit 0）。npm `@bayjf/auriga@0.11.0` 已发布（`latest = 0.11.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version` 0.11.0 / `doctor` / `doctor --acp` exit 0）。临时 token 仅命令行传入，未写入文件/仓库/日志。详见 `docs/iteration/2026-12-30-release-v0.11.0.md`。
 - **v0.10.0 已完整发布（GitHub + npm，2026-12-30）**：PR #80 经 merge commit `5d046c4` 合并（PR CI `52577145613`、dev CI `52577072229`、main CI `52577653945` 全绿）；annotated tag `v0.10.0`（tag 对象 `54b19d3`）已推送，GitHub Release https://github.com/bayernjf/auriga/releases/tag/v0.10.0 已上线（Latest），附件 `bayjf-auriga-0.10.0.tgz`（507 文件，533,061 bytes，SHA-256 `cbe49719c4a03a349f7d9d0f5a343fe1d763631a1da08c9c1f497ef7ba2d0fea`）与 `.sha256` 通过下载校验与隔离安装冒烟（`--version` 0.10.0 / `doctor` / `doctor --acp` exit 0）。npm `@bayjf/auriga@0.10.0` 已发布（`latest = 0.10.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version` 0.10.0 / `doctor` / `doctor --acp` exit 0）。临时 token 仅命令行传入，未写入文件/仓库/日志。详见 `docs/iteration/2026-12-30-release-v0.10.0.md`。
@@ -259,6 +262,8 @@
 - 待办入口：本文件 `## 待办登记（标准）`。
 
 ## 最近变更
+
+- 2026-12-31（AU-150 `agnes-flash` 单例复验阶段记录）：`usage-gaps` 有效复跑 FAIL（160 turns `max_turns`，越界改 `src/cli/args.ts`、34 次编辑 0 次测试验证，与 12-30 只读形态不同）；`usage-swallow` 复跑遇上游当日额度 429 限速（每 5 分钟 1 次、第 2 轮 model_call 301,358ms）人工中止、不计基线；本轮未改代码/测试/`evals/`，不改全量基线，更新 `handoff.md`、`docs/README.md`、README 双语与 `docs/iteration/2026-12-31-real-eval-recheck.md`（另备 `materials/zh|en` 素材，不追踪）。详见 `docs/iteration/2026-12-31-real-eval-recheck.md`。
 
 - 2026-12-30（v0.11.0 发布）：`chore(release): bump version to 0.11.0`（`0f467c2`）经 PR #93 合并（merge `51c6731`），main CI `52784353726` 全绿；annotated tag `v0.11.0` 与 GitHub Release 上线（513 文件，541,525 bytes，SHA-256 `7b9de099…d924`）；npm `@bayjf/auriga@0.11.0` 已发布（`latest = 0.11.0`，注册表 tarball SHA-256 与 Release 附件一致）；GitHub 与 npm 全新 cache 隔离安装冒烟 `--version` / `doctor` / `doctor --acp` 全过；回填中英文 README、docs 索引、handoff 与 `docs/iteration/2026-12-30-release-v0.11.0.md`。
 
