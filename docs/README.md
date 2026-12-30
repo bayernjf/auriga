@@ -127,6 +127,7 @@
 | [`iteration/2026-12-30-au-144.md`](iteration/2026-12-30-au-144.md) | AU-144 repo-map 默认开启：普通 CLI 与 ACP 默认注入符号摘要，新增 `--no-repo-map`；eval/improve/memory-ab 保持显式 opt-in |
 | [`iteration/2026-12-30-au-145.md`](iteration/2026-12-30-au-145.md) | AU-145 LSP diagnostics 默认开启：普通 CLI 与 ACP 默认启用编辑后诊断，新增 `--no-lsp`；缺 server 静默跳过，eval/improve/memory-ab 保持显式 opt-in |
 | [`iteration/2026-12-30-au-146.md`](iteration/2026-12-30-au-146.md) | AU-146 `auriga doctor` 报告 TypeScript LSP 可用性：探测 `node_modules/.bin` 与 PATH，缺失为 warn 不失败，说明默认 `--lsp` / `--no-lsp` |
+| [`iteration/2026-12-30-au-147.md`](iteration/2026-12-30-au-147.md) | AU-147 `auriga doctor` 校验 `--mcp-config`：不启动 server、不打印 `env`/`headers` 值，报告 server 数量与名称，非法配置 fail 退出 1 |
 
 ## 子目录
 
@@ -134,7 +135,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 102 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 103 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

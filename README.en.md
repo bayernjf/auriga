@@ -227,7 +227,9 @@ all bounded; a crash or timeout only records an unavailable diagnostics event
 and never blocks the edit or the loop. Only paths inside the workspace are
 diagnosed (`..` and symlink escapes are refused). `auriga doctor` reports
 whether `typescript-language-server` is executable in `node_modules/.bin` or
-on `PATH` (warn when missing). Eval, improve and memory-AB
+on `PATH` (warn when missing), and `auriga doctor --mcp-config <file>` validates
+MCP config files without starting servers or printing `env`/`headers` values.
+Eval, improve and memory-AB
 children keep explicit opt-in; ACP and eval/improve children
 accept the same flags; eval reports record `settings.lsp`.
 

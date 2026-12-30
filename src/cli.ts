@@ -1899,6 +1899,7 @@ async function main(): Promise<void> {
       engines: NODE_ENGINES,
       cwd: args.cwd ?? process.cwd(),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
+      ...(args.mcpConfig !== undefined ? { mcpConfig: args.mcpConfig } : {}),
     });
     if (args.acpCheck) {
       const check = await acpSelfCheck({ entry: process.argv[1] ?? "" });
