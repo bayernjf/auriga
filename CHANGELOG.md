@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `auriga doctor` hooks settings check (AU-148): validates the optional user-level `~/.auriga/settings.json` hook config with `loadHookSettings`, reports event and command counts without printing commands, and warns (non-fatal, exit code unchanged) on malformed JSON or invalid hook definitions since sessions continue without hooks.
 - `auriga doctor` MCP config check (AU-147): validates `--mcp-config` files with `loadMcpConfig` without starting servers, reports server count and names (never `command`/`url`/`env`/`headers` values), warns when zero servers are defined, and fails (exit 1) on unreadable or invalid config. Passes `args.mcpConfig` from the doctor command.
 - `auriga doctor` LSP check (AU-146): reports whether `typescript-language-server` is executable in `node_modules/.bin` or on `PATH`, as a warning when missing without failing the command; explains that default `--lsp` silently skips diagnostics and how to disable it with `--no-lsp`.
 - MCP caller cancellation (AU-142): `McpClient` methods accept optional

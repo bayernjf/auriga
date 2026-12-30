@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { defaultModelConfigPath, loadModelConfigFile, resolveModel } from "../model/config.js";
 import { loadMcpConfig } from "../mcp/config.js";
+import { defaultSettingsPath, loadHookSettings } from "../host/hooks/settings.js";
 import { sandboxBackendInfo, type SandboxBackendInfo } from "../tools/sandbox.js";
 
 /**
@@ -231,8 +232,44 @@ function mcpConfigCheck(opts: DoctorOptions): DoctorCheck {
 }
 
 /**
- * Run every check. Settings and hooks checks arrive with H5 when the files
- * they inspect exist.
+ * Validate the optional user-level `~/.auriga/settings.json` hook config.
+ * A missing file is fine; a malformed file is a warning because sessions
+ * already treat it as non-fatal and continue without hooks. Command strings
+ * are never printed.
+ */
+function hooksCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "hooks";
+  const home = opts.home ?? homedir();
+  const path = defaultSettingsPath(home);
+  if (!existsSync(path)) {
+    return { status: "ok", label, detail: `no settings file at ${path} (optional)` };
+  }
+  try {
+    const settings = loadHookSettings(path);
+    const events = Object.keys(settings);
+    const commands = Object.values(settings).reduce(
+      (total, matchers) => total + (matchers ?? []).reduce((sum, matcher) => sum + matcher.hooks.length, 0),
+      0,
+    );
+    if (events.length === 0) {
+      return { status: "ok", label, detail: `no hook events configured in ${path}` };
+    }
+    return {
+      status: "ok",
+      label,
+      detail: `${events.length} event(s), ${commands} command(s) in ${path}`,
+    };
+  } catch (err) {
+    return {
+      status: "warn",
+      label,
+      detail: `${err instanceof Error ? err.message : String(err)} (hooks disabled; session continues without them)`,
+    };
+  }
+}
+
+/**
+ * Run every check.
  */
 export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
   const checks = [
@@ -242,6 +279,7 @@ export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
     sandboxCheck(opts),
     lspCheck(opts),
     mcpConfigCheck(opts),
+    hooksCheck(opts),
   ];
   return { checks, exitCode: checks.some((c) => c.status === "fail") ? 1 : 0 };
 }
