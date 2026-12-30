@@ -10,31 +10,32 @@
 
 ## 状态
 
-- 版本：`0.10.0`（2026-12-30 已发布：PR #80 合入 `main`、annotated tag `v0.10.0` 与 GitHub Release 已上线；npm `@bayjf/auriga@0.10.0` 已发布，`latest = 0.10.0`）。`0.10.0` 汇总 AU-125～AU-141：MCP 传输与协议补齐（legacy SSE 通知排队与服务端 `retry:` 退避抖动、MCP stdio 请求超时、统一工具执行超时 120s、协议版本协商到 `2025-06-18`、列表分页与 `structuredContent` 回退、`outputSchema` 校验、资源模板、HTTP 会话 DELETE 清理与 404 重初始化、`completion/complete`、通知分发与资源订阅、GET SSE 监听流、服务端请求处理与 `ping`、`tools/list_changed` 动态刷新、资源订阅恢复、`roots/list`、超时取消通知）。`dev` 分支另有未发布的 AU-142（MCP 调用方 `AbortSignal` 主动取消：stdio/HTTP/SSE 中止在途请求并发送 `notifications/cancelled`，MCP 工具自动透传工具上下文 signal）。`0.9.0` 汇总 AU-93～AU-124；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
-- 验证：`npm run typecheck`、`npm test`（134 文件 / 1425 项，其中 1422 passed / 3 skipped，按平台跳过 3 项 sandbox 集成）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24，并在 `ubuntu-latest` 安装 `bubblewrap` 强制运行 Linux 沙箱集成测试。真实模型验证：2026-12-30 经 model-hub 的当前默认模型 `agnes-flash`（Agnes 中国站 `agnes-3.0-flash`）全量 `evals/real` **4/6 PASS**（单样本、sandbox + loopback + read isolation，180 turns / 775,430ms / 6,670,165 tokens；`credential-paths`、`package-model-kit`、`usage-drain`、`zip-bomb-bound` 通过，`usage-gaps` 与 `usage-swallow` 失败），见 `docs/iteration/2026-12-30-real-eval-agnes-flash.md`；最高全量基线仍为 2026-12-29 `deepseek-v4.1-flash`（经 model-hub 下发）的 **6/6 PASS**（单样本、sandbox + loopback + read isolation，254 turns / 1,981,606ms / 11,229,609 tokens；`usage-gaps` 120 turns 触顶但隐藏测试全过），见 `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`；随后将 `usage-gaps` 用例 `maxTurns` 提高到 160 后单例复验 **PASS / reason=completed**（139 turns / 1,452,565ms / 10,830,034 tokens），见 `docs/iteration/2026-12-29-usage-gaps-completion.md`；此前 AU-120 的 `agnes-3.0-flash` **4/6 PASS**（182 turns / 806s / 8,003,327 tokens）及 goal 澄清记录见 `docs/iteration/2026-12-27-au-120.md`、`docs/iteration/2026-12-28-real-eval-goal-clarity.md`；v0.8.0 历史基线见 `docs/iteration/2026-12-25-real-eval-v080.md`。
+- 版本：`0.11.0`（2026-12-30 已发布：PR #93 合入 `main`、annotated tag `v0.11.0` 与 GitHub Release 已上线；npm `@bayjf/auriga@0.11.0` 已发布，`latest = 0.11.0`）。`0.11.0` 汇总 AU-142～AU-149：MCP 调用方 `AbortSignal` 与服务端请求取消；repo-map 与 LSP diagnostics 在普通 CLI 与 ACP 会话默认开启（`--no-repo-map` / `--no-lsp` 可关闭，eval/improve/memory-ab 保持显式 opt-in）；`auriga doctor` 增加 TypeScript LSP 可用性与 `--lsp-config`、`--mcp-config`、`~/.auriga/settings.json` hooks 检查。`0.10.0` 汇总 AU-125～AU-141：MCP 传输与协议补齐（legacy SSE 通知排队与服务端 `retry:` 退避抖动、MCP stdio 请求超时、统一工具执行超时 120s、协议版本协商到 `2025-06-18`、列表分页与 `structuredContent` 回退、`outputSchema` 校验、资源模板、HTTP 会话 DELETE 清理与 404 重初始化、`completion/complete`、通知分发与资源订阅、GET SSE 监听流、服务端请求处理与 `ping`、`tools/list_changed` 动态刷新、资源订阅恢复、`roots/list`、超时取消通知）。`0.9.0` 汇总 AU-93～AU-124；`0.2.0` 是首个公开版本；主线 M0–M6 已闭环，RSI 的 L4/L5 两层 + 插件系统 + MCP client + Skill + 沙箱分级 D0–D3 + 流式输出 + Dream 记忆均已落地；宿主接入（HR-09）的 H1–H5 已完成；H6 登记与上游按 owner 决定后置。
+- 验证：`npm run typecheck`、`npm test`（134 文件 / 1429 项，其中 1426 passed / 3 skipped，按平台跳过 3 项 sandbox 集成）、`npm run build` 全绿；CI 矩阵为 Node 22 / 24，并在 `ubuntu-latest` 安装 `bubblewrap` 强制运行 Linux 沙箱集成测试。真实模型验证：2026-12-30 经 model-hub 的当前默认模型 `agnes-flash`（Agnes 中国站 `agnes-3.0-flash`）全量 `evals/real` **4/6 PASS**（单样本、sandbox + loopback + read isolation，180 turns / 775,430ms / 6,670,165 tokens；`credential-paths`、`package-model-kit`、`usage-drain`、`zip-bomb-bound` 通过，`usage-gaps` 与 `usage-swallow` 失败），见 `docs/iteration/2026-12-30-real-eval-agnes-flash.md`；最高全量基线仍为 2026-12-29 `deepseek-v4.1-flash`（经 model-hub 下发）的 **6/6 PASS**（单样本、sandbox + loopback + read isolation，254 turns / 1,981,606ms / 11,229,609 tokens；`usage-gaps` 120 turns 触顶但隐藏测试全过），见 `docs/iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`；随后将 `usage-gaps` 用例 `maxTurns` 提高到 160 后单例复验 **PASS / reason=completed**（139 turns / 1,452,565ms / 10,830,034 tokens），见 `docs/iteration/2026-12-29-usage-gaps-completion.md`；此前 AU-120 的 `agnes-3.0-flash` **4/6 PASS**（182 turns / 806s / 8,003,327 tokens）及 goal 澄清记录见 `docs/iteration/2026-12-27-au-120.md`、`docs/iteration/2026-12-28-real-eval-goal-clarity.md`；v0.8.0 历史基线见 `docs/iteration/2026-12-25-real-eval-v080.md`。
 - `0.9.0` 发布记录：GitHub Release 附件 `bayjf-auriga-0.9.0.tgz`（501 文件，SHA-256 `20b3c96a…ce288`）与校验文件已上传并通过下载冒烟；npm `@bayjf/auriga@0.9.0` 已发布（`latest = 0.9.0`），注册表 tarball SHA-256 与 Release 附件一致，全新 cache 隔离安装冒烟 `--version` / `doctor` / `doctor --acp` 全过；详见 `docs/iteration/2026-12-28-release-v0.9.0.md`。
 - `0.10.0` 发布记录：GitHub Release 附件 `bayjf-auriga-0.10.0.tgz`（507 文件，533,061 bytes，SHA-256 `cbe49719…d0fea`）与校验文件已上传并通过下载冒烟；npm `@bayjf/auriga@0.10.0` 已发布（`latest = 0.10.0`），注册表 tarball SHA-256 与 Release 附件一致，全新 cache 隔离安装冒烟 `--version` / `doctor` / `doctor --acp` 全过；详见 `docs/iteration/2026-12-30-release-v0.10.0.md`。
+- `0.11.0` 发布记录：GitHub Release 附件 `bayjf-auriga-0.11.0.tgz`（513 文件，541,525 bytes，SHA-256 `7b9de099…d924`）与校验文件已上传并通过下载冒烟；npm `@bayjf/auriga@0.11.0` 已发布（`latest = 0.11.0`），注册表 tarball SHA-256 与 Release 附件一致，全新 cache 隔离安装冒烟 `--version` / `doctor` / `doctor --acp` 全过；详见 `docs/iteration/2026-12-30-release-v0.11.0.md`。
 - 交互体验（2026-12-06）：行式 ANSI 增强——Markdown 流式渲染、工具卡片与 diff、spinner、状态行、斜杠命令、`@` 路径补全、D2/D3 交互确认；不做全屏 TUI（见 `docs/iteration/2026-12-06-ui.md`）。
-- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0，0.9.0 继续补强评测隔离、沙箱与 MCP/ACP；下一步是在模型端点稳定后复测真实 eval；repo-map / LSP 多采样 A/B 证据已于 2026-12-30 补齐（3 样本/任务 + 真实仓，均保持 opt-in）。
-- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，但 npm 尚未发布（单独决定，不影响 `latest`）；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），并于 2026-12-26 发布到 npm（`@bayjf/auriga@0.8.0`，`latest = 0.8.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.9.0` 已于 2026-12-28 合入 `main`（PR #57，merge commit `23be6a0`）、打 annotated tag `v0.9.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.9.0.tgz`，SHA-256 `20b3c96a…ce288`，下载冒烟通过），并发布到 npm（`@bayjf/auriga@0.9.0`，`latest = 0.9.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.10.0` 已于 2026-12-30 合入 `main`（PR #80，merge commit `5d046c4`）、打 annotated tag `v0.10.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.10.0.tgz`，SHA-256 `cbe49719…d0fea`，下载冒烟通过）与 npm（`@bayjf/auriga@0.10.0`，`latest = 0.10.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
+- 当前定位：通用终端 coding agent harness；长期目标为可审计的自优化闭环（严格 RSI 的 eval 与回滚门槛已具备；eval 判分器已升级为行为断言，结果已可诊断、可对比、可多次采样）。18 号能力计划排期任务已全部完成并汇总在 v0.8.0，0.9.0 继续补强评测隔离、沙箱与 MCP/ACP；下一步是在模型端点稳定后复测真实 eval；repo-map / LSP 多采样 A/B 证据已于 2026-12-30 补齐（3 样本/任务 + 真实仓），并已据此在 0.11.0 中默认开启（`--no-repo-map` / `--no-lsp` 可关闭）。
+- 发布状态：`0.4.0` 已于 2026-12-25 发布至 GitHub Release 与 npm（PR #41，merge commit `55e24f1`）；`0.5.0` 的 GitHub tag / Release 已发布，但 npm 尚未发布（单独决定，不影响 `latest`）；`0.8.0` 已于 2026-12-25 合并 `main`（PR #43，merge commit `6f7edca`）、打 annotated tag `v0.8.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.8.0.tgz`，SHA-256 `12ba4d38…539b1`），并于 2026-12-26 发布到 npm（`@bayjf/auriga@0.8.0`，`latest = 0.8.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.9.0` 已于 2026-12-28 合入 `main`（PR #57，merge commit `23be6a0`）、打 annotated tag `v0.9.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.9.0.tgz`，SHA-256 `20b3c96a…ce288`，下载冒烟通过），并发布到 npm（`@bayjf/auriga@0.9.0`，`latest = 0.9.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.10.0` 已于 2026-12-30 合入 `main`（PR #80，merge commit `5d046c4`）、打 annotated tag `v0.10.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.10.0.tgz`，SHA-256 `cbe49719…d0fea`，下载冒烟通过）与 npm（`@bayjf/auriga@0.10.0`，`latest = 0.10.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）；`0.11.0` 已于 2026-12-30 合入 `main`（PR #93，merge commit `51c6731`）、打 annotated tag `v0.11.0` 并发布 GitHub Release（tarball `bayjf-auriga-0.11.0.tgz`，SHA-256 `7b9de099…d924`，下载冒烟通过）与 npm（`@bayjf/auriga@0.11.0`，`latest = 0.11.0`；注册表 tarball SHA-256 与 Release 附件一致；全新 cache 隔离安装冒烟 `--version`/`doctor`/`doctor --acp` 全过）。上一版 `0.3.0` 于 2026-12-24 发布。`0.2.1` 因打包缺少运行时依赖已弃用；`0.2.0` 于 2026-12-06 首发。当前源码从 `0.2.1` 起采用 Apache-2.0；`0.2.0` 及更早的已分发快照没有 LICENSE，仍按当时的 all rights reserved 处理。
 - 详细进度与待办见 [`handoff.md`](./handoff.md)；讨论底稿见 `bayjf/docs/tier0/Tier0-自有Harness产品-讨论-2026-11-30.md`。
 
 ## 安装
 
-分两种渠道，均需 Node ≥ 22：npm `latest` 为 `0.10.0`（仅历史版本 `0.5.0` 未发布到 npm）；GitHub Release 当前提供 `bayjf-auriga-0.10.0.tgz`，也可从源码构建。
+分两种渠道，均需 Node ≥ 22：npm `latest` 为 `0.11.0`（仅历史版本 `0.5.0` 未发布到 npm）；GitHub Release 当前提供 `bayjf-auriga-0.11.0.tgz`，也可从源码构建。
 
-从 npm 安装（当前 `latest` 为 `0.10.0`）：
+从 npm 安装（当前 `latest` 为 `0.11.0`）：
 
 ```bash
-npm i -g @bayjf/auriga@0.10.0
+npm i -g @bayjf/auriga@0.11.0
 # 或
-npx @bayjf/auriga@0.10.0 --version
+npx @bayjf/auriga@0.11.0 --version
 ```
 
-从 GitHub Release tarball 安装 `0.10.0`：
+从 GitHub Release tarball 安装 `0.11.0`：
 
 ```bash
-npm i -g ./bayjf-auriga-0.10.0.tgz
+npm i -g ./bayjf-auriga-0.11.0.tgz
 auriga --version
 ```
 
@@ -52,8 +53,8 @@ auriga --version
 从构建产物（tarball）：
 
 ```bash
-npm pack          # prepack 会先构建；当前源码产出 bayjf-auriga-0.10.0.tgz
-npm i -g ./bayjf-auriga-0.10.0.tgz
+npm pack          # prepack 会先构建；当前源码产出 bayjf-auriga-0.11.0.tgz
+npm i -g ./bayjf-auriga-0.11.0.tgz
 ```
 
 首次运行先跑 `auriga doctor`；模型配置见下文「模型配置」，没有配置时 `-p` 会拒绝隐式 mock（退出 2）。平台只在 macOS / Linux 验证过，Windows 未验证。

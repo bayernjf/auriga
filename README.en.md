@@ -9,17 +9,16 @@ long-term goal of an auditable self-improvement loop.
 
 ## Status
 
-- Version 0.10.0: released on 2026-12-30 (PR #80 merged to `main`,
-  annotated tag `v0.10.0`, GitHub Release and npm `@bayjf/auriga@0.10.0`
-  published with `latest = 0.10.0`; 0.5.0 remains unpublished on npm and is
-  tracked separately). 0.10.0 rolls up AU-125 through AU-141: MCP
-  protocol and transport completeness (SSE reconnect polish, stdio timeouts,
-  unified 120-second tool timeout, protocol version 2025-06-18, pagination,
-  structured content and output schema validation, resource templates, HTTP
-  session cleanup and expiry recovery, argument completion, notifications and
-  resource subscriptions, GET SSE listener, server-initiated requests and
-  ping, dynamic tool refresh, subscription recovery, roots/list, and timeout
-  cancellation). 0.9.0 rolled up AU-93 through AU-124; 0.8.0 rolled up the
+- Version 0.11.0: released on 2026-12-30 (PR #93 merged to `main`,
+  annotated tag `v0.11.0`, GitHub Release and npm `@bayjf/auriga@0.11.0`
+  published with `latest = 0.11.0`; 0.5.0 remains unpublished on npm and is
+  tracked separately). 0.11.0 rolls up AU-142 through AU-149: MCP caller and
+  server-request cancellation, repo-map and LSP diagnostics on by default for
+  ordinary CLI and ACP sessions (with `--no-repo-map` / `--no-lsp` opt-outs;
+  eval/improve/memory-AB keep explicit opt-in), and doctor checks for
+  TypeScript LSP availability/config, `--mcp-config` and hooks settings.
+  0.10.0 rolled up AU-125 through AU-141; 0.9.0 rolled up AU-93 through AU-124;
+  0.8.0 rolled up the
   0.6.0–0.8.0 capability batches (AU-84 through AU-91); 0.4.0 was released on
   2026-12-25; 0.3.0 on 2026-12-24; 0.2.0 was the first public release; 0.2.1
   is deprecated because its tarball omitted a runtime dependency.
@@ -58,6 +57,14 @@ long-term goal of an auditable self-improvement loop.
   and a fresh-cache isolated-install smoke pass (`--version`, `doctor`,
   `doctor --acp`). See `docs/iteration/2026-12-30-release-v0.10.0.md` for
   scope and verification.
+- Release record (0.11.0): the GitHub Release assets
+  (`bayjf-auriga-0.11.0.tgz`, 513 files, 541,525 bytes, SHA-256
+  `7b9de099…d924`, and its `.sha256`) passed download verification and
+  isolated-install smoke checks; npm `@bayjf/auriga@0.11.0` is published as
+  `latest`, with a registry tarball SHA-256 matching the GitHub Release asset
+  and a fresh-cache isolated-install smoke pass (`--version`, `doctor`,
+  `doctor --acp`). See `docs/iteration/2026-12-30-release-v0.11.0.md` for
+  scope and verification.
 - Development happens on `dev`; `main` only receives release PRs.
 
 ## Requirements
@@ -68,21 +75,21 @@ long-term goal of an auditable self-improvement loop.
 
 ## Install
 
-npm serves `0.10.0` as `latest`; the `0.10.0` GitHub Release tarball
-(`bayjf-auriga-0.10.0.tgz`) and source are also available.
+npm serves `0.11.0` as `latest`; the `0.11.0` GitHub Release tarball
+(`bayjf-auriga-0.11.0.tgz`) and source are also available.
 
-From npm (`latest` is `0.10.0`):
+From npm (`latest` is `0.11.0`):
 
 ```bash
-npm i -g @bayjf/auriga@0.10.0
+npm i -g @bayjf/auriga@0.11.0
 # or
-npx @bayjf/auriga@0.10.0 --version
+npx @bayjf/auriga@0.11.0 --version
 ```
 
-From the `0.10.0` GitHub Release tarball:
+From the `0.11.0` GitHub Release tarball:
 
 ```bash
-npm i -g ./bayjf-auriga-0.10.0.tgz
+npm i -g ./bayjf-auriga-0.11.0.tgz
 auriga --version
 ```
 
@@ -100,8 +107,8 @@ auriga --version
 From a tarball:
 
 ```bash
-npm pack          # prepack builds first; current source produces bayjf-auriga-0.10.0.tgz
-npm i -g ./bayjf-auriga-0.10.0.tgz
+npm pack          # prepack builds first; current source produces bayjf-auriga-0.11.0.tgz
+npm i -g ./bayjf-auriga-0.11.0.tgz
 auriga --version
 ```
 
