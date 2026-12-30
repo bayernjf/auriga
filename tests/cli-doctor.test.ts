@@ -29,7 +29,7 @@ describe("runDoctor", () => {
       lspServerPath: null,
     });
     expect(report.exitCode).toBe(0);
-    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok", "warn", "ok"]);
+    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok", "warn", "ok", "ok"]);
   });
 
   it("fails when Node is below the engines lower bound", () => {
@@ -158,6 +158,45 @@ describe("mcp config check", () => {
   });
 });
 
+describe("hooks settings check", () => {
+  it("validates ~/.auriga/settings.json, counts hooks without printing commands, and warns on invalid JSON", () => {
+    const home = tempDir();
+    const aurigaDir = join(home, ".auriga");
+    const base = { env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0", lspServerPath: null };
+    const missingReport = runDoctor(base);
+    const missingCheck = missingReport.checks.find((c) => c.label === "hooks");
+    expect(missingCheck?.status).toBe("ok");
+    expect(missingCheck?.detail).toContain("no settings file");
+
+    const settingsPath = join(aurigaDir, "settings.json");
+    // mkdir through sessionDirCheck normally; create directly before writing.
+    runDoctor(base);
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher: "run_shell", hooks: [{ type: "command", command: "echo secret-hook-token" }] },
+          ],
+          Stop: [{ hooks: [{ type: "command", command: "echo done", timeout: 5 }] }],
+        },
+      }),
+    );
+    const goodReport = runDoctor(base);
+    const goodCheck = goodReport.checks.find((c) => c.label === "hooks");
+    expect(goodCheck?.status).toBe("ok");
+    expect(goodCheck?.detail).toContain("2 event(s), 2 command(s)");
+    expect(formatDoctorReport(goodReport)).not.toContain("secret-hook-token");
+
+    writeFileSync(settingsPath, "{not json");
+    const badReport = runDoctor(base);
+    const badCheck = badReport.checks.find((c) => c.label === "hooks");
+    expect(badCheck?.status).toBe("warn");
+    expect(badCheck?.detail).toContain("not valid JSON");
+    expect(badReport.exitCode).toBe(0);
+  });
+});
+
 describe("acpSelfCheck", () => {
   it("completes a handshake with a spawned auriga acp", async () => {
     const check = await acpSelfCheck({
@@ -190,6 +229,7 @@ describe("auriga doctor", () => {
     expect(res.stdout).toMatch(/\[(ok|warn)\] sandbox: /);
     expect(res.stdout).toMatch(/\[(ok|warn)\] lsp: /);
     expect(res.stdout).toMatch(/\[(ok|warn|fail)\] mcp config: /);
+    expect(res.stdout).toMatch(/\[(ok|warn)\] hooks: /);
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 
