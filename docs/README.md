@@ -122,6 +122,7 @@
 | [`iteration/2026-12-29-repomap-lsp-ab2.md`](iteration/2026-12-29-repomap-lsp-ab2.md) | 2026-12-29 model-hub Agnes 切中国站；repo-map / LSP 第二轮真实 A/B：LSP 11 vs 23 turns、首条非空诊断修复，repo-map 3/3 vs 1/3 任务（均保持 opt-in） |
 | [`iteration/2026-12-30-release-v0.10.0.md`](iteration/2026-12-30-release-v0.10.0.md) | v0.10.0 发布记录：AU-125～AU-141 范围、GitHub Release / tag / merge commit、tarball 校验冒烟与 npm 发布校验 |
 | [`iteration/2026-12-30-real-eval-agnes-flash.md`](iteration/2026-12-30-real-eval-agnes-flash.md) | 2026-12-30 agnes-flash（model-hub）real eval 六例基线：4/6 PASS，失败原因与限制 |
+| [`iteration/2026-12-30-repomap-lsp-ab3.md`](iteration/2026-12-30-repomap-lsp-ab3.md) | 2026-12-30 repo-map / LSP 第三轮多采样 A/B：LSP 7/9 vs 3/9、tokens -18.7%；repo-map 合成仓 neutral 9/9 vs 8/9、tokens -26.3%，真实仓 tokens -24.0%；均保持 opt-in |
 
 ## 子目录
 
@@ -129,7 +130,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 97 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 98 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
