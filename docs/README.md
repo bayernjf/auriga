@@ -130,6 +130,7 @@
 | [`iteration/2026-12-30-au-147.md`](iteration/2026-12-30-au-147.md) | AU-147 `auriga doctor` 校验 `--mcp-config`：不启动 server、不打印 `env`/`headers` 值，报告 server 数量与名称，非法配置 fail 退出 1 |
 | [`iteration/2026-12-30-au-148.md`](iteration/2026-12-30-au-148.md) | AU-148 `auriga doctor` 校验 `~/.auriga/settings.json` hooks：合法报告事件/命令数且不打印命令，非法 JSON/结构为 warn 不改变退出码 |
 | [`iteration/2026-12-30-au-149.md`](iteration/2026-12-30-au-149.md) | AU-149 `auriga doctor` 校验 `--lsp-config`：非法配置 fail，合法时报告自定义 server 命令 available/missing（不打印 args）与内置 TS 状态 |
+| [`iteration/2026-12-30-release-v0.11.0.md`](iteration/2026-12-30-release-v0.11.0.md) | v0.11.0 发布记录：PR #93 / merge `51c6731` / tag `v0.11.0`、GitHub Release 与 npm `@bayjf/auriga@0.11.0`、SHA-256 校验与隔离安装冒烟 |
 
 ## 子目录
 
@@ -137,7 +138,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 105 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 106 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
