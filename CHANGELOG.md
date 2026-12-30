@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `auriga doctor` LSP check (AU-146): reports whether `typescript-language-server` is executable in `node_modules/.bin` or on `PATH`, as a warning when missing without failing the command; explains that default `--lsp` silently skips diagnostics and how to disable it with `--no-lsp`.
 - MCP caller cancellation (AU-142): `McpClient` methods accept optional
   `{ signal?: AbortSignal }`; stdio, Streamable HTTP and legacy SSE transports
   abort in-flight requests, send best-effort `notifications/cancelled` with
