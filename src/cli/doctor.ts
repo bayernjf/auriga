@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { defaultModelConfigPath, loadModelConfigFile, resolveModel } from "../model/config.js";
 import { loadMcpConfig } from "../mcp/config.js";
 import { defaultSettingsPath, loadHookSettings } from "../host/hooks/settings.js";
+import { loadLspServers } from "../lsp/config.js";
 import { sandboxBackendInfo, type SandboxBackendInfo } from "../tools/sandbox.js";
 
 /**
@@ -41,6 +42,8 @@ export interface DoctorOptions {
   cwd?: string;
   /** Override the TypeScript language-server path for the LSP check. */
   lspServerPath?: string | null;
+  /** `--lsp-config` file to validate and inspect for the LSP check. */
+  lspConfig?: string;
   /** `--mcp-config` files to validate; omitted means none configured. */
   mcpConfig?: readonly string[];
 }
@@ -170,30 +173,70 @@ function isExecutableFile(path: string): boolean {
   }
 }
 
+/** Resolve an executable name or path in the workspace or PATH without spawning it. */
+function findExecutable(command: string, opts: DoctorOptions): string | undefined {
+  if (command.includes("/") || command.includes("\\")) {
+    return isExecutableFile(command) ? command : undefined;
+  }
+  const cwd = opts.cwd ?? process.cwd();
+  const pathEnv = (opts.env ?? process.env).PATH ?? (opts.env ?? process.env).Path ?? "";
+  const candidates = [join(cwd, "node_modules", ".bin", command)];
+  for (const dir of pathEnv.split(delimiter)) {
+    if (dir.length > 0) candidates.push(join(dir, command));
+  }
+  return candidates.find(isExecutableFile);
+}
+
 /** Locate `typescript-language-server` in the workspace or PATH without spawning it. */
 function findTypescriptLanguageServer(opts: DoctorOptions): string | undefined {
   if (opts.lspServerPath === null) return undefined;
   if (opts.lspServerPath !== undefined) {
     return isExecutableFile(opts.lspServerPath) ? opts.lspServerPath : undefined;
   }
-  const name = "typescript-language-server";
-  const cwd = opts.cwd ?? process.cwd();
-  const pathEnv = (opts.env ?? process.env).PATH ?? (opts.env ?? process.env).Path ?? "";
-  const candidates = [join(cwd, "node_modules", ".bin", name)];
-  for (const dir of pathEnv.split(delimiter)) {
-    if (dir.length > 0) candidates.push(join(dir, name));
-  }
-  return candidates.find(isExecutableFile);
+  return findExecutable("typescript-language-server", opts);
 }
 
 /**
  * LSP diagnostics are on by default for ordinary CLI/ACP sessions, but a
  * missing language server is skipped silently. Report availability as a
  * warning (not a failure) so `doctor` explains why diagnostics may not appear.
+ * A `--lsp-config` file is validated strictly (invalid config is a failure,
+ * matching the CLI's exit 2 behavior); configured server names and
+ * availability are reported without printing args or initialization options.
  */
 function lspCheck(opts: DoctorOptions): DoctorCheck {
   const label = "lsp";
+  let customDetails: string[] = [];
+  let missingCustom = false;
+  if (opts.lspConfig !== undefined) {
+    try {
+      const servers = loadLspServers(opts.lspConfig);
+      // loadLspServers appends the built-in TypeScript profile last.
+      const custom = servers.slice(0, -1);
+      customDetails = custom.map((server) => {
+        const available = findExecutable(server.command, opts) !== undefined;
+        if (!available) missingCustom = true;
+        return `${server.name} (${available ? "available" : "missing"})`;
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { status: "fail", label, detail: `--lsp-config ${opts.lspConfig}: ${message}` };
+    }
+  }
   const found = findTypescriptLanguageServer(opts);
+  const customSummary =
+    opts.lspConfig !== undefined
+      ? `${customDetails.length} custom server(s) from ${opts.lspConfig}${customDetails.length > 0 ? `: ${customDetails.join(", ")}` : ""}`
+      : "";
+  if (opts.lspConfig !== undefined) {
+    const tsSummary =
+      found !== undefined
+        ? `typescript-language-server at ${found}`
+        : "typescript-language-server not found; built-in TS profile skipped";
+    const detail = `${customSummary}; ${tsSummary}; post-edit diagnostics default on (--no-lsp disables)`;
+    const status = missingCustom || (found === undefined && customDetails.length === 0) ? "warn" : "ok";
+    return { status, label, detail };
+  }
   if (found !== undefined) {
     return {
       status: "ok",

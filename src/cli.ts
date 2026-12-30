@@ -1900,6 +1900,7 @@ async function main(): Promise<void> {
       cwd: args.cwd ?? process.cwd(),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
       ...(args.mcpConfig !== undefined ? { mcpConfig: args.mcpConfig } : {}),
+      ...(args.lspConfig !== undefined ? { lspConfig: args.lspConfig } : {}),
     });
     if (args.acpCheck) {
       const check = await acpSelfCheck({ entry: process.argv[1] ?? "" });

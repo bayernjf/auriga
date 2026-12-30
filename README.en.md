@@ -230,7 +230,9 @@ whether `typescript-language-server` is executable in `node_modules/.bin` or
 on `PATH` (warn when missing), and `auriga doctor --mcp-config <file>` validates
 MCP config files without starting servers or printing `env`/`headers` values;
 the `hooks` check validates optional `~/.auriga/settings.json` hook config
-(warn, not fail, when malformed, matching non-fatal session behavior).
+(warn, not fail, when malformed, matching non-fatal session behavior); with
+`--lsp-config`, the `lsp` check validates the file and reports each custom
+server as available or missing without printing args.
 Eval, improve and memory-AB
 children keep explicit opt-in; ACP and eval/improve children
 accept the same flags; eval reports record `settings.lsp`.

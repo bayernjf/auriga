@@ -128,6 +128,47 @@ describe("lsp check", () => {
   });
 });
 
+describe("lsp config check", () => {
+  it("validates --lsp-config, reports custom server availability without args, and fails on invalid JSON", () => {
+    const home = tempDir();
+    const base = { env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0", lspServerPath: null };
+    const good = join(home, "lsp.json");
+    writeFileSync(
+      good,
+      JSON.stringify({
+        servers: [
+          { name: "py", command: process.execPath, args: ["--secret-lsp-arg"], extensions: [".py"] },
+        ],
+      }),
+    );
+    const goodReport = runDoctor({ ...base, lspConfig: good });
+    const goodCheck = goodReport.checks.find((c) => c.label === "lsp");
+    expect(goodCheck?.status).toBe("ok");
+    expect(goodCheck?.detail).toContain("1 custom server(s)");
+    expect(goodCheck?.detail).toContain("py (available)");
+    expect(formatDoctorReport(goodReport)).not.toContain("--secret-lsp-arg");
+
+    const missing = join(home, "lsp-missing.json");
+    writeFileSync(
+      missing,
+      JSON.stringify({ servers: [{ name: "ruby", command: "definitely-not-a-language-server-xyz", extensions: [".rb"] }] }),
+    );
+    const missingReport = runDoctor({ ...base, lspConfig: missing });
+    const missingCheck = missingReport.checks.find((c) => c.label === "lsp");
+    expect(missingCheck?.status).toBe("warn");
+    expect(missingCheck?.detail).toContain("ruby (missing)");
+    expect(missingReport.exitCode).toBe(0);
+
+    const bad = join(home, "bad-lsp.json");
+    writeFileSync(bad, "{not json");
+    const badReport = runDoctor({ ...base, lspConfig: bad });
+    const badCheck = badReport.checks.find((c) => c.label === "lsp");
+    expect(badCheck?.status).toBe("fail");
+    expect(badCheck?.detail).toContain("--lsp-config");
+    expect(badReport.exitCode).toBe(1);
+  });
+});
+
 describe("mcp config check", () => {
   it("validates --mcp-config files, reports server names, and never prints secrets", () => {
     const home = tempDir();
