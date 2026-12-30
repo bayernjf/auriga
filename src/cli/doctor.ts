@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { defaultModelConfigPath, loadModelConfigFile, resolveModel } from "../model/config.js";
 import { sandboxBackendInfo, type SandboxBackendInfo } from "../tools/sandbox.js";
 
@@ -35,6 +35,10 @@ export interface DoctorOptions {
   platform?: NodeJS.Platform;
   /** Override the bubblewrap path for the sandbox check (Linux). */
   bwrapPath?: string | null;
+  /** Workspace used to look for node_modules/.bin in the LSP check. */
+  cwd?: string;
+  /** Override the TypeScript language-server path for the LSP check. */
+  lspServerPath?: string | null;
 }
 
 export interface DoctorReport {
@@ -153,12 +157,60 @@ function sandboxCheck(opts: DoctorOptions): DoctorCheck {
   return { status: info.available ? "ok" : "warn", label, detail: describeSandbox(info) };
 }
 
+function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Locate `typescript-language-server` in the workspace or PATH without spawning it. */
+function findTypescriptLanguageServer(opts: DoctorOptions): string | undefined {
+  if (opts.lspServerPath === null) return undefined;
+  if (opts.lspServerPath !== undefined) {
+    return isExecutableFile(opts.lspServerPath) ? opts.lspServerPath : undefined;
+  }
+  const name = "typescript-language-server";
+  const cwd = opts.cwd ?? process.cwd();
+  const pathEnv = (opts.env ?? process.env).PATH ?? (opts.env ?? process.env).Path ?? "";
+  const candidates = [join(cwd, "node_modules", ".bin", name)];
+  for (const dir of pathEnv.split(delimiter)) {
+    if (dir.length > 0) candidates.push(join(dir, name));
+  }
+  return candidates.find(isExecutableFile);
+}
+
+/**
+ * LSP diagnostics are on by default for ordinary CLI/ACP sessions, but a
+ * missing language server is skipped silently. Report availability as a
+ * warning (not a failure) so `doctor` explains why diagnostics may not appear.
+ */
+function lspCheck(opts: DoctorOptions): DoctorCheck {
+  const label = "lsp";
+  const found = findTypescriptLanguageServer(opts);
+  if (found !== undefined) {
+    return {
+      status: "ok",
+      label,
+      detail: `typescript-language-server at ${found}; post-edit diagnostics default on (--no-lsp disables)`,
+    };
+  }
+  return {
+    status: "warn",
+    label,
+    detail:
+      "typescript-language-server not found in node_modules/.bin or PATH; default --lsp silently skips diagnostics (install it or pass --no-lsp)",
+  };
+}
+
 /**
  * Run every check. The MCP config, settings.json and hooks checks arrive with
  * H3 and H5, when the flags and files they inspect exist.
  */
 export function runDoctor(opts: DoctorOptions = {}): DoctorReport {
-  const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts), sandboxCheck(opts)];
+  const checks = [nodeCheck(opts), modelCheck(opts), sessionDirCheck(opts), sandboxCheck(opts), lspCheck(opts)];
   return { checks, exitCode: checks.some((c) => c.status === "fail") ? 1 : 0 };
 }
 

@@ -1897,6 +1897,7 @@ async function main(): Promise<void> {
   if (args.command === "doctor") {
     const report = runDoctor({
       engines: NODE_ENGINES,
+      cwd: args.cwd ?? process.cwd(),
       ...(args.modelConfig !== undefined ? { modelConfig: args.modelConfig } : {}),
     });
     if (args.acpCheck) {

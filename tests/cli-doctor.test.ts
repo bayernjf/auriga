@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acpSelfCheck, formatDoctorReport, runDoctor } from "../src/cli/doctor.js";
 import { cliEntry, isolatedEnv, makeTempDir, runCli } from "./helpers/run-cli.js";
@@ -26,9 +26,10 @@ describe("runDoctor", () => {
       engines: ">=22.0.0",
       platform: "linux",
       bwrapPath: process.execPath,
+      lspServerPath: null,
     });
     expect(report.exitCode).toBe(0);
-    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(report.checks.map((c) => c.status)).toEqual(["ok", "ok", "ok", "ok", "warn"]);
   });
 
   it("fails when Node is below the engines lower bound", () => {
@@ -107,6 +108,26 @@ describe("runDoctor", () => {
   });
 });
 
+describe("lsp check", () => {
+  it("reports a found Typescript language server and warns when it is missing", () => {
+    const home = tempDir();
+    const fake = join(home, "typescript-language-server");
+    writeFileSync(fake, "#!/bin/sh\n");
+    chmodSync(fake, 0o755);
+    const base = { env: HUB_ENV, home, nodeVersion: "22.23.1", engines: ">=22.0.0" };
+    const present = runDoctor({ ...base, lspServerPath: fake });
+    const presentCheck = present.checks.find((c) => c.label === "lsp");
+    expect(presentCheck?.status).toBe("ok");
+    expect(presentCheck?.detail).toContain("typescript-language-server");
+    expect(presentCheck?.detail).toContain("--no-lsp");
+    const missing = runDoctor({ ...base, lspServerPath: null });
+    const missingCheck = missing.checks.find((c) => c.label === "lsp");
+    expect(missingCheck?.status).toBe("warn");
+    expect(missingCheck?.detail).toContain("silently skips diagnostics");
+    expect(missing.exitCode).toBe(0);
+  });
+});
+
 describe("acpSelfCheck", () => {
   it("completes a handshake with a spawned auriga acp", async () => {
     const check = await acpSelfCheck({
@@ -137,6 +158,7 @@ describe("auriga doctor", () => {
     expect(res.stdout).toContain("[ok] model config:");
     expect(res.stdout).toContain("[ok] session dir:");
     expect(res.stdout).toMatch(/\[(ok|warn)\] sandbox: /);
+    expect(res.stdout).toMatch(/\[(ok|warn)\] lsp: /);
     expect(res.stdout).not.toContain("sekret-token");
   }, 60_000);
 
