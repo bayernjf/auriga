@@ -114,6 +114,7 @@
 | [`iteration/2026-12-29-au-140.md`](iteration/2026-12-29-au-140.md) | AU-140 MCP roots：`initialize` 声明 roots 能力、自动应答 `roots/list`、CLI/ACP 会话 cwd 作为 root 下发 |
 | [`iteration/2026-12-29-au-141.md`](iteration/2026-12-29-au-141.md) | AU-141 MCP 请求取消：stdio/HTTP/SSE 超时前发送 `notifications/cancelled`，迟到响应继续忽略 |
 | [`iteration/2026-12-30-au-142.md`](iteration/2026-12-30-au-142.md) | AU-142 MCP 调用方取消：`McpRequestOptions.signal` 透传到三种 transport，主动中止并发送 `notifications/cancelled`，工具上下文 signal 自动转发 |
+| [`iteration/2026-12-30-au-143.md`](iteration/2026-12-30-au-143.md) | AU-143 MCP 入站取消：服务端 `notifications/cancelled` 中止自定义 server request handler 并抑制迟到响应，stdio/HTTP/SSE 全覆盖 |
 | [`iteration/2026-12-28-real-eval-au121-recheck.md`](iteration/2026-12-28-real-eval-au121-recheck.md) | 2026-12-28 real eval 单例复跑：credential-paths / usage-gaps 结果、失败原因与后续 |
 | [`iteration/2026-12-29-usage-gaps-completion.md`](iteration/2026-12-29-usage-gaps-completion.md) | 2026-12-29 usage-gaps 自然完成复验：maxTurns 160，139 turns / 1,452,565ms / 10,830,034 tokens，reason=completed |
 | [`iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md`](iteration/2026-12-29-real-eval-deepseek-v4.1-flash.md) | 2026-12-29 model-hub 接入 deepseek-v4.1-flash 与 real eval 六例新基线（6/6 PASS，254 turns / 11,229,609 tokens） |
@@ -130,7 +131,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 98 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 99 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
