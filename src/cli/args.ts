@@ -69,8 +69,10 @@ export interface CliArgs {
   noRepoMap?: boolean;
   /** Draft a human-reviewed plan without allowing workspace side effects. */
   planMode?: boolean;
-  /** `--lsp`: run post-edit LSP diagnostics (TypeScript first, missing server skipped). */
+  /** `--lsp`: explicitly enable post-edit LSP diagnostics (ordinary sessions default on). */
   lsp?: boolean;
+  /** `--no-lsp`: disable the default post-edit LSP diagnostics for this run. */
+  noLsp?: boolean;
   /** `--lsp-config <path>`: extra language servers JSON; implies `--lsp`. */
   lspConfig?: string;
   /** `--since`: stats/search window (`7d`/`24h`/`30m`/`YYYY-MM-DD`). */
@@ -233,6 +235,12 @@ function takeSubcommand(argv: string[]): { command?: Subcommand; argv: string[] 
 }
 
 
+
+/** Ordinary CLI sessions and ACP enable LSP diagnostics by default. */
+export function effectiveLsp(args: Pick<CliArgs, "noLsp">): boolean {
+  return !args.noLsp;
+}
+
 /**
  * Ordinary CLI sessions and ACP enable the repository map by default; eval and
  * improve lanes keep their explicit opt-in settings for reproducible baselines.
@@ -284,6 +292,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let repoMap: RepoMapOptions | undefined;
   let noRepoMap = false;
   let lsp = false;
+  let noLsp = false;
   let lspConfig: string | undefined;
   let planMode = false;
   let since: string | undefined;
@@ -425,6 +434,7 @@ export function parseArgs(argv: string[]): CliArgs {
     else if (a === "--repo-map") repoMap ??= {};
     else if (a === "--no-repo-map") noRepoMap = true;
     else if (a === "--lsp") lsp = true;
+    else if (a === "--no-lsp") noLsp = true;
     else if (a === "--lsp-config") {
       const value = optionArgv[++i];
       if (value === undefined) usageError ??= "--lsp-config requires a value: a JSON file";
@@ -559,6 +569,9 @@ export function parseArgs(argv: string[]): CliArgs {
   if (noRepoMap && repoMap !== undefined) {
     usageError ??= "--repo-map and --no-repo-map conflict";
   }
+  if (noLsp && (lsp || lspConfig !== undefined)) {
+    usageError ??= "--lsp and --no-lsp conflict";
+  }
 
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile, pipelineFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
@@ -594,6 +607,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (repoMap !== undefined) args.repoMap = repoMap;
   if (noRepoMap) args.noRepoMap = true;
   if (lsp) args.lsp = true;
+  if (noLsp) args.noLsp = true;
   if (lspConfig !== undefined) args.lspConfig = lspConfig;
   if (planMode) args.planMode = true;
   if (since !== undefined) args.since = since;

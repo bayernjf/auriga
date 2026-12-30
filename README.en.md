@@ -215,16 +215,18 @@ symlinks, and read/parse failures degrade to no map rather than failing a run.
 It composes after AGENTS.md, memory, and host instructions. Eval, improve and
 memory-AB children keep explicit opt-in so existing baselines stay comparable.
 
-Optional post-edit LSP diagnostics: `--lsp` queries a language server after
-`write_file` / `edit_file` and feeds `[diagnostics]` system messages back to the
-model before the next request. TypeScript/JavaScript works out of the box (needs
+Post-edit LSP diagnostics (on by default for ordinary CLI and ACP sessions):
+`--lsp` queries a language server after `write_file` / `edit_file` and feeds
+`[diagnostics]` system messages back to the model before the next request;
+`--no-lsp` disables it. TypeScript/JavaScript works out of the box (needs
 `typescript-language-server` on PATH or in `node_modules/.bin`; a missing server
 is skipped silently). Other languages are enabled with `--lsp-config <path>`
 (JSON `servers` array, implies `--lsp`; configured servers take precedence over
 the built-in TypeScript profile). Startup, diagnostics waits, and shutdown are
 all bounded; a crash or timeout only records an unavailable diagnostics event
 and never blocks the edit or the loop. Only paths inside the workspace are
-diagnosed (`..` and symlink escapes are refused). ACP and eval/improve children
+diagnosed (`..` and symlink escapes are refused). Eval, improve and memory-AB
+children keep explicit opt-in; ACP and eval/improve children
 accept the same flags; eval reports record `settings.lsp`.
 
 Read-only planning and checkpoints are also available:

@@ -49,6 +49,7 @@ describe("evalChildArgv", () => {
       "--log-file",
       "/logs/case-1.jsonl",
       "--no-repo-map",
+      "--no-lsp",
       "--",
       "fix the bug",
     ]);
