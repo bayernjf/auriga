@@ -63,8 +63,10 @@ export interface CliArgs {
   /** `--improve-pipeline <path>`: custom JS module implementing ImprovementPipeline. */
   improvePipeline?: string;
   compress?: number;
-  /** Opt-in repository symbol map; budget is enforced by the assembler. */
+  /** Repository symbol map options; ordinary sessions enable the map by default. */
   repoMap?: RepoMapOptions;
+  /** `--no-repo-map`: disable the default repository symbol map for this run. */
+  noRepoMap?: boolean;
   /** Draft a human-reviewed plan without allowing workspace side effects. */
   planMode?: boolean;
   /** `--lsp`: run post-edit LSP diagnostics (TypeScript first, missing server skipped). */
@@ -180,7 +182,6 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--improve-budget-time",
   "--improve-budget-tokens",
   "--compress",
-  "--repo-map",
   "--repo-map-tokens",
   "--repo-map-symbols",
   "--lsp-config",
@@ -231,6 +232,18 @@ function takeSubcommand(argv: string[]): { command?: Subcommand; argv: string[] 
   return { argv };
 }
 
+
+/**
+ * Ordinary CLI sessions and ACP enable the repository map by default; eval and
+ * improve lanes keep their explicit opt-in settings for reproducible baselines.
+ */
+export function effectiveRepoMap(
+  args: Pick<CliArgs, "repoMap" | "noRepoMap">,
+): RepoMapOptions | undefined {
+  if (args.noRepoMap) return undefined;
+  return args.repoMap ?? {};
+}
+
 /** Parse the CLI argv into typed options (split out for unit testing). */
 export function parseArgs(argv: string[]): CliArgs {
   const { command, argv: optionArgv } = takeSubcommand(argv);
@@ -269,6 +282,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let strategy: string | undefined;
   let compress: number | undefined;
   let repoMap: RepoMapOptions | undefined;
+  let noRepoMap = false;
   let lsp = false;
   let lspConfig: string | undefined;
   let planMode = false;
@@ -409,6 +423,7 @@ export function parseArgs(argv: string[]): CliArgs {
     }
     else if (a === "--compress") { const v = parseIntArg(optionArgv[++i], 0); if (v > 0) compress = v; }
     else if (a === "--repo-map") repoMap ??= {};
+    else if (a === "--no-repo-map") noRepoMap = true;
     else if (a === "--lsp") lsp = true;
     else if (a === "--lsp-config") {
       const value = optionArgv[++i];
@@ -541,6 +556,9 @@ export function parseArgs(argv: string[]): CliArgs {
   if (sandboxLoopback && !sandboxChosen) {
     usageError ??= "--sandbox-loopback requires the sandbox execution backend";
   }
+  if (noRepoMap && repoMap !== undefined) {
+    usageError ??= "--repo-map and --no-repo-map conflict";
+  }
 
   const args: CliArgs = { goal: rest.join(" "), nonInteractive, improve, dream, version, help, json, progress, quiet, verbose, maxTurns, maxOutputTokens, promptFile, pipelineFile };
   if (unknownOption !== undefined) args.unknownOption = unknownOption;
@@ -574,6 +592,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (improveBudgetTokens !== undefined) args.improveBudgetTokens = improveBudgetTokens;
   if (compress !== undefined) args.compress = compress;
   if (repoMap !== undefined) args.repoMap = repoMap;
+  if (noRepoMap) args.noRepoMap = true;
   if (lsp) args.lsp = true;
   if (lspConfig !== undefined) args.lspConfig = lspConfig;
   if (planMode) args.planMode = true;

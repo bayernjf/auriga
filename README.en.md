@@ -206,12 +206,14 @@ workspace sandbox. Interactive sessions support `/skill:<name> [input]` explicit
 invocation plus `/skill` listing with hot reload; old `SKILL.md` files remain
 compatible.
 
-Optional repository context: `--repo-map` injects a symbol summary ranked for
-the current goal before each model request. Use `--repo-map-tokens <n>` (default
+Repository context (on by default for ordinary CLI and ACP sessions):
+`--repo-map` injects a symbol summary ranked for the current goal before each
+model request; `--no-repo-map` disables it. Use `--repo-map-tokens <n>` (default
 2048) and `--repo-map-symbols <n>` (default 250) to cap its size; omitted symbols
 are counted explicitly. The index skips generated/hidden directories and
 symlinks, and read/parse failures degrade to no map rather than failing a run.
-It is off by default and composes after AGENTS.md, memory, and host instructions.
+It composes after AGENTS.md, memory, and host instructions. Eval, improve and
+memory-AB children keep explicit opt-in so existing baselines stay comparable.
 
 Optional post-edit LSP diagnostics: `--lsp` queries a language server after
 `write_file` / `edit_file` and feeds `[diagnostics]` system messages back to the

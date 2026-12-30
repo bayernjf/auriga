@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_DANGER_LEVEL, parseArgs, resolveDangerLevel } from "../src/cli/args.js";
+import { DEFAULT_DANGER_LEVEL, effectiveRepoMap, parseArgs, resolveDangerLevel } from "../src/cli/args.js";
 
 describe("danger level default", () => {
   it("defaults to D1 instead of D3", () => {
@@ -157,6 +157,24 @@ describe("parseArgs", () => {
     expect(parseArgs(["--repo-map-tokens", "0"]).usageError).toContain("positive integer");
     expect(parseArgs(["--repo-map-symbols"]).usageError).toContain("requires a value");
     expect(parseArgs(["goal"]).repoMap).toBeUndefined();
+  });
+
+  it("defaults the repo map on and supports --no-repo-map", () => {
+    expect(effectiveRepoMap(parseArgs(["goal"]))).toEqual({});
+    expect(effectiveRepoMap(parseArgs(["--repo-map", "goal"]))).toEqual({});
+    expect(effectiveRepoMap(parseArgs(["--repo-map-tokens", "500", "goal"]))).toEqual({ maxTokens: 500 });
+    expect(effectiveRepoMap(parseArgs(["--no-repo-map", "goal"]))).toBeUndefined();
+    const noMap = parseArgs(["--no-repo-map", "goal"]);
+    expect(noMap.noRepoMap).toBe(true);
+    expect(noMap.usageError).toBeUndefined();
+    expect(parseArgs(["--repo-map", "--no-repo-map", "goal"]).usageError).toContain("conflict");
+    expect(parseArgs(["--repo-map-tokens", "500", "--no-repo-map", "goal"]).usageError).toContain("conflict");
+  });
+
+  it("does not treat the boolean --repo-map flag as consuming the next token", () => {
+    const args = parseArgs(["--repo-map", "plan", "approve", "plan-1"]);
+    expect(args.command).toBe("plan");
+    expect(args.goal).toBe("approve plan-1");
   });
 
   it("parses plan mode and plan/checkpoint subcommands", () => {
