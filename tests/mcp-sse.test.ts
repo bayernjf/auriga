@@ -31,6 +31,7 @@ interface ServerOptions {
 interface ServerHandle {
   url: string;
   seen: SeenRequest[];
+  pushMessage: (message: unknown) => void;
   close: () => Promise<void>;
 }
 
@@ -207,6 +208,10 @@ async function startLegacyServer(options: ServerOptions = {}): Promise<ServerHan
   return {
     url: `http://127.0.0.1:${String(port)}/sse`,
     seen,
+    pushMessage: (message: unknown) => {
+      if (!stream || stream.writableEnded) return;
+      stream.write(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
+    },
     close: async () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -473,6 +478,50 @@ describe("SseMcpTransport", () => {
       )?.body as { jsonrpc?: string; id?: string; result?: unknown; error?: unknown };
       expect(reply).toMatchObject({ jsonrpc: "2.0", id: "srv-1", result: {} });
       expect(reply.error).toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("aborts a server request on notifications/cancelled and suppresses its response", async () => {
+    handle = await startLegacyServer();
+    const client = new McpClient(new SseMcpTransport(handle.url));
+    let aborted = false;
+    client.setRequestHandler(async (_request, context) => {
+      await new Promise<void>((resolve) => {
+        if (context.signal.aborted) resolve();
+        else {
+          context.signal.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              resolve();
+            },
+            { once: true },
+          );
+        }
+      });
+      return { result: { ok: true } };
+    });
+    try {
+      await client.connect();
+      await client.listTools();
+      handle.pushMessage({ jsonrpc: "2.0", id: "srv-cancel", method: "sampling/createMessage" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      handle.pushMessage({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: "srv-cancel", reason: "server cancelled" },
+      });
+      await waitUntil(() => aborted);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(
+        handle.seen.some(
+          (entry) =>
+            entry.method === "POST" &&
+            (entry.body as { id?: unknown } | undefined)?.id === "srv-cancel",
+        ),
+      ).toBe(false);
     } finally {
       await client.close();
     }

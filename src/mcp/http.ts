@@ -10,7 +10,7 @@ import type {
   McpServerRequestHandler,
 } from "./types.js";
 import { abortReasonText, mcpAbortError } from "./cancel.js";
-import { respondToServerRequest } from "./respond.js";
+import { McpServerRequestTracker } from "./server-requests.js";
 import type { McpTransport } from "./stdio.js";
 
 /**
@@ -52,6 +52,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
   private readonly activeControllers = new Set<AbortController>();
   private notificationHandler?: McpNotificationHandler;
   private requestHandler?: McpServerRequestHandler;
+  private readonly serverRequests = new McpServerRequestTracker(() => this.requestHandler);
   private notificationStarted = false;
   private notificationsUnsupported = false;
   private notificationGeneration = 0;
@@ -126,6 +127,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.serverRequests.abortAll("MCP HTTP transport closed");
     this.stopNotificationStream();
     for (const controller of this.activeControllers) controller.abort();
     this.activeControllers.clear();
@@ -427,15 +429,17 @@ export class StreamableHttpMcpTransport implements McpTransport {
       });
       return;
     }
-    this.notificationHandler?.({
+    const notification = {
       jsonrpc: "2.0",
       method: message.method,
       ...(message.params !== undefined ? { params: message.params } : {}),
-    } satisfies McpNotification);
+    } satisfies McpNotification;
+    this.serverRequests.cancelFromNotification(notification);
+    this.notificationHandler?.(notification);
   }
 
   private handleServerRequest(request: McpServerRequest): void {
-    void respondToServerRequest(this.requestHandler, request).then((response) => {
+    this.serverRequests.track(request, (response) => {
       if (this.closed) return;
       void this.post(JSON.stringify(response), undefined).catch(() => {
         // Best effort: a failed response POST must not break the SSE reader.

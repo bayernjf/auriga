@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
   the caller's reason, and reject with an `AbortError`. Pre-aborted signals do
   not send a request. MCP adapter tools forward `ToolContext.signal` so
   tool-level cancellation reaches the server.
+- MCP server request cancellation (AU-143): server-initiated requests receive
+  an abort signal in `McpServerRequestHandler`; a peer
+  `notifications/cancelled` aborts the handler and suppresses its late
+  response across stdio, Streamable HTTP and legacy SSE transports. Closing or
+  failing a transport aborts all in-flight server request handlers.
 
 ## [0.10.0] - 2026-12-30
 

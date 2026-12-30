@@ -11,6 +11,7 @@ function send(obj) {
 
 const SERVER_PING_ID = 777;
 const SERVER_ROOTS_ID = 888;
+const SERVER_CANCEL_ID = 999;
 
 let tools = [
   {
@@ -62,6 +63,7 @@ const prompts = [
 
 let pendingPingToolCall = null;
 let pendingRootsToolCall = null;
+let serverRequestResponses = 0;
 const cancelledRequests = [];
 
 rl.on("line", (line) => {
@@ -78,6 +80,11 @@ rl.on("line", (line) => {
       cancelledRequests.push(msg.params ?? {});
     }
     return; // notification
+  }
+
+  if (msg.method === undefined && msg.id === SERVER_CANCEL_ID) {
+    serverRequestResponses += 1;
+    return;
   }
 
   if (msg.method === undefined && msg.id === SERVER_ROOTS_ID && pendingRootsToolCall !== null) {
@@ -212,6 +219,16 @@ rl.on("line", (line) => {
           const b = Number(params.arguments?.b ?? 0);
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a * b) }] } });
         } else if (params.name === "echo") {
+          if (process.env.MCP_MOCK_CANCEL_SERVER_REQUEST_ON_CALL === "1") {
+            send({ jsonrpc: "2.0", id: SERVER_CANCEL_ID, method: "sampling/createMessage", params: {} });
+            setTimeout(() => {
+              send({
+                jsonrpc: "2.0",
+                method: "notifications/cancelled",
+                params: { requestId: SERVER_CANCEL_ID, reason: "server cancelled" },
+              });
+            }, 10);
+          }
           if (process.env.MCP_MOCK_ROOTS_ON_CALL === "1") {
             pendingRootsToolCall = msg.id;
             send({ jsonrpc: "2.0", id: SERVER_ROOTS_ID, method: "roots/list" });
@@ -232,6 +249,18 @@ rl.on("line", (line) => {
           }
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } });
         } else if (params.name === "add") {
+          if (process.env.MCP_MOCK_REPORT_SERVER_REQUEST_RESPONSES === "1") {
+            send({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                content: [
+                  { type: "text", text: `server-request-responses:${serverRequestResponses}` },
+                ],
+              },
+            });
+            return;
+          }
           if (process.env.MCP_MOCK_REPORT_CANCELLATIONS === "1") {
             send({
               jsonrpc: "2.0",
