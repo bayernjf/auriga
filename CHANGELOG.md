@@ -28,6 +28,12 @@ All notable changes to this project are documented here. The format follows
   runs keep explicit opt-in (`--no-repo-map` is forwarded when not configured)
   so existing baselines stay comparable. Fix `--repo-map` being treated as a
   value-taking flag during subcommand detection.
+- LSP diagnostics default on (AU-145): ordinary CLI sessions and ACP sessions
+  now load post-edit LSP diagnostics by default; `--no-lsp` disables it and
+  conflicts with `--lsp` / `--lsp-config`. Eval, improve and memory-AB child
+  runs keep explicit opt-in (`--no-lsp` is forwarded when not configured) so
+  existing baselines stay comparable. Missing language servers remain silently
+  skipped.
 
 ## [0.10.0] - 2026-12-30
 

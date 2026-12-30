@@ -125,6 +125,7 @@
 | [`iteration/2026-12-30-real-eval-agnes-flash.md`](iteration/2026-12-30-real-eval-agnes-flash.md) | 2026-12-30 agnes-flash（model-hub）real eval 六例基线：4/6 PASS，失败原因与限制 |
 | [`iteration/2026-12-30-repomap-lsp-ab3.md`](iteration/2026-12-30-repomap-lsp-ab3.md) | 2026-12-30 repo-map / LSP 第三轮多采样 A/B：LSP 7/9 vs 3/9、tokens -18.7%；repo-map 合成仓 neutral 9/9 vs 8/9、tokens -26.3%，真实仓 tokens -24.0%；均保持 opt-in |
 | [`iteration/2026-12-30-au-144.md`](iteration/2026-12-30-au-144.md) | AU-144 repo-map 默认开启：普通 CLI 与 ACP 默认注入符号摘要，新增 `--no-repo-map`；eval/improve/memory-ab 保持显式 opt-in |
+| [`iteration/2026-12-30-au-145.md`](iteration/2026-12-30-au-145.md) | AU-145 LSP diagnostics 默认开启：普通 CLI 与 ACP 默认启用编辑后诊断，新增 `--no-lsp`；缺 server 静默跳过，eval/improve/memory-ab 保持显式 opt-in |
 
 ## 子目录
 
@@ -132,7 +133,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 100 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 101 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
