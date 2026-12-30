@@ -69,7 +69,7 @@ import { buildRuntime } from "./host/runtime.js";
 import { loadHookSettings } from "./host/hooks/settings.js";
 import { SettingsHooks } from "./host/hooks/settings-hooks.js";
 import { SessionStore, isSessionId } from "./host/session/store.js";
-import { parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
+import { effectiveRepoMap, parseArgs, resolveDangerLevel, type CliArgs } from "./cli/args.js";
 import { resolveBackendKind } from "./execution/index.js";
 import { sandboxAvailable, sandboxUnavailableError } from "./tools/sandbox.js";
 import { exitCodeForReason } from "./cli/exit.js";
@@ -155,7 +155,8 @@ Context and improvement:
   --append-system-prompt TEXT  Host instructions appended above the tool list
   --verify <command>       Run after each write_file, feed result back (lint/test)
   --compress <n>           Compress context after n messages
-  --repo-map               Inject a relevance-ranked repository symbol map
+  --repo-map               Inject a relevance-ranked repository symbol map (default on)
+  --no-repo-map            Disable the repository symbol map for this run
   --repo-map-tokens <n>    Repo map token ceiling (default: 2048)
   --repo-map-symbols <n>   Repo map symbol ceiling (default: 250)
   --lsp                    Feed post-edit LSP diagnostics back (TypeScript; needs typescript-language-server)
@@ -1769,6 +1770,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
   // Loaded here rather than at startup: the SDK is only needed to serve ACP,
   // and every other command should start without paying for it.
   const { serveAcp } = await import("./host/acp/server.js");
+  const repoMap = effectiveRepoMap(args);
   const connection = serveAcp(
     {
       version: AURIGA_VERSION,
@@ -1792,7 +1794,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
       ...(args.noBudget ? { noBudget: true } : {}),
       ...(args.compress !== undefined ? { compress: args.compress } : {}),
-      ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+      ...(repoMap !== undefined ? { repoMap } : {}),
       ...(args.planMode ? { planMode: true } : {}),
       ...(lspServers ? { lsp: lspServers } : {}),
     },
@@ -2114,6 +2116,7 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  const repoMap = effectiveRepoMap(args);
   const runtime = buildRuntime({
     cwd: args.cwd ?? process.cwd(),
     maxTurns: args.maxTurns,
@@ -2129,7 +2132,7 @@ async function main(): Promise<void> {
     ...(memory ? { memory } : {}),
     ...(memoryIndex ? { memoryIndex } : {}),
     ...(args.compress && !usingMock ? { compress: args.compress } : {}),
-    ...(args.repoMap !== undefined ? { repoMap: args.repoMap } : {}),
+    ...(repoMap !== undefined ? { repoMap } : {}),
     ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
     backend: backendKind,
     ...(backendKind === "sandbox"

@@ -48,6 +48,7 @@ describe("evalChildArgv", () => {
       "40",
       "--log-file",
       "/logs/case-1.jsonl",
+      "--no-repo-map",
       "--",
       "fix the bug",
     ]);
@@ -77,9 +78,16 @@ describe("evalChildArgv", () => {
     const run = { ...base, repoMap: { maxTokens: 900, maxSymbols: 40 } };
     const argv = evalChildArgv(run, "go", "/ws", "/logs/x.jsonl");
     expect(argv).toContain("--repo-map");
+    expect(argv).not.toContain("--no-repo-map");
     expect(argv[argv.indexOf("--repo-map-tokens") + 1]).toBe("900");
     expect(argv[argv.indexOf("--repo-map-symbols") + 1]).toBe("40");
     expect(evalRunSettings(run, {}).repoMap).toEqual({ maxTokens: 900, maxSymbols: 40 });
+  });
+
+  it("disables the default repo map in eval children unless enabled explicitly", () => {
+    const argv = evalChildArgv(base, "go", "/ws", "/logs/x.jsonl");
+    expect(argv).toContain("--no-repo-map");
+    expect(argv).not.toContain("--repo-map");
   });
 
   it("forwards plan mode without changing the default argv", () => {

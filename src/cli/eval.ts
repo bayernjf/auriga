@@ -149,6 +149,9 @@ export function evalChildArgv(opts: EvalRunOptions, goal: string, workspace: str
     argv.push("--repo-map");
     if (opts.repoMap.maxTokens !== undefined) argv.push("--repo-map-tokens", String(opts.repoMap.maxTokens));
     if (opts.repoMap.maxSymbols !== undefined) argv.push("--repo-map-symbols", String(opts.repoMap.maxSymbols));
+  } else {
+    // Ordinary CLI sessions default the map on; eval/improve stay explicit.
+    argv.push("--no-repo-map");
   }
   if (opts.planMode) argv.push("--plan");
   if (opts.lsp) {
