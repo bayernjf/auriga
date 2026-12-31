@@ -9,6 +9,7 @@ import {
   evalChildEnv,
   evalExitCode,
   evalBackendChoice,
+  evalSandboxFallbackNotice,
   evalRunSettings,
   finishEvalRun,
   formatEvalComparison,
@@ -735,5 +736,34 @@ describe("sampled reports", () => {
     expect(lines).toContain(
       "  - the candidate was not sampled, so its noise is taken to equal the sampled side's; sample it with --eval-runs before trusting a cost verdict",
     );
+  });
+});
+
+describe("AU-154 eval isolation fallback visibility", () => {
+  it("warns that implicit local fallback is not a filesystem sandbox and points to --sandbox strict", () => {
+    const reason = "workspace sandbox is unavailable: bubblewrap (bwrap) was not found";
+    const notice = evalSandboxFallbackNotice(reason);
+    expect(notice).toContain(reason);
+    expect(notice).toContain("NOT an OS filesystem sandbox");
+    expect(notice).toContain("--sandbox strict");
+    expect(notice).toContain("exit 2");
+    expect(notice).toContain("--backend local");
+  });
+
+  it("records sandboxFallback in settings only for implicit fallback, not explicit local opt-out", () => {
+    expect(evalRunSettings({ ...base, backend: "local" as const, sandboxFallback: true }, {}).sandboxFallback).toBe(true);
+    expect(evalRunSettings({ ...base, backend: "local" as const }, {}).sandboxFallback).toBeUndefined();
+    expect(evalBackendChoice({ backend: "local" }, false, "linux").fallbackReason).toBeUndefined();
+    expect(evalBackendChoice({}, false, "linux").fallbackReason).toBeDefined();
+  });
+
+  it("keeps reports with settings.sandboxFallback readable by parseEvalReport", () => {
+    const text = formatEvalReport("evals/real.json", summary([true]), {
+      settings: evalRunSettings({ ...base, backend: "local" as const, sandboxFallback: true }, {}),
+    });
+    const raw = JSON.parse(text) as { settings?: Record<string, unknown> };
+    expect(raw.settings?.sandboxFallback).toBe(true);
+    expect(raw.settings?.backend).toBe("local");
+    expect(parseEvalReport(text).passRate).toBe(1);
   });
 });

@@ -132,6 +132,9 @@
 | [`iteration/2026-12-30-au-149.md`](iteration/2026-12-30-au-149.md) | AU-149 `auriga doctor` 校验 `--lsp-config`：非法配置 fail，合法时报告自定义 server 命令 available/missing（不打印 args）与内置 TS 状态 |
 | [`iteration/2026-12-30-release-v0.11.0.md`](iteration/2026-12-30-release-v0.11.0.md) | v0.11.0 发布记录：PR #93 / merge `51c6731` / tag `v0.11.0`、GitHub Release 与 npm `@bayjf/auriga@0.11.0`、SHA-256 校验与隔离安装冒烟 |
 | [`iteration/2026-12-31-real-eval-recheck.md`](iteration/2026-12-31-real-eval-recheck.md) | 2026-12-31 `agnes-flash` 单例复验（AU-150 done / AU-151 open）：eval 默认仍关闭 repo-map/LSP；`usage-gaps` 2/2 FAIL 但形态漂移，`usage-swallow` 长窗口代码 PASS 证明失败偶发；候选默认提示本地门全绿、待端点恢复 A/B |
+| [`iteration/2026-12-31-au-152.md`](iteration/2026-12-31-au-152.md) | AU-152 MCP `2026-07-28` stateless 支持（`2fa309f`）：显式 `protocolVersion` opt-in（默认仍 `2025-06-18`），`server/discover` 双时代探测与回退、`-32022` 互选版本、`_meta` 与 `Mcp-Name` 编码、MRTR（8 轮上限/逐字 `requestState`）、`subscriptions/listen` ack 后原子换流与退避重连 |
+| [`iteration/2026-12-31-au-153.md`](iteration/2026-12-31-au-153.md) | AU-153 资源订阅跨进程重启持久化（`ddaf602`）：JSON 文件 store 原子写/并发合并/损坏自愈，key 不含凭证，CLI/ACP 默认开启且恢复于 legacy `resources/subscribe` 与现代 `resourceSubscriptions` filter |
+| [`iteration/2026-12-31-au-154.md`](iteration/2026-12-31-au-154.md) | AU-154 执行隔离尾项收口（`75b3b29`）：三档沙箱行为说明成文、`local` 非 OS 文件系统沙箱明确警告、eval 回落报告 `settings.sandboxFallback` 标记 |
 
 ## 子目录
 
@@ -139,7 +142,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 106 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 110 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

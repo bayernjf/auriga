@@ -13,6 +13,12 @@ export interface McpStdioEntry {
   env?: Record<string, string>;
   /** Per-request timeout in milliseconds (default 30s). */
   timeoutMs?: number;
+  /** Preferred protocol revision, e.g. "2026-07-28" for stateless with legacy fallback. */
+  protocolVersion?: string;
+  /** Persist resource subscriptions across process restarts (default on for CLI/ACP). */
+  persistSubscriptions?: boolean;
+  /** Optional custom path to the JSON subscription store file. */
+  subscriptionFile?: string;
 }
 
 /** One HTTP-based MCP server, ready to load. */
@@ -24,6 +30,12 @@ export interface McpHttpEntry {
   transport?: "sse";
   /** Per-request timeout in milliseconds (default 30s). */
   timeoutMs?: number;
+  /** Preferred protocol revision, e.g. "2026-07-28" for stateless with legacy fallback. */
+  protocolVersion?: string;
+  /** Persist resource subscriptions across process restarts (default on for CLI/ACP). */
+  persistSubscriptions?: boolean;
+  /** Optional custom path to the JSON subscription store file. */
+  subscriptionFile?: string;
 }
 
 export type McpServerEntry = McpStdioEntry | McpHttpEntry;
@@ -58,6 +70,19 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
     );
   }
   const timeoutMs = parseTimeoutMs(raw.timeoutMs, name, where);
+  let protocolVersion: string | undefined;
+  if (raw.protocolVersion !== undefined) {
+    if (typeof raw.protocolVersion !== "string" || raw.protocolVersion.length === 0) {
+      throw new McpConfigError(`${where}: server "${name}" has an invalid "protocolVersion" (must be a non-empty string)`);
+    }
+    protocolVersion = raw.protocolVersion;
+  }
+  if (raw.persistSubscriptions !== undefined && typeof raw.persistSubscriptions !== "boolean") {
+    throw new McpConfigError(`${where}: server "${name}" has an invalid "persistSubscriptions" (must be a boolean)`);
+  }
+  if (raw.subscriptionFile !== undefined && (typeof raw.subscriptionFile !== "string" || raw.subscriptionFile.length === 0)) {
+    throw new McpConfigError(`${where}: server "${name}" has an invalid "subscriptionFile" (must be a non-empty string)`);
+  }
   const hasUrl = raw.url !== undefined;
   const hasCommand = raw.command !== undefined;
   const isHttp = type === "http" || type === "sse" || (type === undefined && hasUrl);
@@ -81,6 +106,11 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
       ...(type === "sse" ? { transport: "sse" as const } : {}),
       ...(headers ? { headers: headers as Record<string, string> } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(protocolVersion !== undefined ? { protocolVersion } : {}),
+    ...(raw.persistSubscriptions !== undefined ? { persistSubscriptions: raw.persistSubscriptions } : {}),
+    ...(raw.subscriptionFile !== undefined ? { subscriptionFile: raw.subscriptionFile as string } : {}),
+      ...(raw.persistSubscriptions !== undefined ? { persistSubscriptions: raw.persistSubscriptions } : {}),
+      ...(raw.subscriptionFile !== undefined ? { subscriptionFile: raw.subscriptionFile as string } : {}),
     };
   }
 
@@ -105,6 +135,9 @@ function parseEntry(name: string, raw: unknown, where: string): McpServerEntry {
     args: args as string[],
     ...(env ? { env: env as Record<string, string> } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(protocolVersion !== undefined ? { protocolVersion } : {}),
+    ...(raw.persistSubscriptions !== undefined ? { persistSubscriptions: raw.persistSubscriptions } : {}),
+    ...(raw.subscriptionFile !== undefined ? { subscriptionFile: raw.subscriptionFile as string } : {}),
   };
 }
 

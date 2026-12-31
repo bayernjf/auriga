@@ -37,6 +37,12 @@ interface ActiveExecution {
  * Host execution backend (AU-91). Owns spawning, bounded capture, timeout,
  * cancellation and workspace path enforcement so tools no longer call
  * `node:child_process` / `node:fs` directly.
+ *
+ * IMPORTANT: LocalBackend is NOT an OS filesystem sandbox. Workspace and
+ * credential-path checks apply to in-process file operations and the shell's
+ * cwd; spawned shell processes still run with host user permissions and
+ * unrestricted network and can read or write outside the workspace. Use
+ * SandboxBackend (--sandbox workspace / strict) for OS-level isolation.
  */
 export class LocalBackend implements ExecutionBackend {
   readonly id = "local";

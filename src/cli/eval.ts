@@ -39,6 +39,22 @@ export function resolveEvalCaseTimeout(value: number | undefined): number {
  * so the silent fallback is observable. `--sandbox strict` demands sandbox +
  * read isolation and fails instead of falling back.
  */
+/**
+ * Human-readable warning for an implicit eval fallback to the local backend.
+ * Explains that LocalBackend is not an OS filesystem sandbox and how to demand
+ * strict isolation (--sandbox strict, exit 2) or explicitly opt out
+ * (--backend local, which never triggers this fallback warning).
+ */
+export function evalSandboxFallbackNotice(fallbackReason: string): string {
+  return (
+    `${fallbackReason} — local backend is NOT an OS filesystem sandbox: ` +
+    "shell commands run with host user permissions and unrestricted network " +
+    "(only in-process file tools enforce workspace/credential paths). " +
+    "Pass --sandbox strict to refuse to run and exit 2 instead of falling back, " +
+    "or pass --backend local explicitly to opt out without this fallback warning."
+  );
+}
+
 export interface EvalBackendChoice {
   backend: "local" | "sandbox";
   sandboxReadIsolation?: boolean;
@@ -120,6 +136,8 @@ export interface EvalRunOptions {
   sandboxLoopback?: boolean;
   /** Forward `--sandbox-read-isolation` so sandboxed child shells cannot read host files. */
   sandboxReadIsolation?: boolean;
+  /** True when the default eval choice fell back to local because no sandbox wrapper exists (AU-154). */
+  sandboxFallback?: boolean;
   nodeBin?: string;
   /**
    * Extra flags for every child, appended before the `--` separator. The A/B of
@@ -324,6 +342,8 @@ export interface EvalRunSettings {
   backend?: "local" | "sandbox";
   sandboxLoopback?: boolean;
   sandboxReadIsolation?: boolean;
+  /** Set when backend became "local" via automatic missing-wrapper fallback, not explicit opt-out. */
+  sandboxFallback?: boolean;
   model?: EvalModelDescriptor;
 }
 
@@ -437,6 +457,7 @@ export function evalRunSettings(
     ...(run.backend !== undefined ? { backend: run.backend } : {}),
     ...(run.sandboxLoopback ? { sandboxLoopback: true } : {}),
     ...(run.sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
+    ...(run.sandboxFallback ? { sandboxFallback: true } : {}),
     ...(model !== undefined ? { model } : {}),
   };
 }
