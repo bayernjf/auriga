@@ -164,8 +164,8 @@ output) switch models; 400/401/403/404 and caller aborts fail fast. Retries are
 bounded (429 gets six attempts; `Retry-After` is honored up to a 10-minute ceiling
 (so multi-minute quotas like `Retry-After: 298` sleep the full cooldown instead of
 retrying early inside the cooling window, still abortable by caller signal), or
-2s/4s/8s/16s/30s backoff (~60s total) without Retry-After; other transient errors
-get three attempts), and session
+2s/4s/8s/16s/30s backoff (~60s total) without Retry-After; 5xx gets three attempts
+(500ms/1s backoff, ~1.5s window); other transient errors get three (250ms/500ms)), and session
 logs record `model_switch` events with reason and
 failed-attempt usage plus the final `model` on `model_call` and `usage` events.
 A stream that drops after partial output or ends without `finish_reason`/`[DONE]`
@@ -279,6 +279,8 @@ Configure `"subscriptionFile"` to change the path or `"persistSubscriptions": fa
 to opt out; direct `loadMcpServer` calls remain opt-in. Store keys hash only
 non-secret connection fields (`env`/`headers` credentials never enter keys), and
 writes are serialized per file with fresh disk-merge and atomic temp+rename.
+
+Output-truncation guard (AU-157): when a model reply is cut off by the output token limit (`finishReason: "length"`) with zero tool calls, the loop does not treat it as clean completion — it steers the model via a user message to stop long design prose and act with tools/edits (at most 3 consecutive nudges, bounded by `maxTurns` and abort); normal `stop` and tool-call turns are unchanged.
 
 Sandbox and isolation modes: `local` is **not** an OS filesystem sandbox — only in-process file tools check workspace/credential paths (and shell `cwd` stays inside the workspace), while spawned shell processes run with host user permissions and unrestricted network. With `--sandbox strict`, Auriga demands an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux) plus read isolation and exits 2 before running any model turn if no wrapper is installed (never falls back). Explicit `--backend sandbox` / `--sandbox workspace` also never silently falls back to `local` (`SandboxBackend` fails closed per shell command when the wrapper is missing). Only the default eval-family backend choice (no `--backend`/`--sandbox` flags) falls back to `local` when no wrapper exists; it prints an explicit stderr warning and records `settings.backend: "local"` plus `settings.sandboxFallback: true` in JSON reports (distinguishing implicit fallback from an explicit `--backend local` opt-out). Use `--sandbox strict` and `auriga doctor` for untrusted code or CI gates.
 

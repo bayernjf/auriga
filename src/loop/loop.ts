@@ -24,6 +24,7 @@ import type { DiagnosticsProvider } from "../lsp/types.js";
 
 /** Consecutive Stop-hook blocks allowed before the run is ended anyway. */
 const MAX_STOP_HOOK_BLOCKS = 3;
+const MAX_LENGTH_NUDGES = 3;
 
 function appendModelAudit(log: EventLog, model: ModelAdapter): void {
   for (const event of model.drainAuditEvents?.() ?? []) {
@@ -188,6 +189,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
   let usageTotal: TokenUsage | undefined;
   let stopHookActive = false;
   let stopHookBlocks = 0;
+  let lengthNudges = 0;
 
   const terminate = async (term: Termination, stopChecked = false): Promise<Termination> => {
     const final: Termination = usageTotal ? { ...term, usage: usageTotal } : term;
@@ -346,6 +348,7 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     turns += 1;
 
     const calls = msg.toolCalls ?? [];
+    if (msg.finishReason !== "length") lengthNudges = 0;
     if (calls.length === 0) {
       const steering = await deps.getSteeringMessages?.();
       if (steering && steering.length > 0) {
@@ -360,6 +363,31 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
           }
           log.append({ type: "steering", message: s });
         }
+        continue;
+      }
+      // Output-token truncation with zero tool calls (AU-157): the reply was cut
+      // off by maxOutputTokens mid-text (often a long design/plan essay) and the
+      // model never acted. Reporting it as clean completion abandons the task at
+      // the truncation point. Nudge it to act concisely with tools/edits instead,
+      // bounded by MAX_LENGTH_NUDGES, maxTurns and caller abort. (Tool-call turns
+      // with finishReason === "length" are already guarded below.)
+      if (
+        msg.finishReason === "length" &&
+        lengthNudges < MAX_LENGTH_NUDGES &&
+        turns < deps.config.maxTurns &&
+        !deps.signal?.aborted
+      ) {
+        lengthNudges += 1;
+        log.append({
+          type: "steering",
+          message: {
+            role: "user",
+            content:
+              "Your previous reply hit the output token limit and was cut off before finishing. " +
+              "Stop writing long design or plan prose; act directly with tool calls and file edits. " +
+              "Keep each reply concise and continue until the requested changes are implemented and verified.",
+          },
+        });
         continue;
       }
       const completed: Termination = { reason: "completed", turns, lastOutput: msg.content };

@@ -227,3 +227,72 @@ describe("assembler usage accounting", () => {
     expect(log.events.filter((e) => e.type === "usage")).toHaveLength(1);
   });
 });
+
+describe("zero-tool-call output-length truncation guard (AU-157)", () => {
+  function recordingDeps(responses: Message[], maxTurns = 50) {
+    const seen: Message[][] = [];
+    let i = 0;
+    const model: ModelAdapter = {
+      async generate(messages: Message[]) {
+        seen.push([...messages]);
+        const m = responses[Math.min(i, responses.length - 1)]!;
+        i += 1;
+        return m;
+      },
+      async generateStream(_m: Message[], _t: Tool[], onDelta: (t: string) => void) {
+        const m = responses[Math.min(i, responses.length - 1)]!;
+        i += 1;
+        onDelta(m.content);
+        return m;
+      },
+    };
+    const log = new InMemoryEventLog();
+    const deps = makeDeps(model, { maxTurns });
+    deps.log = log;
+    return { deps, log, seen };
+  }
+
+  it("nudges instead of reporting completed when a text-only reply is cut off by token limit, then completes", async () => {
+    const { deps, log, seen } = recordingDeps([
+      { role: "assistant", content: "Now I have a full picture. Let me plan the design: 1. ...".repeat(50), finishReason: "length" },
+      { role: "assistant", content: "Done.", finishReason: "stop" },
+    ]);
+    const t = await runAgentLoop("implement feature", deps);
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(2);
+    const steerings = log.events.filter((e) => e.type === "steering");
+    expect(steerings).toHaveLength(1);
+    expect(steerings[0]!.message.content).toContain("output token limit");
+    // Second model request actually received the steering nudge in context.
+    const secondMsgs = seen[1]!;
+    expect(secondMsgs.some((m) => m.role === "user" && m.content.includes("output token limit"))).toBe(true);
+  });
+
+  it("bounds continuation nudges at 3 when a model keeps emitting truncated text without tools", async () => {
+    const { deps, log } = recordingDeps([
+      { role: "assistant", content: "planning forever".repeat(100), finishReason: "length" },
+    ], 50);
+    const t = await runAgentLoop("implement feature", deps);
+    expect(t.turns).toBe(4); // 1 initial + 3 nudged continuations, well below maxTurns=50
+    expect(log.events.filter((e) => e.type === "steering")).toHaveLength(3);
+  });
+
+  it("does not nudge normal non-truncated stop responses", async () => {
+    const { deps, log } = recordingDeps([
+      { role: "assistant", content: "The answer is 42.", finishReason: "stop" },
+    ], 50);
+    const t = await runAgentLoop("what is the answer?", deps);
+    expect(t.reason).toBe("completed");
+    expect(t.turns).toBe(1);
+    expect(log.events.filter((e) => e.type === "steering")).toHaveLength(0);
+  });
+
+  it("never nudges past maxTurns when truncation happens on the final allowed turn", async () => {
+    const { deps, log } = recordingDeps([
+      { role: "assistant", content: "cut off", finishReason: "length" },
+    ], 2);
+    const t = await runAgentLoop("implement feature", deps);
+    expect(t.turns).toBe(2);
+    expect(log.events.filter((e) => e.type === "steering")).toHaveLength(1);
+  });
+});

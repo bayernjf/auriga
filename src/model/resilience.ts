@@ -260,18 +260,22 @@ export function isFallbackEligible(error: unknown): boolean {
   return classifyModelFailure(error).fallbackEligible;
 }
 
-/** 429 keeps its pre-AU-90 behavior; other transient classes retry sooner. */
+/** 429 keeps its pre-AU-90 behavior; 5xx backs off 500ms/1s (AU-156); other transient classes retry sooner. */
 export function retryDelayMs(error: unknown, attempt: number): number {
   const info = classifyModelFailure(error);
   if (info.retryAfterMs !== undefined) return info.retryAfterMs;
   if (info.kind === "rate_limit") return Math.min(2_000 * 2 ** attempt, 30_000);
+  if (info.kind === "server") return Math.min(500 * 2 ** attempt, 5_000);
   return Math.min(250 * 2 ** attempt, 5_000);
 }
 
 /**
  * Total attempts (first try included). 429 gets six attempts: without
  * Retry-After the backoff is 2s+4s+8s+16s+30s = 60s, enough to cross the
- * observed free-tier one-minute window; other transient failures get three.
+ * observed free-tier one-minute window. 5xx keeps three attempts but widens
+ * sleeps from 250ms/500ms (0.75s total) to 500ms/1s (1.5s total) to ride out
+ * brief upstream gateway 500 waves without delaying fallback/failure reporting
+ * beyond ~1.5s. Other transient failures keep three attempts and 250ms/500ms.
  */
 export function maxAttemptsFor(error: unknown): number {
   return classifyModelFailure(error).kind === "rate_limit" ? 6 : 3;

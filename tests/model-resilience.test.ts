@@ -8,6 +8,7 @@ import {
   MAX_RETRY_AFTER_MS,
   classifyModelFailure,
   retryAfterMsFromResponse,
+  maxAttemptsFor,
 } from "../src/model/resilience.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 import type { Message, TokenUsage, Tool } from "../src/types.js";
@@ -508,5 +509,36 @@ describe("Retry-After cooldown honoring (AU-155)", () => {
     const err = await caught;
     expect(httpCalls).toBe(1);
     expect(err).not.toBeInstanceOf(ModelRequestError);
+  });
+});
+
+describe("5xx gateway wave resilience (AU-156)", () => {
+  it("survives a ~1.5s upstream 500 wave within the same 3-attempt budget (old 0.75s window failed)", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    let httpCalls = 0;
+    const fetchImpl = (async () => {
+      httpCalls += 1;
+      if (Date.now() - start < 1_500) {
+        return new Response("upstream overloaded", { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "recovered" } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const adapter = new OpenAIAdapter(config, fetchImpl);
+    const pending = adapter.generate(messages, tools);
+    await vi.advanceTimersByTimeAsync(1_500);
+    const msg = await pending;
+    expect(msg.content).toBe("recovered");
+    expect(httpCalls).toBe(3); // t=0 (500), t=0.5s (500), t=1.5s (200)
+  });
+
+  it("keeps three-attempt bounds for 5xx and other transient errors (429 stays six)", () => {
+    expect(maxAttemptsFor(new ModelRequestError(500, "internal"))).toBe(3);
+    expect(maxAttemptsFor(new ModelRequestError(503, "unavailable"))).toBe(3);
+    expect(maxAttemptsFor(new ModelRequestError(408, "timeout"))).toBe(3);
+    expect(maxAttemptsFor(new ModelRequestError(429, "rate"))).toBe(6);
   });
 });
