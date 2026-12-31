@@ -277,6 +277,8 @@ to opt out; direct `loadMcpServer` calls remain opt-in. Store keys hash only
 non-secret connection fields (`env`/`headers` credentials never enter keys), and
 writes are serialized per file with fresh disk-merge and atomic temp+rename.
 
+Sandbox and isolation modes: `local` is **not** an OS filesystem sandbox — only in-process file tools check workspace/credential paths (and shell `cwd` stays inside the workspace), while spawned shell processes run with host user permissions and unrestricted network. With `--sandbox strict`, Auriga demands an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux) plus read isolation and exits 2 before running any model turn if no wrapper is installed (never falls back). Explicit `--backend sandbox` / `--sandbox workspace` also never silently falls back to `local` (`SandboxBackend` fails closed per shell command when the wrapper is missing). Only the default eval-family backend choice (no `--backend`/`--sandbox` flags) falls back to `local` when no wrapper exists; it prints an explicit stderr warning and records `settings.backend: "local"` plus `settings.sandboxFallback: true` in JSON reports (distinguishing implicit fallback from an explicit `--backend local` opt-out). Use `--sandbox strict` and `auriga doctor` for untrusted code or CI gates.
+
 Eval, improve and memory-AB
 children keep explicit opt-in; ACP and eval/improve children
 accept the same flags; eval reports record `settings.lsp`.
