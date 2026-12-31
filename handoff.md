@@ -158,7 +158,7 @@
 | AU-148 | `auriga doctor` 校验 `~/.auriga/settings.json` hooks | done | p1 | self | 已落地：`runDoctor` 新增 `hooks` 检查（只读用户级 settings，复用 `loadHookSettings`，不执行 hook、不打印 command；缺失/空 ok，合法输出事件数与命令数，非法 JSON/结构 warn 不改变退出码，与会话非致命行为一致）；测试 `cli-doctor` 19 项（+1），全量门 **134 文件 / 1428 项（1425 passed / 3 skipped）** + typecheck + build 全绿；真实 doctor 冒烟合法 ok 不泄 secret、非法 JSON warn exit 0 | `docs/iteration/2026-12-30-au-148.md` + `src/cli/doctor.ts` + `tests/cli-doctor.test.ts` | 2026-12-30 |
 | AU-149 | `auriga doctor` 校验 `--lsp-config` 并报告 server 可用性 | done | p1 | self | 已落地：`lspCheck` 支持 `lspConfig`，`loadLspServers` 校验失败 fail 退出 1；合法输出自定义 server 名与 available/missing（不打印 args）及内置 TS 状态；缺失命令/无可用 server warn；`cli.ts` doctor 传 `args.lspConfig`；测试 `cli-doctor` 20 项（+1），全量门 **134 文件 / 1429 项（1426 passed / 3 skipped）** + typecheck + build 全绿；真实冒烟合法 ok、非法 JSON fail 退出 1 | `docs/iteration/2026-12-30-au-149.md` + `src/cli/doctor.ts` + `src/cli.ts` + `tests/cli-doctor.test.ts` | 2026-12-30 |
 | AU-150 | 默认 `agnes-flash` 失败用例单例复验与 harness 决策 | done | p1 | self | 两轮单例复验收口：`usage-gaps` 2/2 FAIL 但形态漂移（12-30 为 49 轮只读未改；本轮为 160 轮 `max_turns`、34 次编辑越界 `src/cli/args.ts`、0 次测试命令），判定为稳定瓶颈；`usage-swallow` 12-30 FAIL（正则漏判 `4` 开头），但本轮长窗口（`--eval-timeout 9000000`）跑出正确 `status[0] === "4"` 分支、typecheck/build 过、隐藏测试 PASS（`passed: true`；收尾第 14 次模型调用遇上游 500，`reason: error`），证明其失败为偶发方差。决策：不为 `usage-swallow` 改 harness，不更新 12-30 4/6 全量基线；候选默认 `SYSTEM_PROMPT` 已开发并本地全量门通过（134 文件 / 1433 项），因 Agnes 仍处 1 次/5 分钟限速且间歇 500 暂不合并，真实 A/B 转 AU-151 | `docs/iteration/2026-12-31-real-eval-recheck.md` | 2026-12-31 |
-| AU-151 | 端点恢复后 `usage-gaps` 候选默认系统提示 A/B 与基线刷新 | open | p1 | self | 等 `agnes-flash` 退出 1 次/5 分钟限速与 HTTP 500 抖动（不可用单次 200 探测判定恢复，探测会消耗窗口槽）后，对 `usage-gaps` 做基线 vs 候选 `SYSTEM_PROMPT` A/B：候选全文见 `docs/iteration/2026-12-31-real-eval-recheck.md` §7.4（本地补丁 `.auriga/candidate-system-prompt-20261231.patch`），两侧带 `--backend sandbox --sandbox-loopback --eval-timeout 1200000 --eval-retries 1`；确认 PASS 且不越界、成本不回退后，再更新默认 `SYSTEM_PROMPT` 与 `evals/real` 全量基线（不得改隐藏测试断言） | `docs/iteration/2026-12-31-real-eval-recheck.md` | 2026-12-31 |
+| AU-151 | 端点恢复后 `usage-gaps` 候选默认系统提示 A/B 与基线刷新 | open | p1 | self | 一键脚本已备好并通过离线 mock 双提示臂验证：端点恢复后（判定标准：间隔 2s 的两个 `max_tokens:5` 直连请求都 HTTP 200 且数秒内返回，而非单次 200）直接跑 `node .auriga/au151-ab/prompt-ab.mjs real usage-gaps 1200000 1`；脚本两侧共用同一个 `dist/cli.js`，经 `extraArgv` 分别传 `--prompt-file` 加载基线/候选变体（免改源码、免重建），带 sandbox + loopback + read isolation 与 `retries=1`；确认 PASS 且不越界、成本不回退后，再按 §7.4 更新默认 `SYSTEM_PROMPT` 与 `evals/real` 全量基线（不得改隐藏测试断言） | `docs/iteration/2026-12-31-real-eval-recheck.md` + `.auriga/au151-ab/prompt-ab.mjs`（本地） | 2026-12-31 |
 <!-- /tier0:todos -->
 
 ## 当前状态
@@ -263,6 +263,8 @@
 - 待办入口：本文件 `## 待办登记（标准）`。
 
 ## 最近变更
+
+- 2026-12-31（AU-151 免重编译 A/B 工具落地）：13:00 真实 A/B 再遇 1 req/5min 限速（首请求 1.8s 后连续三次 `model_call` 为 300,295/300,500/300,654ms），干净中止并恢复主仓；国际站 `api.agnes-ai.com` 网络不可达（`No route to host`）。新增本地脚本 `.auriga/au151-ab/prompt-ab.mjs`（复用 `runEvalSuite` + `writePromptVariant` + `extraArgv`，两侧共用同一 `dist/cli.js` 只传不同 `--prompt-file`），离线 `--mock` 双提示臂管道测试两臂 PASS、报告互不串扰；AU-151 `next` 更新为一键命令与双 200 恢复判据，未改任何仓库源码/测试。详见 `docs/iteration/2026-12-31-real-eval-recheck.md` §8。
 
 - 2026-12-31（AU-150 收口 + AU-151 登记）：长窗口复跑证明 `usage-swallow` 代码能正确通过隐藏测试（失败非稳定），`usage-gaps` 2/2 FAIL 才是稳定瓶颈；候选默认 `SYSTEM_PROMPT` 本地门全绿但因上游限速/500 未合并，转 AU-151 待端点恢复做 `--eval-retries 1` A/B；更新 `handoff.md`、README 双语与 `docs/iteration/2026-12-31-real-eval-recheck.md` §7。详见 `docs/iteration/2026-12-31-real-eval-recheck.md`。
 
