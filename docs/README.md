@@ -131,7 +131,7 @@
 | [`iteration/2026-12-30-au-148.md`](iteration/2026-12-30-au-148.md) | AU-148 `auriga doctor` 校验 `~/.auriga/settings.json` hooks：合法报告事件/命令数且不打印命令，非法 JSON/结构为 warn 不改变退出码 |
 | [`iteration/2026-12-30-au-149.md`](iteration/2026-12-30-au-149.md) | AU-149 `auriga doctor` 校验 `--lsp-config`：非法配置 fail，合法时报告自定义 server 命令 available/missing（不打印 args）与内置 TS 状态 |
 | [`iteration/2026-12-30-release-v0.11.0.md`](iteration/2026-12-30-release-v0.11.0.md) | v0.11.0 发布记录：PR #93 / merge `51c6731` / tag `v0.11.0`、GitHub Release 与 npm `@bayjf/auriga@0.11.0`、SHA-256 校验与隔离安装冒烟 |
-| [`iteration/2026-12-31-real-eval-recheck.md`](iteration/2026-12-31-real-eval-recheck.md) | 2026-12-31 `agnes-flash` 单例复验（AU-150）：eval 默认仍关闭 repo-map/LSP 的口径澄清；`usage-gaps` 160 轮越界+零测试 FAIL、失败形态漂移；`usage-swallow` 因上游当日额度 429 限速中止，本轮不改 harness、保留 4/6 基线 |
+| [`iteration/2026-12-31-real-eval-recheck.md`](iteration/2026-12-31-real-eval-recheck.md) | 2026-12-31 `agnes-flash` 单例复验（AU-150 done / AU-151 open）：eval 默认仍关闭 repo-map/LSP；`usage-gaps` 2/2 FAIL 但形态漂移，`usage-swallow` 长窗口代码 PASS 证明失败偶发；候选默认提示本地门全绿、待端点恢复 A/B |
 
 ## 子目录
 

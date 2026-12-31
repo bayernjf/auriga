@@ -42,13 +42,17 @@ long-term goal of an auditable self-improvement loop.
   `docs/iteration/2026-12-29-usage-gaps-completion.md`. The earlier AU-120
   `agnes-3.0-flash` baseline was 4/6 PASS (182 turns / 806,371ms /
   8,003,327 tokens), see `docs/iteration/2026-12-27-au-120.md`. A 2026-12-31
-  single-case recheck (AU-150) found `usage-gaps` still failing with a different
-  shape (160-turn `max_turns`, out-of-scope `src/cli/args.ts` edit and zero test
-  commands), while the `usage-swallow` recheck hit Agnes China's exhausted daily
-  text quota (one request per 5 minutes, HTTP 429 `rate_limit_exceeded`) and was
-  aborted without counting toward the baseline. The 2026-12-30 4/6 PASS run
-  remains the latest full baseline; `--eval` children still default to
-  `--no-repo-map --no-lsp`. See
+  single-case recheck (AU-150 done, AU-151 open) found `usage-gaps` failing
+  in 2/2 valid runs with different shapes (49-turn read-only vs 160-turn
+  `max_turns` with out-of-scope `src/cli/args.ts` edits and zero test
+  commands), making it the consistent bottleneck. By contrast, `usage-swallow`
+  in a long-window rerun wrote a correct 4xx check, passed typecheck/build and
+  the hidden test (`passed: true`); only its closing model call hit upstream
+  HTTP 500 (`reason: error`), showing its 12-30 failure is intermittent. A
+  candidate default system prompt passed local gates but is not merged while
+  Agnes remains rate-limited to one request per 5 minutes with intermittent
+  500s. The 2026-12-30 4/6 PASS run remains the latest full baseline; `--eval`
+  children still default to `--no-repo-map --no-lsp`. See
   `docs/iteration/2026-12-31-real-eval-recheck.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
