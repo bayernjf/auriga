@@ -6,7 +6,7 @@ export const MAX_SHELL_TIMEOUT_MS = 600_000;
 
 export const runShellTool: Tool = {
   name: "run_shell",
-  description: "Run a shell command in the working directory.",
+  description: `Run a shell command in the working directory. Default timeout is ${DEFAULT_SHELL_TIMEOUT_MS / 1000}s; pass timeoutMs (up to ${MAX_SHELL_TIMEOUT_MS / 1000}s) explicitly for full test suites or builds.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -62,7 +62,12 @@ export const runShellTool: Tool = {
       output: result.output,
       truncated: result.truncated,
     };
-    if (result.error !== undefined) toolResult.error = result.error;
+    if (result.error !== undefined) {
+      toolResult.error =
+        requestedTimeout === undefined && result.error.includes("timed out after")
+          ? `${result.error} (hit the default timeoutMs=${DEFAULT_SHELL_TIMEOUT_MS}; re-run with an explicit larger timeoutMs such as 180000 (max ${MAX_SHELL_TIMEOUT_MS}) for long test suites/builds, or run targeted test files first)`
+          : result.error;
+    }
     return toolResult;
   },
 };

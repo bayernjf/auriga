@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runShellTool } from "../src/tools/builtin/run-shell.js";
+import type { ExecutionBackend } from "../src/execution/types.js";
 
 const dirs: string[] = [];
 function makeDir(): string {
@@ -70,5 +71,46 @@ describe("run_shell reliability", () => {
       expect(result.ok).toBe(false);
       expect(result.error).toContain("timeoutMs must be an integer");
     }
+  });
+});
+
+describe("run_shell timeout guidance (AU-158)", () => {
+  function stubTimeoutBackend(timeoutMs: number) {
+    return {
+      id: "local",
+      capabilities: { exec: true },
+      async exec() {
+        return {
+          ok: false,
+          output: "partial stdout before timeout",
+          truncated: false,
+          error: `command timed out after ${timeoutMs}ms`,
+        };
+      },
+    } as unknown as ExecutionBackend;
+  }
+
+  it("explains default timeoutMs on timeout and keeps partial output", async () => {
+    const cwd = makeDir();
+    const result = await runShellTool.execute(
+      { command: "npm test" },
+      { cwd, backend: stubTimeoutBackend(30_000) },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.output).toBe("partial stdout before timeout");
+    expect(result.error).toContain("timed out after 30000ms");
+    expect(result.error).toContain("default timeoutMs=30000");
+    expect(result.error).toContain("180000");
+    expect(runShellTool.description).toContain("Default timeout is 30s");
+  });
+
+  it("does not append the default-timeout hint when the caller set an explicit timeoutMs", async () => {
+    const cwd = makeDir();
+    const result = await runShellTool.execute(
+      { command: "npm test", timeoutMs: 180_000 },
+      { cwd, backend: stubTimeoutBackend(180_000) },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("command timed out after 180000ms");
   });
 });
