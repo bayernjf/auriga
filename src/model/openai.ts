@@ -358,8 +358,8 @@ export class OpenAIAdapter implements ModelAdapter {
 
   /**
    * Whether one more attempt is allowed. 429 gets six attempts (about 60s of
-   * backoff without Retry-After); other transient failures get three; caller
-   * aborts never retry.
+   * backoff without Retry-After); other transient failures get three (5xx sleeps
+   * 500ms/1s, others 250ms/500ms); caller aborts never retry.
    */
   private shouldRetry(error: unknown, attempts: number, signal?: AbortSignal): boolean {
     if (signal?.aborted) return false;
