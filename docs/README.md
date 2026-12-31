@@ -135,6 +135,7 @@
 | [`iteration/2026-12-31-au-152.md`](iteration/2026-12-31-au-152.md) | AU-152 MCP `2026-07-28` stateless 支持（`2fa309f`）：显式 `protocolVersion` opt-in（默认仍 `2025-06-18`），`server/discover` 双时代探测与回退、`-32022` 互选版本、`_meta` 与 `Mcp-Name` 编码、MRTR（8 轮上限/逐字 `requestState`）、`subscriptions/listen` ack 后原子换流与退避重连 |
 | [`iteration/2026-12-31-au-153.md`](iteration/2026-12-31-au-153.md) | AU-153 资源订阅跨进程重启持久化（`ddaf602`）：JSON 文件 store 原子写/并发合并/损坏自愈，key 不含凭证，CLI/ACP 默认开启且恢复于 legacy `resources/subscribe` 与现代 `resourceSubscriptions` filter |
 | [`iteration/2026-12-31-au-154.md`](iteration/2026-12-31-au-154.md) | AU-154 执行隔离尾项收口（`75b3b29`）：三档沙箱行为说明成文、`local` 非 OS 文件系统沙箱明确警告、eval 回落报告 `settings.sandboxFallback` 标记 |
+| [`iteration/2026-12-31-au-155.md`](iteration/2026-12-31-au-155.md) | AU-155 `Retry-After` 冷却尊重修复（`770a409`）：上限从 60s 提到 10 分钟，修复 `Retry-After: ~298` 时 60s 空撞窗口烧光 6 次尝试（300s `model_call` 失败）的根因 |
 
 ## 子目录
 
@@ -142,7 +143,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 110 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 111 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
