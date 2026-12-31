@@ -165,6 +165,7 @@
 | AU-155 | `Retry-After` 截断 60s 导致限流期烧光重试预算（300s 失败）修复 | done | p1 | self | 根因：`retryAfterFromHeaders` 把 `Retry-After: ~298` 截成 60s，每 60s 在未恢复窗口空撞，5 次睡眠 300s 后第 6 次耗尽抛 429（对应 13:00 轮 `300,295–300,654ms` `model_call`）。已改为上限 `MAX_RETRY_AFTER_MS = 600_000`（10min），长睡仍可被 caller signal 立即打断；本地 `dist/` 已重建，AU-151 未来拉起的 A/B 自动带上 | `770a409`（commit）+ `docs/iteration/2026-12-31-au-155.md` + `tests/model-resilience.test.ts` | 2026-12-31 |
 | AU-156 | 5xx 短波峰退避窗口过窄导致 eval 假阴性修复 | done | p1 | self | 5xx 保持 3 次尝试，退避从 250ms/500ms（0.75s）调为 500ms/1s（1.5s），缓解 `usage-swallow` 式“代码已过、收尾撞 500”假阴性；初版 4 次/7s 因撞 5s 测试超时并推迟 fallback 切换已收敛。`dist/` 已重建，AU-151 未来 A/B 同时带 AU-155+AU-156 | `f78b210`（commit）+ `docs/iteration/2026-12-31-au-156.md` + `tests/model-resilience.test.ts` | 2026-12-31 |
 | AU-157 | loop 将零工具调用的 `length` 截断文本误判为 `completed` 修复 | done | p1 | self | 离线取证 12-30 `usage-gaps` 49 轮 0 修改日志（`.auriga/eval-logs/auriga-eval-usage-gaps-97LZRq.jsonl`）：末轮 `finishReason: "length"`、16,624 字符设计长文被截断，loop 在 `length` 保护前走 `calls.length===0` 直接记 `completed`。已改为注入通用 steering 续跑（连续上限 3 次，守 `maxTurns`/abort），正常 `stop` 不变。`dist/` 已重建，A/B 两臂共用同二进制公平 | `e99da24`（commit）+ `docs/iteration/2026-12-31-au-157.md` + `tests/loop.test.ts` | 2026-12-31 |
+| AU-158 | run_shell 默认超时引导（修复全量 vitest 反复被 30s 杀掉且无恢复提示） | done | p1 | main-agent | 保留默认 30s 不变；工具描述写明默认 30s/上限 600s，命中默认超时的报错追加显式 timeoutMs 提示并保留部分输出；全量 1479 passed 已过 | docs/iteration/2026-12-31-au-158.md | 2026-12-31 |
 <!-- /tier0:todos -->
 
 ## 当前状态
