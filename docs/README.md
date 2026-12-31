@@ -137,6 +137,7 @@
 | [`iteration/2026-12-31-au-154.md`](iteration/2026-12-31-au-154.md) | AU-154 执行隔离尾项收口（`75b3b29`）：三档沙箱行为说明成文、`local` 非 OS 文件系统沙箱明确警告、eval 回落报告 `settings.sandboxFallback` 标记 |
 | [`iteration/2026-12-31-au-155.md`](iteration/2026-12-31-au-155.md) | AU-155 `Retry-After` 冷却尊重修复（`770a409`）：上限从 60s 提到 10 分钟，修复 `Retry-After: ~298` 时 60s 空撞窗口烧光 6 次尝试（300s `model_call` 失败）的根因 |
 | [`iteration/2026-12-31-au-156.md`](iteration/2026-12-31-au-156.md) | AU-156 5xx 短波峰退避窗口翻倍（`f78b210`）：3 次尝试不变，退避 250ms/500ms 调为 500ms/1s（0.75s→1.5s），含 4 次/7s 初版撞超时后收敛的迭代记录 |
+| [`iteration/2026-12-31-au-157.md`](iteration/2026-12-31-au-157.md) | AU-157 `usage-gaps` 离线日志取证与截断续跑修复（`e99da24`）：49 轮零修改 `completed` 实为 16.6k 字符规划文撞 `length` 被截断；loop 零工具截断改为 steering 续跑（上限 3 次） |
 
 ## 子目录
 
@@ -144,7 +145,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 112 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 113 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

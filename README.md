@@ -229,6 +229,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 - `PreToolUse` 可以返回 allow/deny：`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}`。deny 时工具不执行，理由回给模型。
 - `PermissionRequest` 在危险等级拒绝后触发，可返回 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`。
 - `Stop` / `UserPromptSubmit` 可返回 `{"decision":"block","reason":"..."}`。`Stop` 的 block 只在正常完成时生效：原因以 `Stop hook feedback: ...` 作为 user steering 消息回给模型并继续循环，重入后事件带 `stop_hook_active: true`，连续 block 最多 3 次（或到 `maxTurns`）后强制结束；其他终止原因仍触发 `Stop` 但忽略 block。
+- 输出截断续跑保护（AU-157）：当模型某轮回复因输出 token 上限被截断（`finishReason: "length"`）且没有任何工具调用时，loop 不再直接当作正常 `completed` 结束，而是注入 user steering（提示模型停止长篇设计文字、直接用工具调用与文件修改推进）后继续，连续最多 nudge 3 次且受 `maxTurns` 与 abort 约束；正常 `stop` 与带工具调用的回复行为不变。
 - `SessionStart` 在运行时打开时触发（`source` 为 `startup` 或 `resume`）；ACP 每个会话只在 `session/new` / `session/load` / `session/resume` 打开时触发一次，后续 `session/prompt` 不重复触发。
 - 默认超时 60 秒；超时或非零退出时，信息类事件只报 stderr 并继续，裁决类事件回到危险等级策略。
 
