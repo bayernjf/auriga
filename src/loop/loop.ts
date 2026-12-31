@@ -171,9 +171,13 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
     ...(deps.config.sandbox ? { sandbox: deps.config.sandbox } : {}),
     ...(deps.signal ? { signal: deps.signal } : {}),
   };
-  const tools = deps.registry.list();
-  // Tool schemas are the same on every turn, so size them once.
-  const toolsBytes = Buffer.byteLength(JSON.stringify(tools));
+  const allTools = deps.registry.list();
+  let toolsPlanMode = deps.getPlanMode?.() ?? false;
+  // Plan-only tools are hidden from the model outside plan mode while staying in
+  // the registry, so hallucinated calls get a tool error instead of aborting the run.
+  let tools = toolsPlanMode ? allTools : allTools.filter((t) => t.requiresPlanMode !== true);
+  // Tool schemas only change when plan mode toggles; size them again on a toggle.
+  let toolsBytes = Buffer.byteLength(JSON.stringify(tools));
   let turns = log.events.filter((e) => e.type === "assistant").length;
   const hooks = deps.hooks ?? [];
   const runCtx: RunContext = { config: deps.config };
@@ -215,6 +219,12 @@ async function driveLoop(log: EventLog, deps: LoopDeps, initialPrompt?: string):
   while (true) {
     if (deps.signal?.aborted) {
       return await terminate({ reason: "aborted", turns, lastOutput: "aborted by user" });
+    }
+    const planModeNow = deps.getPlanMode?.() ?? false;
+    if (planModeNow !== toolsPlanMode) {
+      toolsPlanMode = planModeNow;
+      tools = planModeNow ? allTools : allTools.filter((t) => t.requiresPlanMode !== true);
+      toolsBytes = Buffer.byteLength(JSON.stringify(tools));
     }
     const session: Session = { id: sessionId, config: deps.config, messages: log.replayMessages(), turns };
     let messages = await deps.assembler.build(session, tools);

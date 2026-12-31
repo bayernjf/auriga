@@ -17,6 +17,9 @@ import type { Permission, Tool, ToolCall, ToolContext } from "../src/types.js";
 import { DefaultToolExecutor } from "../src/tools/executor.js";
 import { MapToolRegistry } from "../src/tools/registry.js";
 import { writeFileTool } from "../src/tools/builtin/write-file.js";
+import { runAgentLoop } from "../src/loop/loop.js";
+import type { ModelAdapter } from "../src/model/adapter.js";
+import type { Message } from "../src/types.js";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -170,5 +173,78 @@ describe("executePlan", () => {
     const result = await executePlan(store, plan.id, async () => ({ ok: false, reason: "error" }));
     expect(result.status).toBe("blocked");
     expect(result.steps[0]?.status).toBe("blocked");
+  });
+});
+
+describe("plan tool schema visibility in loop (AU-159)", () => {
+  it("omits update_plan from model tools outside plan mode and improves its error hint", async () => {
+    const cwd = tempDir();
+    const controller = new PlanController(new PlanStore(cwd));
+    const registry = new MapToolRegistry();
+    registry.register(updatePlanTool(controller));
+    registry.register(writeFileTool);
+
+    const seenTools: string[][] = [];
+    const model: ModelAdapter = {
+      async generate(_messages: Message[], tools?: Tool[]) {
+        seenTools.push((tools ?? []).map((t) => t.name));
+        return { role: "assistant", content: "done", finishReason: "stop" };
+      },
+    };
+    const term = await runAgentLoop("edit code", {
+      assembler: new FullReplayAssembler(),
+      model,
+      registry,
+      executor: new DefaultToolExecutor(registry, 5000),
+      config: { cwd, maxTurns: 5, maxOutputTokens: 2000 },
+      getPlanMode: () => controller.mode === "plan",
+    });
+    expect(term.reason).toBe("completed");
+    expect(seenTools).toEqual([["write_file"]]);
+
+    const denied = await updatePlanTool(controller).execute({ plan: draft }, { cwd, planMode: false });
+    expect(denied.ok).toBe(false);
+    expect(denied.error).toContain("implement directly with file/shell tools");
+  });
+
+  it("includes update_plan once plan mode toggles on mid-session and drops it after toggle off", async () => {
+    const cwd = tempDir();
+    const controller = new PlanController(new PlanStore(cwd));
+    controller.mode = "plan";
+    const registry = new MapToolRegistry();
+    registry.register(updatePlanTool(controller));
+    registry.register(writeFileTool);
+
+    const seenTools: string[][] = [];
+    const model: ModelAdapter = {
+      async generate(_messages: Message[], tools?: Tool[]) {
+        seenTools.push((tools ?? []).map((t) => t.name));
+        if (seenTools.length === 1) {
+          // Simulate user switching out of plan mode mid-run via /plan toggle.
+          controller.mode = "execute";
+          return {
+            role: "assistant",
+            content: "toggling",
+            finishReason: "tool_calls",
+            toolCalls: [{ id: "c1", name: "update_plan", arguments: { plan: draft } }],
+          };
+        }
+        return { role: "assistant", content: "ok", finishReason: "stop" };
+      },
+    };
+    // The first request sees update_plan; after the mode flips to execute, the queued
+    // call is denied by the tool without aborting the run, and the next request omits it.
+    const term = await runAgentLoop("plan then build", {
+      assembler: new FullReplayAssembler(),
+      model,
+      registry,
+      executor: new DefaultToolExecutor(registry, 5000),
+      config: { cwd, maxTurns: 5, maxOutputTokens: 2000 },
+      getPlanMode: () => controller.mode === "plan",
+    });
+    expect(term.reason).toBe("completed");
+    expect(seenTools.length).toBe(2);
+    expect(seenTools[0]).toContain("update_plan");
+    expect(seenTools[1]).not.toContain("update_plan");
   });
 });
