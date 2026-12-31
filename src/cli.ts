@@ -40,7 +40,7 @@ import { runImprove } from "./cli/improve.js";
 import type { ImprovementPipeline, ImprovementSuiteOptions } from "./improvement/pipeline.js";
 import { loadImprovementPipeline } from "./improvement/pipeline-loader.js";
 import { loadPipelineFile, savePipelineFile } from "./improvement/pipeline-store.js";
-import { buildEvalRun, evalBackendChoice, evalRunSettings, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
+import { buildEvalRun, evalBackendChoice, evalRunSettings, evalSandboxFallbackNotice, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
 import { SkillCatalog } from "./skill/catalog.js";
 import { renderSkillInvocation } from "./skill/invoke.js";
 import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
@@ -169,8 +169,11 @@ Context and improvement:
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace | strict
                            (default: off; sandbox-exec on macOS, bubblewrap on Linux;
                            --backend sandbox is equivalent to --sandbox workspace;
-                           strict demands sandbox + read isolation and fails when no
-                           wrapper is available)
+                           strict demands sandbox + read isolation and exits 2 when no
+                           wrapper is available (never falls back); in eval/improve, the
+                           default (no flags) falls back to local on hosts without a wrapper
+                           and records settings.sandboxFallback=true, while local itself is
+                           NOT an OS filesystem sandbox for shell child processes)
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --sandbox-loopback       With network denied, allow localhost bind/inbound/outbound
   --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
@@ -1084,7 +1087,12 @@ function argsBackendKind(args: CliArgs): "local" | "sandbox" {
 function resolveEvalBackend(
   args: CliArgs,
   command: string,
-): { backend: "local" | "sandbox"; sandboxReadIsolation?: boolean; sandboxLoopback?: boolean } | null {
+): {
+  backend: "local" | "sandbox";
+  sandboxReadIsolation?: boolean;
+  sandboxLoopback?: boolean;
+  sandboxFallback?: boolean;
+} | null {
   const { backend, sandboxReadIsolation, strictUnavailable, fallbackReason } = evalBackendChoice(args);
   if (strictUnavailable !== undefined) {
     process.stderr.write(`[${command}] ${strictUnavailable}\n`);
@@ -1092,12 +1100,13 @@ function resolveEvalBackend(
     return null;
   }
   if (fallbackReason !== undefined) {
-    process.stderr.write(`[${command}] sandbox unavailable, falling back to the local backend: ${fallbackReason}\n`);
+    process.stderr.write(`[${command}] sandbox unavailable, falling back to the local backend: ${evalSandboxFallbackNotice(fallbackReason)}\n`);
   }
   return {
     backend,
     ...(backend === "sandbox" && args.sandboxLoopback === true ? { sandboxLoopback: true } : {}),
     ...(sandboxReadIsolation === true ? { sandboxReadIsolation: true } : {}),
+    ...(fallbackReason !== undefined ? { sandboxFallback: true } : {}),
   };
 }
 
@@ -1515,7 +1524,7 @@ async function runPipelineRollbackCommand(args: CliArgs): Promise<void> {
 async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: ModelResolution): Promise<void> {
   const choice = resolveEvalBackend(args, "eval");
   if (choice === null) return;
-  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback } = choice;
+  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback, sandboxFallback } = choice;
   if (usingMock) {
     process.stderr.write(
       "--eval requires a real model: an eval run must execute real tool calls, not the scripted demo.\n" +
@@ -1547,6 +1556,7 @@ async function runEvalCommand(args: CliArgs, usingMock: boolean, resolved: Model
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
     ...(sandboxLoopback ? { sandboxLoopback: true } : {}),
     ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
+    ...(sandboxFallback ? { sandboxFallback: true } : {}),
   };
   const suite = {
     setPath,
@@ -1612,7 +1622,7 @@ function recordEvalHistory(args: CliArgs, setPath: string, summary: EvalSummary,
 async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<void> {
   const choice = resolveEvalBackend(args, "memory-ab");
   if (choice === null) return;
-  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback } = choice;
+  const { backend: backendKind, sandboxReadIsolation, sandboxLoopback, sandboxFallback } = choice;
   if (usingMock) {
     process.stderr.write("--eval-memory-ab requires a real model.\n" + `${modelSetupHint()}\n`);
     process.exitCode = 2;
@@ -1639,6 +1649,7 @@ async function runMemoryAbCommand(args: CliArgs, usingMock: boolean): Promise<vo
     ...(backendKind === "sandbox" && args.sandboxNetwork === true ? { sandboxNetwork: true } : {}),
     ...(sandboxLoopback ? { sandboxLoopback: true } : {}),
     ...(sandboxReadIsolation ? { sandboxReadIsolation: true } : {}),
+    ...(sandboxFallback ? { sandboxFallback: true } : {}),
   };
   try {
     const set = loadMemoryAbSet(resolve(setDir));
