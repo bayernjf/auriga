@@ -205,7 +205,7 @@ hub 形态在运行时按需 `import("@model-hub/model-kit")`，而这个包没�
 
 可选字段 `fallbackModels`（数组）：可选 fallback 模型链，顺序即优先级。元素可以是字符串（沿用主配置 provider；直连形态复用同一 `baseUrl`/`apiKey` 仅替换模型名，hub 形态按 alias 解析到各自 assignment），也可以是对象 `{ model, baseUrl?, apiKey?, requestTimeoutMs?, firstResponseTimeoutMs?, streamIdleTimeoutMs? }`。对象提供 `baseUrl` 与 `apiKey`（必须成对出现）时构成独立直连 target，可跨 provider（例如 hub 主模型 + 直连 fallback）；不提供时沿用主配置 provider，只覆盖模型名/超时。未配置时等价于 `--fallback-models` 未给出。
 
-请求重试策略：429 最多 6 次尝试（优先 `Retry-After`，支持最长 10 分钟冷却窗口——例如 `Retry-After: 298` 会完整睡到 298s 后再重试，避免提前在冷却期内空撞重试；无 `Retry-After` 时按 2s→4s→8s→16s→30s 退避约 60s，以跨过分钟级窗口；长睡期间用户取消/eval 超时仍可立即中断）；408、5xx、连接失败、超时与尚未输出任何内容的断流最多 3 次尝试（250ms→500ms 退避）；400/401/403/404 与协议错误立即失败。流式响应一旦已经输出文本或 tool call 增量，后续中断会显式失败且不再重试或 fallback，避免重复输出与重复工具副作用。
+请求重试策略：429 最多 6 次尝试（优先 `Retry-After`，支持最长 10 分钟冷却窗口——例如 `Retry-After: 298` 会完整睡到 298s 后再重试，避免提前在冷却期内空撞重试；无 `Retry-After` 时按 2s→4s→8s→16s→30s 退避约 60s，以跨过分钟级窗口；长睡期间用户取消/eval 超时仍可立即中断）；5xx 最多 3 次尝试（500ms→1s 退避，共 1.5s 窗口，扛短暂网关 500 波峰）；408、连接失败、超时与尚未输出任何内容的断流最多 3 次尝试（250ms→500ms 退避）；400/401/403/404 与协议错误立即失败。流式响应一旦已经输出文本或 tool call 增量，后续中断会显式失败且不再重试或 fallback，避免重复输出与重复工具副作用。
 
 ## Hooks
 
