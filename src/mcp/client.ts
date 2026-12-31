@@ -24,6 +24,7 @@ import type {
   JsonRpcId,
 } from "./types.js";
 import type { McpStreamHandle, McpTransport } from "./stdio.js";
+import type { McpSubscriptionStore } from "./subscription-store.js";
 import {
   MCP_ERROR_UNSUPPORTED_VERSION,
   MCP_MRTR_METHODS,
@@ -93,6 +94,10 @@ export interface McpClientOptions {
   discoveryTimeoutMs?: number;
   /** Timeout waiting for a `subscriptions/listen` acknowledgment (default 5000ms). */
   subscriptionAckTimeoutMs?: number;
+  /** Optional cross-process persistence store for desired resource subscriptions. */
+  subscriptionStore?: McpSubscriptionStore;
+  /** Server key inside `subscriptionStore` (used when subscriptionStore is provided). */
+  subscriptionServerKey?: string;
 }
 
 /** initialize or discover returned a protocol version this client cannot speak. */
@@ -132,6 +137,9 @@ export class McpClient {
   private reconnectPromise: Promise<void> | undefined;
   private sessionGeneration = 0;
   private readonly resourceSubscriptions = new Set<string>();
+  private readonly subscriptionStore: McpSubscriptionStore | undefined;
+  private readonly subscriptionServerKey: string | undefined;
+  private storeLoaded = false;
   private readonly listChangedInterest = {
     toolsListChanged: false,
     promptsListChanged: false,
@@ -166,6 +174,8 @@ export class McpClient {
     this.discoveryTimeoutMs = options.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS;
     this.subscriptionAckTimeoutMs =
       options.subscriptionAckTimeoutMs ?? DEFAULT_SUBSCRIPTION_ACK_TIMEOUT_MS;
+    this.subscriptionStore = options.subscriptionStore;
+    this.subscriptionServerKey = options.subscriptionServerKey;
     this.roots = options.roots?.map((root) => ({ ...root }));
     this.clientCapabilities = this.roots !== undefined ? { roots: {} } : {};
     this.transport.setNotificationHandler?.((notification) => {
@@ -437,6 +447,11 @@ export class McpClient {
     return contents;
   }
 
+  /** Desired resource URIs currently tracked by the client (sorted copy). */
+  get desiredResourceSubscriptions(): readonly string[] {
+    return [...this.resourceSubscriptions].sort();
+  }
+
   async subscribeResource(uri: string, options?: McpRequestOptions): Promise<void> {
     if (this.era === "modern") {
       await this.enqueueListenUpdate(async () => {
@@ -444,11 +459,13 @@ export class McpClient {
         nextUris.add(uri);
         await this.applyModernListenFilter(this.buildListenFilter(nextUris));
         this.resourceSubscriptions.add(uri);
+        await this.persistSubscriptions();
       });
       return;
     }
     await this.request("resources/subscribe", { uri }, options);
     this.resourceSubscriptions.add(uri);
+    await this.persistSubscriptions();
   }
 
   async unsubscribeResource(uri: string, options?: McpRequestOptions): Promise<void> {
@@ -458,11 +475,34 @@ export class McpClient {
         nextUris.delete(uri);
         await this.applyModernListenFilter(this.buildListenFilter(nextUris));
         this.resourceSubscriptions.delete(uri);
+        await this.persistSubscriptions();
       });
       return;
     }
     await this.request("resources/unsubscribe", { uri }, options);
     this.resourceSubscriptions.delete(uri);
+    await this.persistSubscriptions();
+  }
+
+  private async persistSubscriptions(): Promise<void> {
+    if (!this.subscriptionStore || this.subscriptionServerKey === undefined) return;
+    try {
+      await this.subscriptionStore.save(this.subscriptionServerKey, [...this.resourceSubscriptions]);
+    } catch {
+      // Persistence is best-effort: the server-side subscription already changed.
+    }
+  }
+
+  private async loadPersistedSubscriptionsOnce(): Promise<void> {
+    if (this.storeLoaded) return;
+    this.storeLoaded = true;
+    if (!this.subscriptionStore || this.subscriptionServerKey === undefined) return;
+    try {
+      const persisted = await this.subscriptionStore.load(this.subscriptionServerKey);
+      for (const uri of persisted) this.resourceSubscriptions.add(uri);
+    } catch {
+      // Corrupted or unreadable state must never block MCP connection.
+    }
   }
 
   /**
@@ -689,6 +729,7 @@ export class McpClient {
    * uses `resources/subscribe`. Failures keep URIs in the desired set.
    */
   private async restoreResourceSubscriptions(): Promise<void> {
+    await this.loadPersistedSubscriptionsOnce();
     if (this.resourceSubscriptions.size === 0) return;
     const resources = this._capabilities.resources;
     if (

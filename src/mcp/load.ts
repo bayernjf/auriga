@@ -14,6 +14,11 @@ import {
 } from "./adapter.js";
 import { assertMcpServerName, McpConfigError } from "./config.js";
 import { redactSecrets } from "./redact.js";
+import {
+  createFileMcpSubscriptionStore,
+  defaultMcpSubscriptionFile,
+  mcpSubscriptionServerKey,
+} from "./subscription-store.js";
 import type { McpRoot, McpServerInfo } from "./types.js";
 
 /** One stdio MCP server: the command is an executable, never a shell line. */
@@ -29,6 +34,10 @@ export interface McpStdioSpec {
   roots?: McpRoot[];
   /** Preferred MCP revision, e.g. "2026-07-28" for stateless with dual-era fallback. */
   protocolVersion?: string;
+  /** Persist resource subscriptions across process restarts (default: off for direct load, on via connectMcpServers). */
+  persistSubscriptions?: boolean;
+  /** Custom path to the subscription JSON store; setting it opts persistence in. */
+  subscriptionFile?: string;
 }
 
 /** One HTTP-based MCP server: Streamable HTTP (default) or legacy SSE. */
@@ -45,6 +54,10 @@ export interface McpHttpSpec {
   roots?: McpRoot[];
   /** Preferred MCP revision, e.g. "2026-07-28" for stateless with dual-era fallback. */
   protocolVersion?: string;
+  /** Persist resource subscriptions across process restarts (default: off for direct load, on via connectMcpServers). */
+  persistSubscriptions?: boolean;
+  /** Custom path to the subscription JSON store; setting it opts persistence in. */
+  subscriptionFile?: string;
 }
 
 export type McpServerSpec = McpStdioSpec | McpHttpSpec;
@@ -94,9 +107,19 @@ function makeTransport(spec: McpServerSpec): McpTransport {
 export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Promise<LoadedMcpServer> {
   assertMcpServerName(spec.name);
   const secrets = specSecrets(spec);
+  const wantStore =
+    spec.persistSubscriptions === true ||
+    (spec.persistSubscriptions !== false && spec.subscriptionFile !== undefined);
+  const subscriptionStore = wantStore
+    ? createFileMcpSubscriptionStore(spec.subscriptionFile ?? defaultMcpSubscriptionFile())
+    : undefined;
+  const subscriptionServerKey = wantStore ? mcpSubscriptionServerKey(spec) : undefined;
   const client = new McpClient(makeTransport(spec), {
     ...(spec.roots !== undefined ? { roots: spec.roots } : {}),
     ...(spec.protocolVersion !== undefined ? { preferredProtocolVersion: spec.protocolVersion } : {}),
+    ...(subscriptionStore !== undefined && subscriptionServerKey !== undefined
+      ? { subscriptionStore, subscriptionServerKey }
+      : {}),
   });
   try {
     const init = await client.connect();
@@ -172,10 +195,11 @@ export async function connectMcpServers(
   const clients: McpClient[] = [];
   for (const spec of specs) {
     try {
-      const effectiveSpec =
-        spec.roots === undefined && defaultRoots !== undefined
-          ? { ...spec, roots: [...defaultRoots] }
-          : spec;
+      const effectiveSpec: McpServerSpec = {
+        ...spec,
+        persistSubscriptions: spec.persistSubscriptions ?? true,
+        ...(spec.roots === undefined && defaultRoots !== undefined ? { roots: [...defaultRoots] } : {}),
+      };
       clients.push((await loadMcpServer(host, effectiveSpec)).client);
     } catch (err) {
       process.stderr.write(`[mcp] ${spec.name} failed to start: ${err instanceof Error ? err.message : String(err)}\n`);
