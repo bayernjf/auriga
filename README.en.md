@@ -252,6 +252,31 @@ the `hooks` check validates optional `~/.auriga/settings.json` hook config
 (warn, not fail, when malformed, matching non-fatal session behavior); with
 `--lsp-config`, the `lsp` check validates the file and reports each custom
 server as available or missing without printing args.
+
+MCP `2026-07-28` stateless protocol (opt-in): set `"protocolVersion": "2026-07-28"` on a
+server in `--mcp-config` (or pass `preferredProtocolVersion` to `McpClient`) to enable
+dual-era stateless support. The default preferred revision stays `2025-06-18`, and
+legacy HTTP+SSE stays on `2024-11-05`. Clients probe `server/discover` and fall back
+to legacy `initialize` on non-modern errors/timeouts per the version matrix, but never
+fall back on modern errors (`-32020` / `-32021`, or `-32022` without overlap). Modern
+requests stamp `_meta` protocol fields and HTTP `MCP-Protocol-Version` / `Mcp-Method` /
+`Mcp-Name` headers (Base64 sentinel encoding when needed), use no sessions or GET
+streams, cancel HTTP calls by closing their SSE stream, and reject `ping` locally.
+MRTR `input_required` (`tools/call`, `resources/read`, `prompts/get`) resolves inputs
+via `roots/list` or the configured request handler with verbatim `requestState`
+echoing and fresh request ids (up to 8 rounds). Subscriptions and `tools/list_changed`
+use `subscriptions/listen` with ack-before-replace filter swaps and backoff reconnect
+after unexpected drops (no hot-loop reconnect after server graceful close).
+
+MCP resource subscription persistence: CLI and ACP connections (via
+`connectMcpServers`) persist desired resource URIs by default to
+`~/.auriga/mcp-subscriptions.json` and restore them on connect and session reconnect
+(legacy `resources/subscribe` or modern `resourceSubscriptions` listen filters).
+Configure `"subscriptionFile"` to change the path or `"persistSubscriptions": false`
+to opt out; direct `loadMcpServer` calls remain opt-in. Store keys hash only
+non-secret connection fields (`env`/`headers` credentials never enter keys), and
+writes are serialized per file with fresh disk-merge and atomic temp+rename.
+
 Eval, improve and memory-AB
 children keep explicit opt-in; ACP and eval/improve children
 accept the same flags; eval reports record `settings.lsp`.
