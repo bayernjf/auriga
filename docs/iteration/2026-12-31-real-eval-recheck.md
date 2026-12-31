@@ -66,7 +66,7 @@ node dist/cli.js --eval .auriga/recheck-20261231/swallow-set --eval-repo . \
 ## 5. 下一步（AU-151）
 
 1. **等待 `agnes-flash` 退出限速与 500 抖动**（当前仍严格每 5 分钟放行 1 次，单次轻量探测返回 200 也会占用该窗口槽；跑 160 轮 `usage-gaps` 在该限速下需十几个小时，不现实）。
-2. **恢复后做 `usage-gaps` 候选默认提示 A/B**：基线侧用当前 `SYSTEM_PROMPT`，候选侧应用 `.auriga/candidate-system-prompt-20261231.patch`（或按 7.4 节文本重建）后 `npm run build`；两侧均用 `--backend sandbox --sandbox-loopback --eval-timeout 1200000 --eval-retries 1`（`--eval-retries 1` 只重试 `isRetryableError` 命中的 429/5xx/网络错误终止，避免上游 500 尾部崩溃污染能力判分，不掩盖 `completed`/`max_turns` 等真实结束）。先看 `usage-gaps` 是否由 FAIL 转 PASS 且不越界、不退化轮数/token，再决定是否更新默认 `SYSTEM_PROMPT` 与全量基线。
+2. **恢复后做 `usage-gaps` 候选默认提示 A/B（已备好免重编译一键脚本）**：直接运行 `node .auriga/au151-ab/prompt-ab.mjs real usage-gaps 1200000 1`。脚本两侧跑**同一个** `dist/cli.js`，只通过 `EvalRunOptions.extraArgv` 分别传 `--prompt-file` 指向基线变体与候选变体（与 `--improve` 同一机制，含 argv 断言与变体回读校验），参数为 sandbox + loopback + read isolation、`caseTimeoutMs=1200000`、`retries=1`、`runs=1`。**不改源码、不重建 `dist/`、不污染工作树**。先看 `usage-gaps` 是否由 FAIL 转 PASS 且不越界、不退化轮数/token，再决定是否更新默认 `SYSTEM_PROMPT` 与全量基线。
 3. 可选对照：若 model-hub 的 `deepseek-v4.1-flash`（StepFun 当前 402 `quota_exceeded`）或 Ark Plan（当前 400 `InvalidSubscription`）额度/订阅恢复，也可在非免费档上验证同一候选提示的跨模型泛化。
 
 ## 6. 产物与证据路径（均在 gitignored 的 `.auriga/`）
@@ -134,3 +134,15 @@ Keep context and edits focused: read only relevant sections, avoid repeatedly re
 ```
 
 - **未合并原因**：候选提示唯一针对性的未决用例是 `usage-gaps`，而当前 `agnes-flash` 限速 1 req/5min（160 轮最坏需约 13 小时）且伴随间歇 HTTP 500，无法做出可信的真实 A/B；未经真实 eval 验证不把默认提示改动推上 `dev`。主仓 `src/`、`tests/`、`dist/` 均未改动。
+
+## 8. 第三轮尝试（13:00～13:20 CST）与免重编译 A/B 工具落地
+
+1. **13:00 真实 A/B 尝试再次确认限速未解**：`usage-gaps` 基线首跑 `model_call` 仅用 1,803ms（再次撞上窗口空档），但紧接着第 2、3、4 次 `model_call` 分别耗时 **300,295ms / 300,500ms / 300,654ms**（每 5 分钟 1 次）。这种条件下 20 分钟单例超时必然在第 4 轮左右产生 timeout 假失败，因此在 05:18Z 左右干净停止 runner 与子进程、删除临时工作区，并校验 `git diff --quiet HEAD -- src/ tests/`、重建干净 `dist/` 后工作区完全干净（主仓 `git status` 无改动）。
+2. **国际站与双探测确认**：
+   - 直连国际站 `https://api.agnes-ai.com/v1/chat/completions` 两次（间隔 3s）均在 25s 报网络不可达 `No route to host`，不可用；
+   - 13:18 CST 左右对 China 站 `api.agnes-ai.cn` 间隔 2s 连发两个 `max_tokens:5` 请求，均 **HTTP 429 `rate_limit_exceeded`**，响应给出下一窗口时刻（如 `请于 13:20:33 后重试`）与 `retry-after` 约 122～124s——双 429 可作为“仍在限速”的确证；日后判断“已恢复”必须要求**间隔 2s 的两个请求都 HTTP 200 且在数秒内返回**（单次 200 不足为凭）。
+3. **落地免重编译 A/B 驱动脚本** `.auriga/au151-ab/prompt-ab.mjs`（本地 gitignored，无源码改动）：
+   - 复用仓库现成的 `runEvalSuite`（`src/cli/eval.ts` 导出）、`writePromptVariant`（`src/improvement/prompt-store.ts` 导出，`--improve` 同款）与 `EvalRunOptions.extraArgv` 机制；
+   - 两侧使用**同一个** `dist/cli.js`，仅靠 `--prompt-file` 加载各自变体 JSON（脚本内置 `loadPromptFile` 回读断言与 `evalChildArgv` 的 `--prompt-file` 位置断言，确认在 `--` 分隔符之前）；
+   - 离线 `plumbing` 模式已实测通过：用 `--mock` 跑双提示臂微型 JSON 用例，两臂均 `PASS`（`passRate=1`，4 turns，`reason=completed`），报告分别写入 `.auriga/au151-ab/results/plumbing-1798694360808-baseline.json` 与 `plumbing-1798694360808-candidate.json`，`settings.promptVariant` 分别指向各自的变体文件，互不串扰。
+   - 真实执行命令（端点双探测确认非限速后）：`node .auriga/au151-ab/prompt-ab.mjs real usage-gaps 1200000 1`。结果写入 `.auriga/au151-ab/results/real-usage-gaps-*-{baseline,candidate}.json` 与汇总 `.auriga/au151-ab/results/last-real-compare.json`。
