@@ -161,8 +161,11 @@ streamIdleTimeoutMs? }`; providing paired `baseUrl`/`apiKey` creates an
 independent direct fallback target that can cross providers. Transient failures
 (408, 429, 5xx, connection errors, timeouts, streams interrupted before any
 output) switch models; 400/401/403/404 and caller aborts fail fast. Retries are
-bounded (429 gets six attempts with 2s/4s/8s/16s/30s backoff, about 60s total
-without Retry-After; other transient errors get three attempts), and session
+bounded (429 gets six attempts; `Retry-After` is honored up to a 10-minute ceiling
+(so multi-minute quotas like `Retry-After: 298` sleep the full cooldown instead of
+retrying early inside the cooling window, still abortable by caller signal), or
+2s/4s/8s/16s/30s backoff (~60s total) without Retry-After; other transient errors
+get three attempts), and session
 logs record `model_switch` events with reason and
 failed-attempt usage plus the final `model` on `model_call` and `usage` events.
 A stream that drops after partial output or ends without `finish_reason`/`[DONE]`
