@@ -36,9 +36,10 @@ export function updatePlanTool(controller: PlanController): Tool {
       required: ["plan"],
     },
     dangerLevel: 0,
+    requiresPlanMode: true,
     async execute(input, ctx: ToolContext): Promise<ToolResult> {
       if (ctx.planMode !== true) {
-        return { ok: false, output: "", truncated: false, error: "update_plan is only available in plan mode" };
+        return { ok: false, output: "", truncated: false, error: "update_plan is only available in plan mode (plan mode is off now; implement directly with file/shell tools instead of calling update_plan)" };
       }
       const value = input as { plan?: unknown };
       try {

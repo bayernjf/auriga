@@ -102,6 +102,11 @@ export interface Tool {
    * timeout and the executor must not impose one. Missing uses the executor
    * default.
    */
+  /**
+   * When true, the loop only offers this tool schema to the model while
+   * `getPlanMode()` is true; execution is still guarded by the tool itself.
+   */
+  requiresPlanMode?: boolean;
   timeoutMs?: number;
   execute(input: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
