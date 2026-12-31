@@ -11,7 +11,14 @@ import type {
 } from "./types.js";
 import { abortReasonText, mcpAbortError } from "./cancel.js";
 import { McpServerRequestTracker } from "./server-requests.js";
+import { McpRpcError } from "./modern.js";
 import type { McpRequestOptions } from "./types.js";
+
+/** Handle to a long-lived request stream such as `subscriptions/listen`. */
+export interface McpStreamHandle {
+  readonly requestId: JsonRpcId;
+  close(): Promise<void>;
+}
 
 /**
  * Transport abstraction over which an McpClient speaks JSON-RPC. stdio is the
@@ -34,6 +41,12 @@ export interface McpTransport {
   openNotificationStream?(): void;
   /** Handle server-initiated JSON-RPC requests (messages with both id and method). */
   setRequestHandler?(handler: McpServerRequestHandler): void;
+  /** Set when the transport can carry stateless 2026-07-28 requests; value drives probe fallback rules. */
+  readonly modernProbeStyle?: "stdio" | "http";
+  /** Switch Streamable HTTP between session-era and stateless wire rules. */
+  setModernMode?(modern: boolean): void;
+  /** Open a long-lived notification stream (modern `subscriptions/listen`). */
+  openRequestStream?(method: string, params?: unknown, onClose?: (error?: Error) => void): Promise<McpStreamHandle>;
 }
 
 /** Default per-request timeout, kept in line with the HTTP and SSE transports. */
@@ -47,7 +60,9 @@ export interface StdioMcpOptions {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /** Present for `openRequestStream` requests, which end on a response or cancel. */
+  onStreamClose: ((error?: Error) => void) | undefined;
 }
 
 /**
@@ -59,6 +74,7 @@ interface Pending {
  * one that dies mid-call would leave the agent loop waiting forever.
  */
 export class StdioMcpTransport implements McpTransport {
+  readonly modernProbeStyle = "stdio" as const;
   private command: string;
   private args: string[];
   private env: Record<string, string> | undefined;
@@ -185,6 +201,7 @@ export class StdioMcpTransport implements McpTransport {
           reject(err);
         },
         timer,
+        onStreamClose: undefined,
       });
       if (signal?.aborted) {
         this.pending.delete(id);
@@ -302,6 +319,10 @@ export class StdioMcpTransport implements McpTransport {
     const entry = this.pending.get(id);
     if (!entry) return;
     this.pending.delete(id);
+    if (entry.onStreamClose) {
+      entry.onStreamClose(err);
+      return;
+    }
     entry.reject(err);
   }
 
@@ -310,9 +331,64 @@ export class StdioMcpTransport implements McpTransport {
     const entries = [...this.pending.values()];
     this.pending.clear();
     for (const entry of entries) {
-      clearTimeout(entry.timer);
+      if (entry.timer !== undefined) clearTimeout(entry.timer);
       entry.reject(err);
+      entry.onStreamClose?.(err);
     }
+  }
+
+  /**
+   * Open a stateless `subscriptions/listen` stream over stdio: all messages
+   * share the single process channel, notifications flow to the notification
+   * handler, and the request has no ordinary per-request timeout because the
+   * stream stays open until cancelled or gracefully closed by the server.
+   */
+  openRequestStream(
+    method: string,
+    params?: unknown,
+    onClose?: (error?: Error) => void,
+  ): Promise<McpStreamHandle> {
+    if (this.closed) return Promise.reject(new Error("MCP stdio transport closed"));
+    if (this.failure) return Promise.reject(this.failure);
+    const child = this.child;
+    if (!child) return Promise.reject(new Error("transport not started"));
+    const id: JsonRpcId = this.nextId++;
+    const req: McpRequest = {
+      jsonrpc: "2.0",
+      id,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    };
+    return new Promise((resolve, reject) => {
+      const entry: Pending = {
+        resolve: () => {},
+        reject: () => {},
+        timer: undefined,
+        onStreamClose: onClose,
+      };
+      this.pending.set(id, entry);
+      let handleClosed = false;
+      try {
+        child.stdin.write(`${JSON.stringify(req)}\n`, (err?: Error | null) => {
+          if (err) this.rejectPending(id, new Error(`MCP stdio transport write failed: ${err.message}`));
+        });
+      } catch (err) {
+        this.rejectPending(id, err instanceof Error ? err : new Error(String(err)));
+        reject(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      resolve({
+        requestId: id,
+        close: async () => {
+          if (handleClosed) return;
+          handleClosed = true;
+          if (!this.pending.delete(id)) return;
+          // On stdio, cancelling a subscription sends notifications/cancelled
+          // referencing the subscriptions/listen request id (spec Cancellation).
+          this.sendCancelled(id, "subscription closed");
+        },
+      });
+    });
   }
 
   private onData(chunk: string): void {
@@ -356,8 +432,16 @@ export class StdioMcpTransport implements McpTransport {
       const entry = this.pending.get(msg.id);
       if (!entry) return;
       this.pending.delete(msg.id);
-      if (msg.error) {
-        entry.reject(new Error(msg.error.message));
+      if (entry.onStreamClose) {
+        // A response on a subscriptions/listen request is its terminal
+        // graceful closure (or a JSON-RPC error ending the stream).
+        entry.onStreamClose(
+          msg.error
+            ? new McpRpcError(msg.error.code, msg.error.message, msg.error.data)
+            : undefined,
+        );
+      } else if (msg.error) {
+        entry.reject(new McpRpcError(msg.error.code, msg.error.message, msg.error.data));
       } else {
         entry.resolve(msg.result);
       }

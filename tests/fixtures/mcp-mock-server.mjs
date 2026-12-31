@@ -66,6 +66,293 @@ let pendingRootsToolCall = null;
 let serverRequestResponses = 0;
 const cancelledRequests = [];
 
+
+// --- Modern stateless mock (opt-in via MCP_MOCK_MODERN=1; legacy default untouched) ---
+const MODERN_MOCK = process.env.MCP_MOCK_MODERN === "1";
+const MODERN_VERSION = "2026-07-28";
+const modernListens = new Map();
+let modernSawInitialize = false;
+let modernInitializeCount = 0;
+const modernRequestLog = [];
+let firstMrtrRequestId = null;
+
+function modernSupportedVersions() {
+  const raw = process.env.MCP_MOCK_MODERN_SUPPORTED_VERSIONS;
+  return raw ? raw.split(",").map((v) => v.trim()).filter(Boolean) : [MODERN_VERSION];
+}
+
+function modernCapabilities() {
+  const subCap = process.env.MCP_MOCK_MODERN_SUBSCRIBE_CAP !== "0";
+  return {
+    tools: { listChanged: true },
+    resources: { ...(subCap ? { subscribe: true } : {}), listChanged: true },
+    prompts: {},
+    completions: {},
+  };
+}
+
+function modernMetaValid(params) {
+  const m = params && typeof params === "object" ? params._meta : undefined;
+  if (!m || typeof m !== "object") return false;
+  if (typeof m["io.modelcontextprotocol/protocolVersion"] !== "string") return false;
+  if (!m["io.modelcontextprotocol/clientCapabilities"] || typeof m["io.modelcontextprotocol/clientCapabilities"] !== "object") {
+    return false;
+  }
+  return true;
+}
+
+function activeModernListenIds() {
+  return [...modernListens.keys()];
+}
+
+function handleModernMessage(msg) {
+  if (msg.method === "initialize" && process.env.MCP_MOCK_MODERN_DUAL === "1") {
+    modernSawInitialize = true;
+    modernInitializeCount += 1;
+    return false; // fall through to legacy initialize
+  }
+  if (!modernMetaValid(msg.params)) {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      error: { code: -32602, message: "missing required modern _meta fields" },
+    });
+    return true;
+  }
+  const meta = msg.params._meta;
+  modernRequestLog.push({
+    method: msg.method,
+    version: meta["io.modelcontextprotocol/protocolVersion"],
+    requestId: msg.id,
+  });
+
+  switch (msg.method) {
+    case "server/discover": {
+      const requested = meta["io.modelcontextprotocol/protocolVersion"];
+      const supported = modernSupportedVersions();
+      const rejected = (process.env.MCP_MOCK_MODERN_REJECT_VERSIONS ?? "")
+        .split(",").map((v) => v.trim()).filter(Boolean);
+      if (rejected.includes(requested)) {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: {
+            code: -32022,
+            message: "Unsupported protocol version",
+            data: { supported, requested },
+          },
+        });
+        return true;
+      }
+      if (process.env.MCP_MOCK_MODERN_MALFORMED_DISCOVER === "1") {
+        send({ jsonrpc: "2.0", id: msg.id, result: { resultType: "complete" } });
+        return true;
+      }
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          resultType: "complete",
+          supportedVersions: supported,
+          capabilities: modernCapabilities(),
+          _meta: { "io.modelcontextprotocol/serverInfo": { name: "modern-mock", version: "1.2.3" } },
+          instructions: "modern mock instructions",
+          ttlMs: 60000,
+          cacheScope: "private",
+        },
+      });
+      return true;
+    }
+    case "initialize": {
+      modernSawInitialize = true;
+      modernInitializeCount += 1;
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: {
+          code: -32601,
+          message: `initialize not supported; supported versions: ${modernSupportedVersions().join(", ")}`,
+        },
+      });
+      return true;
+    }
+    case "tools/list":
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { resultType: "complete", tools, ttlMs: 5000, cacheScope: "public" },
+      });
+      return true;
+    case "tools/call": {
+      const params = msg.params ?? {};
+      const args = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
+      const replyText = (text) => send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { resultType: "complete", content: [{ type: "text", text }] },
+      });
+      if (params.name === "mock_state") {
+        replyText(JSON.stringify({
+          sawInitialize: modernSawInitialize,
+          initializeCount: modernInitializeCount,
+          metaRequestCount: modernRequestLog.length,
+          nonMetaRequestCount: 0,
+          cancelledRequestIds: cancelledRequests.map((c) => c.requestId),
+          activeListens: [...modernListens.entries()].map(([id, v]) => ({ id, filter: v.filter })),
+          lastProtocolVersion: modernRequestLog.at(-1)?.version,
+          requestVersions: modernRequestLog.map((r) => r.version),
+        }));
+        return true;
+      }
+      if (params.name === "mock_fail_listen") {
+        const target = activeModernListenIds()[0];
+        if (target !== undefined) {
+          modernListens.delete(target);
+          send({
+            jsonrpc: "2.0",
+            id: target,
+            error: { code: -32603, message: "mock listen stream failed" },
+          });
+        }
+        replyText("failed listen");
+        return true;
+      }
+      if (params.name === "mock_close_listen_graceful") {
+        const target = activeModernListenIds()[0];
+        if (target !== undefined) {
+          modernListens.delete(target);
+          send({
+            jsonrpc: "2.0",
+            id: target,
+            result: {
+              resultType: "complete",
+              _meta: { "io.modelcontextprotocol/subscriptionId": target },
+            },
+          });
+        }
+        replyText("closed listen");
+        return true;
+      }
+      if (args.mrtrRoots === true) {
+        if (firstMrtrRequestId === null) firstMrtrRequestId = msg.id;
+        if (!params.inputResponses) {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              resultType: "input_required",
+              inputRequests: { roots_req: { method: "roots/list", params: {} } },
+              requestState: "opaque-state-keep-verbatim",
+            },
+          });
+          return true;
+        }
+        if (params.requestState !== "opaque-state-keep-verbatim") {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            error: { code: -32602, message: "requestState not echoed verbatim" },
+          });
+          return true;
+        }
+        const roots = params.inputResponses?.roots_req?.roots ?? [];
+        replyText(JSON.stringify({
+          roots,
+          newRequestId: msg.id !== firstMrtrRequestId,
+          stateEchoed: true,
+        }));
+        return true;
+      }
+      if (args.mrtrBadMethod === true) {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            resultType: "input_required",
+            inputRequests: { bad_1: { method: "sampling/createMessage", params: {} } },
+          },
+        });
+        return true;
+      }
+      if (params.name === "echo" || params.name === "add") {
+        replyText(params.name === "echo" ? String(args.message ?? "") : String((args.a ?? 0) + (args.b ?? 0)));
+        return true;
+      }
+      replyText(`ok ${String(params.name)}`);
+      return true;
+    }
+    case "resources/list":
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { resultType: "complete", resources, ttlMs: 5000, cacheScope: "public" },
+      });
+      return true;
+    case "resources/read":
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { resultType: "complete", contents: [{ uri: String(msg.params?.uri ?? ""), text: "modern resource" }] },
+      });
+      return true;
+    case "resources/subscribe":
+    case "resources/unsubscribe":
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32601, message: "resources/subscribe removed in 2026-07-28" },
+      });
+      return true;
+    case "ping":
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "ping removed" } });
+      return true;
+    case "subscriptions/listen": {
+      const filter = (msg.params && msg.params.notifications) || {};
+      modernListens.set(msg.id, { filter });
+      if (process.env.MCP_MOCK_MODERN_LIST_ACK !== "0") {
+        const ackNotifications = {};
+        if (filter.toolsListChanged === true) ackNotifications.toolsListChanged = true;
+        if (Array.isArray(filter.resourceSubscriptions)) {
+          ackNotifications.resourceSubscriptions =
+            process.env.MCP_MOCK_MODERN_ACK_FILTER_SUBSET === "0" ? [] : filter.resourceSubscriptions;
+        }
+        send({
+          jsonrpc: "2.0",
+          method: "notifications/subscriptions/acknowledged",
+          params: {
+            _meta: { "io.modelcontextprotocol/subscriptionId": msg.id },
+            notifications: ackNotifications,
+          },
+        });
+      }
+      // Emit updates after ack so tests can verify live delivery and correlation.
+      setTimeout(() => {
+        if (!modernListens.has(msg.id)) return;
+        if (Array.isArray(filter.resourceSubscriptions)) {
+          for (const uri of filter.resourceSubscriptions) {
+            send({
+              jsonrpc: "2.0",
+              method: "notifications/resources/updated",
+              params: { _meta: { "io.modelcontextprotocol/subscriptionId": msg.id }, uri },
+            });
+          }
+        }
+        if (filter.toolsListChanged === true) {
+          send({
+            jsonrpc: "2.0",
+            method: "notifications/tools/list_changed",
+            params: { _meta: { "io.modelcontextprotocol/subscriptionId": msg.id } },
+          });
+        }
+      }, 20);
+      return true;
+    }
+    default:
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `method not found: ${msg.method}` } });
+      return true;
+  }
+}
+
 rl.on("line", (line) => {
   const text = line.trim();
   if (!text) return;
@@ -78,9 +365,14 @@ rl.on("line", (line) => {
   if (msg.id === undefined || msg.id === null) {
     if (msg.method === "notifications/cancelled") {
       cancelledRequests.push(msg.params ?? {});
+      if (MODERN_MOCK && msg.params && msg.params.requestId !== undefined) {
+        modernListens.delete(msg.params.requestId);
+      }
     }
     return; // notification
   }
+
+  if (MODERN_MOCK && handleModernMessage(msg)) return;
 
   if (msg.method === undefined && msg.id === SERVER_CANCEL_ID) {
     serverRequestResponses += 1;

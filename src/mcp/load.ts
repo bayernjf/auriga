@@ -27,6 +27,8 @@ export interface McpStdioSpec {
   timeoutMs?: number;
   /** Filesystem roots advertised to this server through MCP `roots/list`. */
   roots?: McpRoot[];
+  /** Preferred MCP revision, e.g. "2026-07-28" for stateless with dual-era fallback. */
+  protocolVersion?: string;
 }
 
 /** One HTTP-based MCP server: Streamable HTTP (default) or legacy SSE. */
@@ -41,6 +43,8 @@ export interface McpHttpSpec {
   timeoutMs?: number;
   /** Filesystem roots advertised to this server through MCP `roots/list`. */
   roots?: McpRoot[];
+  /** Preferred MCP revision, e.g. "2026-07-28" for stateless with dual-era fallback. */
+  protocolVersion?: string;
 }
 
 export type McpServerSpec = McpStdioSpec | McpHttpSpec;
@@ -90,10 +94,10 @@ function makeTransport(spec: McpServerSpec): McpTransport {
 export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Promise<LoadedMcpServer> {
   assertMcpServerName(spec.name);
   const secrets = specSecrets(spec);
-  const client = new McpClient(
-    makeTransport(spec),
-    spec.roots !== undefined ? { roots: spec.roots } : {},
-  );
+  const client = new McpClient(makeTransport(spec), {
+    ...(spec.roots !== undefined ? { roots: spec.roots } : {}),
+    ...(spec.protocolVersion !== undefined ? { preferredProtocolVersion: spec.protocolVersion } : {}),
+  });
   try {
     const init = await client.connect();
     const tools = await client.listTools();
@@ -124,6 +128,12 @@ export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Prom
         }
       })();
     });
+    if (client.isModernProtocol) {
+      // Modern servers only deliver change notifications through a
+      // subscriptions/listen filter; opt in to tools/list_changed on the
+      // client's shared listen stream (best effort, ack-checked subset).
+      await client.setListChangedSubscriptions({ toolsListChanged: true }).catch(() => {});
+    }
     // Resources and prompts are only surfaced when the server advertises the
     // matching capability, so an unsupported method never becomes a tool the
     // model could call into a protocol error.
