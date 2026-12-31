@@ -5,7 +5,9 @@ import {
   ModelFallbackError,
   ModelRequestError,
   ModelTimeoutError,
+  MAX_RETRY_AFTER_MS,
   classifyModelFailure,
+  retryAfterMsFromResponse,
 } from "../src/model/resilience.js";
 import type { ModelAdapter } from "../src/model/adapter.js";
 import type { Message, TokenUsage, Tool } from "../src/types.js";
@@ -427,5 +429,84 @@ describe("loop audit and side-effect safety (AU-90)", () => {
     expect(fetchCalls).toBe(3);
     expect(toolRuns).toBe(1);
     expect(log.events.filter((e) => e.type === "tool_intent")).toHaveLength(1);
+  });
+});
+
+describe("Retry-After cooldown honoring (AU-155)", () => {
+  it("honors multi-minute Retry-After seconds up to the 10-minute ceiling", () => {
+    expect(retryAfterMsFromResponse(new Response("slow", { status: 429, headers: { "retry-after": "298" } }))).toBe(298_000);
+    expect(retryAfterMsFromResponse(new Response("slow", { status: 429, headers: { "retry-after": "3600" } }))).toBe(MAX_RETRY_AFTER_MS);
+    expect(MAX_RETRY_AFTER_MS).toBe(600_000);
+  });
+
+  it("honors HTTP-date Retry-After beyond one minute and ignores past dates", () => {
+    const future = new Date(Date.now() + 120_000).toUTCString();
+    const ms = retryAfterMsFromResponse(new Response("slow", { status: 429, headers: { "retry-after": future } }));
+    expect(ms).toBeDefined();
+    expect(ms!).toBeGreaterThanOrEqual(118_000);
+    expect(ms!).toBeLessThanOrEqual(120_000);
+    const past = new Date(Date.now() - 5_000).toUTCString();
+    expect(retryAfterMsFromResponse(new Response("slow", { status: 429, headers: { "retry-after": past } }))).toBeUndefined();
+  });
+
+  it("sleeps the full Retry-After instead of firing wasted 60s retries inside a 5-minute cooldown", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    let cooldownUntil: number | undefined;
+    const fetchImpl = (async () => {
+      const now = Date.now();
+      if (cooldownUntil === undefined) {
+        cooldownUntil = now + 298_000;
+        return new Response("rate limited", { status: 429, headers: { "retry-after": "298" } });
+      }
+      if (now < cooldownUntil) {
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "retry-after": String(Math.ceil((cooldownUntil - now) / 1000)) },
+        });
+      }
+      calls += 1;
+      return new Response(
+        JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    // Count every HTTP call including 429s.
+    let httpCalls = 0;
+    const wrappedFetch = (async (...args: Parameters<typeof fetch>) => {
+      httpCalls += 1;
+      return (fetchImpl as (...a: Parameters<typeof fetch>) => Promise<Response>)(...args);
+    }) as typeof fetch;
+
+    const adapter = new OpenAIAdapter(config, wrappedFetch);
+    const pending = adapter.generate(messages, tools);
+    // At 60s / 120s / 240s the OLD 60s-capped code would already have made extra 429 attempts.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(httpCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(httpCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(58_000); // t = 298s, cooldown over
+    const msg = await pending;
+    expect(msg.content).toBe("ok");
+    expect(calls).toBe(1);
+    expect(httpCalls).toBe(2);
+  });
+
+  it("still wakes immediately from a long Retry-After sleep on caller abort", async () => {
+    vi.useFakeTimers();
+    let httpCalls = 0;
+    const fetchImpl = (async () => {
+      httpCalls += 1;
+      return new Response("rate limited", { status: 429, headers: { "retry-after": "298" } });
+    }) as typeof fetch;
+    const controller = new AbortController();
+    const adapter = new OpenAIAdapter(config, fetchImpl);
+    const pending = adapter.generate(messages, tools, controller.signal);
+    const caught = failure(pending);
+    await vi.advanceTimersByTimeAsync(10_000);
+    controller.abort();
+    const err = await caught;
+    expect(httpCalls).toBe(1);
+    expect(err).not.toBeInstanceOf(ModelRequestError);
   });
 });

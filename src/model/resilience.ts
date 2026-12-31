@@ -104,15 +104,27 @@ export function failureReason(error: unknown): string {
   return String(error);
 }
 
+/**
+ * Upper bound on a server-supplied `Retry-After` cooldown (10 minutes).
+ * Free-tier / shared-quota endpoints can use multi-minute windows: Agnes's
+ * 5-minute quota window replies `Retry-After: ~298`. Clamping that to 60s fired
+ * retries while the slot was still cooling down, burning all six 429 attempts
+ * across five 60s sleeps (~300s of model_call time) and failing the call before
+ * reaching a fresh window. Honoring the header up to 10 minutes lands the very
+ * next retry in an allowed window; `sleepMs` still aborts immediately on the
+ * caller signal (user cancel / eval case timeout).
+ */
+export const MAX_RETRY_AFTER_MS = 600_000;
+
 function retryAfterFromHeaders(headers: Headers | undefined): number | undefined {
   const raw = headers?.get("retry-after");
   if (!raw) return undefined;
   const seconds = Number(raw);
-  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 60_000);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
   const date = Date.parse(raw);
   if (Number.isFinite(date)) {
     const delta = date - Date.now();
-    if (delta > 0) return Math.min(delta, 60_000);
+    if (delta > 0) return Math.min(delta, MAX_RETRY_AFTER_MS);
   }
   return undefined;
 }
