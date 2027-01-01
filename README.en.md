@@ -53,7 +53,16 @@ long-term goal of an auditable self-improvement loop.
   Agnes remains rate-limited to one request per 5 minutes with intermittent
   500s. The 2026-12-30 4/6 PASS run remains the latest full baseline; `--eval`
   children still default to `--no-repo-map --no-lsp`. See
-  `docs/iteration/2026-12-31-real-eval-recheck.md`.
+  `docs/iteration/2026-12-31-real-eval-recheck.md`. On 2027-01-01 (00:05–00:35
+  CST), the watchdog confirmed a healthy endpoint with two probes and
+  automatically ran the `usage-gaps` prompt A/B: baseline failed after 126
+  turns / 589,507ms / 11,564,311 tokens because it edited the out-of-scope
+  `docs/iteration/2026-12-07-usage-gaps.md`; candidate timed out at 20 minutes
+  (113 successful `model_call`s in the raw log, two ~300s calls at the tail
+  hit the rate limit again, all edits stayed within `allowPaths`, but work was
+  unfinished; the report's `turns=0` is timeout bookkeeping). Neither arm
+  passed, the candidate prompt remains unmerged, and AU-151 stays open. See
+  `docs/iteration/2027-01-01-au151-ab-real-result.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is

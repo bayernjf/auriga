@@ -146,3 +146,7 @@ Keep context and edits focused: read only relevant sections, avoid repeatedly re
    - 两侧使用**同一个** `dist/cli.js`，仅靠 `--prompt-file` 加载各自变体 JSON（脚本内置 `loadPromptFile` 回读断言与 `evalChildArgv` 的 `--prompt-file` 位置断言，确认在 `--` 分隔符之前）；
    - 离线 `plumbing` 模式已实测通过：用 `--mock` 跑双提示臂微型 JSON 用例，两臂均 `PASS`（`passRate=1`，4 turns，`reason=completed`），报告分别写入 `.auriga/au151-ab/results/plumbing-1798694360808-baseline.json` 与 `plumbing-1798694360808-candidate.json`，`settings.promptVariant` 分别指向各自的变体文件，互不串扰。
    - 真实执行命令（端点双探测确认非限速后）：`node .auriga/au151-ab/prompt-ab.mjs real usage-gaps 1200000 1`。结果写入 `.auriga/au151-ab/results/real-usage-gaps-*-{baseline,candidate}.json` 与汇总 `.auriga/au151-ab/results/last-real-compare.json`。
+
+## 9. 后续（2027-01-01）
+
+守夜于 2027-01-01 00:04:51 双探针确认端点健康后自动启动 A/B，00:35:17 结束。baseline 126 turns 但越界修改 `docs/iteration/2026-12-07-usage-gaps.md` 判 FAIL；candidate 20 分钟 timeout（原始日志 113 次成功 `model_call`，尾部再次落入约 300s 限速等待，编辑均在 `allowPaths` 内但未收尾）。两臂均未 PASS，候选默认提示未合并，AU-151 仍 `open`；详见 `docs/iteration/2027-01-01-au151-ab-real-result.md`。
