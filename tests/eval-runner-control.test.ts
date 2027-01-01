@@ -28,6 +28,14 @@ describe("isRetryableError", () => {
   it("retries infrastructure-looking failures only", () => {
     expect(isRetryableError({ reason: "error", turns: 3, lastOutput: "fetch failed" })).toBe(true);
     expect(isRetryableError({ reason: "error", turns: 3, lastOutput: "model request failed: 503" })).toBe(true);
+    expect(isRetryableError({ reason: "error", turns: 3, lastOutput: "model request failed: 429 rate limited" })).toBe(true);
+    expect(
+      isRetryableError({
+        reason: "error",
+        turns: 3,
+        lastOutput: "model request failed: 429 今日文本额度已用完，当前处于限速模式：每 5 分钟可请求 1 次",
+      }),
+    ).toBe(false);
     expect(isRetryableError({ reason: "error", turns: 3, lastOutput: "tool not allowed: foo" })).toBe(false);
     expect(isRetryableError({ reason: "max_turns", turns: 50, lastOutput: "fetch failed" })).toBe(false);
     expect(isRetryableError(completed)).toBe(false);

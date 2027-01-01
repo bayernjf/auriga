@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { LogEvent } from "../log/events.js";
 import type { Termination, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
+import { isDailyQuotaExhaustedMessage } from "../model/resilience.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
 import { readVerdict, type TrustedEvalDeps } from "./types.js";
 import { materializeWorkspaceDirs } from "./workspace.js";
@@ -192,7 +193,9 @@ const RETRYABLE_ERROR =
  * that would just buy the same answer twice.
  */
 export function isRetryableError(term: Termination): boolean {
-  return term.reason === "error" && RETRYABLE_ERROR.test(term.lastOutput);
+  if (term.reason !== "error") return false;
+  if (isDailyQuotaExhaustedMessage(term.lastOutput)) return false;
+  return RETRYABLE_ERROR.test(term.lastOutput);
 }
 
 /** Race one run against the case timeout; `timedOut` means no run result. */

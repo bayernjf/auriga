@@ -8,6 +8,7 @@
 
 export type ModelFailureKind =
   | "rate_limit"
+  | "quota_exhausted"
   | "server"
   | "request_timeout_http"
   | "timeout"
@@ -165,6 +166,21 @@ function classifyStatus(status: number): ModelFailureKind {
   return "deterministic";
 }
 
+/**
+ * 429 envelopes that mean the day's quota is gone rather than a short burst
+ * window. Agnes China free tier says "今日文本额度已用完…每 5 分钟可请求 1 次"
+ * with Retry-After ~298s; sleeping through every turn would turn a clear
+ * quota error into a multi-minute hang or an eval timeout. Keep transient 429
+ * (including 5-minute cooldowns) retryable, but fail this class fast and let
+ * fallback chains try another model. Other providers use insufficient_quota /
+ * daily quota wording.
+ */
+export function isDailyQuotaExhaustedMessage(message: string): boolean {
+  return /今日[^。\n]{0,20}额度[^。\n]{0,20}(?:用完|耗尽)|每日[^。\n]{0,20}额度[^。\n]{0,20}(?:用完|耗尽)|daily\s+(?:text\s+)?quota[^.\n]{0,40}(?:exhaust|used|reached)|insufficient_quota|quota[^.\n]{0,40}(?:exhausted|exceeded)/i.test(
+    message,
+  );
+}
+
 type ErrorLike = {
   name?: unknown;
   message?: unknown;
@@ -184,6 +200,7 @@ export function classifyModelFailure(error: unknown): ModelFailureInfo {
   let sawTimeout = false;
   let firstStatus: number | undefined;
   let retryAfterMs: number | undefined;
+  let quotaExhausted = false;
 
   for (let depth = 0; depth < 8 && current !== null && current !== undefined; depth++) {
     const item = current as ErrorLike;
@@ -196,6 +213,7 @@ export function classifyModelFailure(error: unknown): ModelFailureInfo {
     }
     if (current instanceof ModelRequestError) {
       if (current.status !== 200) firstStatus ??= current.status;
+      if (current.status === 429 && isDailyQuotaExhaustedMessage(current.message)) quotaExhausted = true;
       retryAfterMs ??= current.retryAfterMs;
     } else if (typeof item.status === "number" && item.status > 0) {
       firstStatus ??= item.status;
@@ -222,6 +240,7 @@ export function classifyModelFailure(error: unknown): ModelFailureInfo {
 
   let kind: ModelFailureKind;
   if (streamInterrupted) kind = "stream_interrupted";
+  else if (quotaExhausted) kind = "quota_exhausted";
   else if (firstStatus !== undefined) kind = classifyStatus(firstStatus);
   else if (sawTimeout) kind = "timeout";
   else if (sawConnection) kind = "connection";
@@ -237,6 +256,7 @@ export function classifyModelFailure(error: unknown): ModelFailureInfo {
     (kind === "stream_interrupted" && streamPartial === false);
   const fallbackEligible =
     kind === "rate_limit" ||
+    kind === "quota_exhausted" ||
     kind === "server" ||
     kind === "request_timeout_http" ||
     kind === "timeout" ||
@@ -270,13 +290,17 @@ export function retryDelayMs(error: unknown, attempt: number): number {
 }
 
 /**
- * Total attempts (first try included). 429 gets six attempts: without
- * Retry-After the backoff is 2s+4s+8s+16s+30s = 60s, enough to cross the
- * observed free-tier one-minute window. 5xx keeps three attempts but widens
- * sleeps from 250ms/500ms (0.75s total) to 500ms/1s (1.5s total) to ride out
- * brief upstream gateway 500 waves without delaying fallback/failure reporting
- * beyond ~1.5s. Other transient failures keep three attempts and 250ms/500ms.
+ * Total attempts (first try included). Daily-quota 429s fail on the first try
+ * (fallback chains may still switch models); transient 429 gets six attempts.
+ * Without Retry-After the backoff is 2s+4s+8s+16s+30s = 60s, enough to cross
+ * the observed free-tier one-minute window. 5xx keeps three attempts but
+ * widens sleeps from 250ms/500ms (0.75s total) to 500ms/1s (1.5s total) to ride
+ * out brief upstream gateway 500 waves without delaying fallback/failure
+ * reporting beyond ~1.5s. Other transient failures keep three attempts and
+ * 250ms/500ms.
  */
 export function maxAttemptsFor(error: unknown): number {
-  return classifyModelFailure(error).kind === "rate_limit" ? 6 : 3;
+  const kind = classifyModelFailure(error).kind;
+  if (kind === "quota_exhausted") return 1;
+  return kind === "rate_limit" ? 6 : 3;
 }
