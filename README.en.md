@@ -61,8 +61,18 @@ long-term goal of an auditable self-improvement loop.
   (113 successful `model_call`s in the raw log, two ~300s calls at the tail
   hit the rate limit again, all edits stayed within `allowPaths`, but work was
   unfinished; the report's `turns=0` is timeout bookkeeping). Neither arm
-  passed, the candidate prompt remains unmerged, and AU-151 stays open. See
-  `docs/iteration/2027-01-01-au151-ab-real-result.md`.
+  passed, so the candidate prompt remained unmerged. On 2027-01-02 (00:00 CST,
+  after the daily quota reset) a candidate-only rerun with a 30-minute cap
+  completed normally at 116 turns / 478,484ms / 8,717,888 tokens with all
+  edits inside `allowPaths`, but the hidden `tests/kit-adapter.test.ts` failed
+  14/15: its failure row set `degraded: true` while the goal requires
+  `degraded stays false`. The candidate default prompt is therefore rejected
+  and AU-151 is closed as done. AU-160 adds daily-quota 429 fast failure
+  (`quota_exhausted`: non-retryable, fallback-eligible, maxAttempts 1) while
+  keeping ordinary 429 retries and `Retry-After` behavior unchanged. See
+  `docs/iteration/2027-01-01-au151-ab-real-result.md`,
+  `docs/iteration/2027-01-02-au151-candidate-only.md` and
+  `docs/iteration/2027-01-02-au-160-daily-quota-fast-fail.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is

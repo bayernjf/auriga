@@ -87,6 +87,35 @@ describe("classifyModelFailure (AU-90)", () => {
     const empty = classifyModelFailure(new StreamInterruptedError("cut", false));
     expect(empty).toMatchObject({ kind: "stream_interrupted", retryable: true, fallbackEligible: true });
   });
+
+  it("classifies daily quota exhausted 429 as non-retryable but fallback-eligible (AU-160)", () => {
+    const agnes = new ModelRequestError(
+      429,
+      JSON.stringify({
+        error: {
+          message: "今日文本额度已用完，当前处于限速模式：每 5 分钟可请求 1 次，请于 01:03:06 后重试。",
+          type: "rate_limit_exceeded",
+          code: "rate_limit_exceeded",
+        },
+      }),
+      { retryAfterMs: 298_000 },
+    );
+    expect(classifyModelFailure(agnes)).toMatchObject({
+      kind: "quota_exhausted",
+      status: 429,
+      retryable: false,
+      fallbackEligible: true,
+    });
+    expect(maxAttemptsFor(agnes)).toBe(1);
+    expect(classifyModelFailure(new ModelRequestError(429, "insufficient_quota"))).toMatchObject({
+      kind: "quota_exhausted",
+      retryable: false,
+    });
+    expect(classifyModelFailure(new ModelRequestError(429, "rate limited briefly"))).toMatchObject({
+      kind: "rate_limit",
+      retryable: true,
+    });
+  });
 });
 
 describe("OpenAIAdapter streaming resilience", () => {
@@ -281,6 +310,19 @@ describe("FallbackModelAdapter (AU-90)", () => {
     expect(error).not.toBeInstanceOf(ModelFallbackError);
     expect(backup.calls).toBe(0);
     expect(adapter.drainAuditEvents()).toEqual([]);
+  });
+
+  it("falls back on daily quota exhausted 429 (AU-160)", async () => {
+    const primary = new StubAdapter("primary", {
+      fail: () => new ModelRequestError(429, "今日文本额度已用完，当前处于限速模式：每 5 分钟可请求 1 次"),
+    });
+    const backup = new StubAdapter("backup", { content: "from-backup" });
+    const adapter = fallbackOf(primary, backup);
+    const msg = await adapter.generate(messages, tools);
+    expect(msg.content).toBe("from-backup");
+    expect(primary.calls).toBe(1);
+    expect(backup.calls).toBe(1);
+    expect(adapter.drainAuditEvents()).toHaveLength(1);
   });
 
   it("does not fall back on caller aborts", async () => {
@@ -509,6 +551,34 @@ describe("Retry-After cooldown honoring (AU-155)", () => {
     const err = await caught;
     expect(httpCalls).toBe(1);
     expect(err).not.toBeInstanceOf(ModelRequestError);
+  });
+});
+
+describe("Daily quota exhausted fast fail (AU-160)", () => {
+  it("does not retry a daily-quota 429 despite a long Retry-After", async () => {
+    let httpCalls = 0;
+    const body = JSON.stringify({
+      error: {
+        message: "今日文本额度已用完，当前处于限速模式：每 5 分钟可请求 1 次，请于 01:03:06 后重试。",
+        type: "rate_limit_exceeded",
+        code: "rate_limit_exceeded",
+      },
+    });
+    const fetchImpl = (async () => {
+      httpCalls += 1;
+      return new Response(body, { status: 429, headers: { "retry-after": "298" } });
+    }) as typeof fetch;
+    const adapter = new OpenAIAdapter(config, fetchImpl);
+    const err = await failure(adapter.generate(messages, tools));
+    expect(httpCalls).toBe(1);
+    expect(err).toBeInstanceOf(ModelRequestError);
+    expect((err as ModelRequestError).status).toBe(429);
+    expect((err as ModelRequestError).retryAfterMs).toBe(298_000);
+    expect(classifyModelFailure(err)).toMatchObject({
+      kind: "quota_exhausted",
+      retryable: false,
+      fallbackEligible: true,
+    });
   });
 });
 

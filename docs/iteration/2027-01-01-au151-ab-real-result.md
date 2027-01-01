@@ -1,8 +1,9 @@
 # 2027-01-01 AU-151 `usage-gaps` 候选默认提示真实 A/B 结果
 
-> 状态：open（守夜已自动跑完 A/B；两臂均未 PASS，候选提示仍未合并）
-> 最后核对：2027-01-01
+> 状态：已由 2027-01-02 candidate-only 补跑关闭（AU-151 关闭为 `done`；候选提示不合并）
+> 最后核对：2027-01-02
 > 事实源：本文档 + `.auriga/au151-ab/`（本地 gitignored）守夜日志、汇总、报告与事件日志
+> 后续：2027-01-02 candidate-only 补跑有效完成但隐藏测试 14/15 失败（`degraded` 断言），见 `docs/iteration/2027-01-02-au151-candidate-only.md`
 
 ## 1. 结论
 
@@ -57,3 +58,7 @@
 
 - 文档改动：`git diff --check` 通过。
 - 代码基线：本轮未改源码/测试；验证门 `npm test` 在 HEAD `040a825` 为 **137 文件 / 1481 passed / 3 skipped（1484 项）** 全绿（文档更新时补充运行）。
+
+## 7. 2027-01-02 candidate-only 补跑（收口）
+
+2027-01-02 00:00 CST 日额度刷新后，双探针确认健康，单独补跑 candidate 臂 30 分钟超时上限：116 turns / 478,484ms / 8,717,888 tokens 正常 `completed`，全部编辑在 `allowPaths` 内，但隐藏测试 `tests/kit-adapter.test.ts` 14/15 失败——失败行为 `ModelKitAdapter.report()` 失败行设置 `degraded: true`，与目标明确要求 `degraded stays false` 冲突。候选提示因此被拒绝，不合并；AU-151 关闭为 `done`。详情见 `docs/iteration/2027-01-02-au151-candidate-only.md`。

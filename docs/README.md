@@ -140,7 +140,9 @@
 | [`iteration/2026-12-31-au-157.md`](iteration/2026-12-31-au-157.md) | AU-157 `usage-gaps` 离线日志取证与截断续跑修复（`e99da24`）：49 轮零修改 `completed` 实为 16.6k 字符规划文撞 `length` 被截断；loop 零工具截断改为 steering 续跑（上限 3 次） |
 | [`iteration/2026-12-31-au-158.md`](iteration/2026-12-31-au-158.md) | AU-158 `run_shell` 默认超时引导优化（`dbdb230`）：离线取证发现 PASS 轮 5 次 30s 超时全为 `npx vitest run` 全量测试，超时错误未提示 `timeoutMs` 参数；工具描述写明默认 30s/上限 600s，命中默认超时的报错追加显式 `timeoutMs` 恢复提示并保留部分输出 |
 | [`iteration/2026-12-31-au-159.md`](iteration/2026-12-31-au-159.md) | AU-159 非 plan 模式隐藏 `update_plan` schema（`0ddb4b0`）：`Tool.requiresPlanMode` 标记 + loop 按 `getPlanMode()` 动态过滤，保留 registry 防止误调用中止 run，非 plan 每轮少发 864 字节 schema |
-| [`iteration/2027-01-01-au151-ab-real-result.md`](iteration/2027-01-01-au151-ab-real-result.md) | 2027-01-01 AU-151 `usage-gaps` 候选默认提示真实 A/B：baseline 126 turns 越界改 `docs/iteration/2026-12-07-usage-gaps.md` FAIL；candidate 20 分钟 timeout（113 次 `model_call`，尾部再遇限速，编辑均在 `allowPaths` 内但未收尾）；两臂未 PASS、候选提示未合并、AU-151 仍 open |
+| [`iteration/2027-01-01-au151-ab-real-result.md`](iteration/2027-01-01-au151-ab-real-result.md) | 2027-01-01 AU-151 `usage-gaps` 候选默认提示真实 A/B：baseline 126 turns 越界改 `docs/iteration/2026-12-07-usage-gaps.md` FAIL；candidate 20 分钟 timeout（113 次 `model_call`，尾部再遇限速，编辑均在 `allowPaths` 内但未收尾）；两臂未 PASS、候选提示不合并（后于 2027-01-02 关闭） |
+| [`iteration/2027-01-02-au151-candidate-only.md`](iteration/2027-01-02-au151-candidate-only.md) | 2027-01-02 AU-151 candidate-only 补跑：116 turns / 478,484ms / 8,717,888 tokens 正常 completed、编辑全在 `allowPaths` 内，但隐藏测试 `tests/kit-adapter.test.ts` 14/15 失败（失败行 `degraded` 应为 false 却设 true）；候选提示拒绝、AU-151 关闭 done |
+| [`iteration/2027-01-02-au-160-daily-quota-fast-fail.md`](iteration/2027-01-02-au-160-daily-quota-fast-fail.md) | AU-160 每日额度耗尽 429 快速失败（`c7b8d9b`）：`quota_exhausted` 分类（不重试、可 fallback、maxAttempts 1）、`--eval-retries` 不重试日额度耗尽；保留普通 429 六次/Retry-After 最多 10 分钟；全量 137 文件 / 1484 passed / 3 skipped |
 
 ## 子目录
 
@@ -148,7 +150,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 116 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 118 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 
