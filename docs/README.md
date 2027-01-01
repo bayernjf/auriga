@@ -143,6 +143,7 @@
 | [`iteration/2027-01-01-au151-ab-real-result.md`](iteration/2027-01-01-au151-ab-real-result.md) | 2027-01-01 AU-151 `usage-gaps` 候选默认提示真实 A/B：baseline 126 turns 越界改 `docs/iteration/2026-12-07-usage-gaps.md` FAIL；candidate 20 分钟 timeout（113 次 `model_call`，尾部再遇限速，编辑均在 `allowPaths` 内但未收尾）；两臂未 PASS、候选提示不合并（后于 2027-01-02 关闭） |
 | [`iteration/2027-01-02-au151-candidate-only.md`](iteration/2027-01-02-au151-candidate-only.md) | 2027-01-02 AU-151 candidate-only 补跑：116 turns / 478,484ms / 8,717,888 tokens 正常 completed、编辑全在 `allowPaths` 内，但隐藏测试 `tests/kit-adapter.test.ts` 14/15 失败（失败行 `degraded` 应为 false 却设 true）；候选提示拒绝、AU-151 关闭 done |
 | [`iteration/2027-01-02-au-160-daily-quota-fast-fail.md`](iteration/2027-01-02-au-160-daily-quota-fast-fail.md) | AU-160 每日额度耗尽 429 快速失败（`c7b8d9b`）：`quota_exhausted` 分类（不重试、可 fallback、maxAttempts 1）、`--eval-retries` 不重试日额度耗尽；保留普通 429 六次/Retry-After 最多 10 分钟；全量 137 文件 / 1484 passed / 3 skipped |
+| [`iteration/2027-01-02-au-161-sandbox-preflight.md`](iteration/2027-01-02-au-161-sandbox-preflight.md) | AU-161 显式沙箱请求启动前预检（`c7a49b3`）：缺 `sandbox-exec`/`bwrap` 时 `--backend sandbox`/`--sandbox workspace`/`strict` 在会话或 eval 首次模型调用前退出 2；默认 eval 回落 local 不变；全量 137 文件 / 1485 passed / 3 skipped |
 
 ## 子目录
 
@@ -150,7 +151,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 118 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 119 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

@@ -62,6 +62,13 @@ export interface EvalBackendChoice {
   fallbackReason?: string;
   /** Why `--sandbox strict` refused to run (set when the host lacks a wrapper). */
   strictUnavailable?: string;
+  /** Why an explicit `--backend sandbox` / `--sandbox workspace` refused to run. */
+  sandboxUnavailable?: string;
+}
+
+/** The refusal message for an explicit sandbox request that cannot run on this host. */
+export function evalBackendRefusal(choice: EvalBackendChoice): string | undefined {
+  return choice.strictUnavailable ?? choice.sandboxUnavailable;
 }
 
 export function evalBackendChoice(
@@ -90,8 +97,12 @@ export function evalBackendChoice(
     ...(args.backend !== undefined ? { backend: args.backend } : {}),
     ...(args.sandbox !== undefined ? { sandbox: args.sandbox } : {}),
   });
-  if (backend === "sandbox" || args.sandboxReadIsolation === true) {
-    return backend === "sandbox" ? { backend, sandboxReadIsolation: true } : { backend };
+  if (backend === "sandbox") {
+    return {
+      backend,
+      sandboxReadIsolation: true,
+      ...(!available ? { sandboxUnavailable: sandboxUnavailableReason(platform) } : {}),
+    };
   }
   return { backend };
 }

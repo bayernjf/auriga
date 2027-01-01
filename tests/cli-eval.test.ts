@@ -9,6 +9,7 @@ import {
   evalChildEnv,
   evalExitCode,
   evalBackendChoice,
+  evalBackendRefusal,
   evalSandboxFallbackNotice,
   evalRunSettings,
   finishEvalRun,
@@ -424,9 +425,10 @@ describe("saved reports", () => {
       backend: "sandbox",
       sandboxReadIsolation: true,
     });
-    expect(evalBackendChoice({ backend: "sandbox" }, false)).toEqual({
+    expect(evalBackendChoice({ backend: "sandbox" }, false, "linux")).toMatchObject({
       backend: "sandbox",
       sandboxReadIsolation: true,
+      sandboxUnavailable: expect.stringContaining("bubblewrap"),
     });
   });
 
@@ -434,6 +436,7 @@ describe("saved reports", () => {
     const choice = evalBackendChoice({}, false, "linux");
     expect(choice.backend).toBe("local");
     expect(choice.fallbackReason).toContain("bubblewrap");
+    expect(evalBackendRefusal(choice)).toBeUndefined();
   });
 
   it("--sandbox strict demands sandbox and refuses to fall back", () => {
@@ -444,6 +447,19 @@ describe("saved reports", () => {
     const refused = evalBackendChoice({ sandbox: "strict" }, false, "linux");
     expect(refused.backend).toBe("sandbox");
     expect(refused.strictUnavailable).toContain("bubblewrap");
+    expect(evalBackendRefusal(refused)).toBe(refused.strictUnavailable);
+  });
+
+  it("explicit --backend sandbox / --sandbox workspace refuse before spending model calls when unavailable", () => {
+    for (const args of [{ backend: "sandbox" as const }, { sandbox: "workspace" as const }]) {
+      const refused = evalBackendChoice(args, false, "linux");
+      expect(refused.backend).toBe("sandbox");
+      expect(refused.fallbackReason).toBeUndefined();
+      expect(refused.sandboxUnavailable).toContain("bubblewrap");
+      expect(evalBackendRefusal(refused)).toBe(refused.sandboxUnavailable);
+    }
+    expect(evalBackendRefusal(evalBackendChoice({ backend: "sandbox" }, true, "linux"))).toBeUndefined();
+    expect(evalBackendRefusal(evalBackendChoice({ backend: "local" }, false, "linux"))).toBeUndefined();
   });
 
   it("fills in what a hand-written baseline leaves out and ignores other blocks", () => {

@@ -69,10 +69,15 @@ long-term goal of an auditable self-improvement loop.
   `degraded stays false`. The candidate default prompt is therefore rejected
   and AU-151 is closed as done. AU-160 adds daily-quota 429 fast failure
   (`quota_exhausted`: non-retryable, fallback-eligible, maxAttempts 1) while
-  keeping ordinary 429 retries and `Retry-After` behavior unchanged. See
-  `docs/iteration/2027-01-01-au151-ab-real-result.md`,
-  `docs/iteration/2027-01-02-au151-candidate-only.md` and
-  `docs/iteration/2027-01-02-au-160-daily-quota-fast-fail.md`.
+  keeping ordinary 429 retries and `Retry-After` behavior unchanged. AU-161
+  adds startup preflight for explicit sandbox requests: when `sandbox-exec` /
+  `bwrap` is unavailable, `--backend sandbox`, `--sandbox workspace` and
+  `--sandbox strict` exit 2 before a session starts or an eval spends its
+  first model call, while the default eval fallback to local is unchanged.
+  See `docs/iteration/2027-01-01-au151-ab-real-result.md`,
+  `docs/iteration/2027-01-02-au151-candidate-only.md`,
+  `docs/iteration/2027-01-02-au-160-daily-quota-fast-fail.md` and
+  `docs/iteration/2027-01-02-au-161-sandbox-preflight.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is
