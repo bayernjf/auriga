@@ -40,7 +40,7 @@ import { runImprove } from "./cli/improve.js";
 import type { ImprovementPipeline, ImprovementSuiteOptions } from "./improvement/pipeline.js";
 import { loadImprovementPipeline } from "./improvement/pipeline-loader.js";
 import { loadPipelineFile, savePipelineFile } from "./improvement/pipeline-store.js";
-import { buildEvalRun, evalBackendChoice, evalRunSettings, evalSandboxFallbackNotice, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
+import { buildEvalRun, evalBackendChoice, evalBackendRefusal, evalRunSettings, evalSandboxFallbackNotice, finishEvalRun, formatEvalComparison, loadEvalReport, modelDescriptor, resolveEvalCaseTimeout, runEvalSuite, writeEvalReport } from "./cli/eval.js";
 import { SkillCatalog } from "./skill/catalog.js";
 import { renderSkillInvocation } from "./skill/invoke.js";
 import { collectAgentsMd, discoverSkillDirs } from "./context/workspace.js";
@@ -169,9 +169,9 @@ Context and improvement:
   --sandbox <mode>         Run shell in a workspace sandbox: off | workspace | strict
                            (default: off; sandbox-exec on macOS, bubblewrap on Linux;
                            --backend sandbox is equivalent to --sandbox workspace;
-                           strict demands sandbox + read isolation and exits 2 when no
-                           wrapper is available (never falls back); in eval/improve, the
-                           default (no flags) falls back to local on hosts without a wrapper
+                           explicit sandbox/workspace/strict exits 2 when no wrapper is
+                           available (never falls back); in eval/improve, the default
+                           (no flags) falls back to local on hosts without a wrapper
                            and records settings.sandboxFallback=true, while local itself is
                            NOT an OS filesystem sandbox for shell child processes)
   --sandbox-network        Allow network inside the sandbox (default: denied)
@@ -1079,10 +1079,11 @@ function argsBackendKind(args: CliArgs): "local" | "sandbox" {
 }
 
 /**
- * Resolve the eval-family backend and make the fallback observable: a
- * `--sandbox strict` request that cannot be honoured stops with exit 2, and a
- * silent default fallback to local writes the reason to stderr. Returns null
- * when the caller must abort.
+ * Resolve the eval-family backend and make the fallback observable: an
+ * explicit sandbox request (`--backend sandbox`, `--sandbox workspace` or
+ * `--sandbox strict`) that cannot be honoured stops with exit 2 before any
+ * model call, and a silent default fallback to local writes the reason to
+ * stderr. Returns null when the caller must abort.
  */
 function resolveEvalBackend(
   args: CliArgs,
@@ -1093,9 +1094,11 @@ function resolveEvalBackend(
   sandboxLoopback?: boolean;
   sandboxFallback?: boolean;
 } | null {
-  const { backend, sandboxReadIsolation, strictUnavailable, fallbackReason } = evalBackendChoice(args);
-  if (strictUnavailable !== undefined) {
-    process.stderr.write(`[${command}] ${strictUnavailable}\n`);
+  const choice = evalBackendChoice(args);
+  const { backend, sandboxReadIsolation, fallbackReason } = choice;
+  const refusal = evalBackendRefusal(choice);
+  if (refusal !== undefined) {
+    process.stderr.write(`[${command}] ${refusal}\n`);
     process.exitCode = 2;
     return null;
   }
@@ -2124,9 +2127,11 @@ async function main(): Promise<void> {
   // Plan mode is the outermost gate: an interactive "allow" cannot bypass it.
   const sessionPermission: Permission = new PlanPermission(interactivePermission, () => planController.mode === "plan");
   const backendKind = argsBackendKind(args);
-  // `--sandbox strict` demands a real wrapper: refuse to start a normal session
-  // on a host that would otherwise run every shell unsandboxed.
-  if (args.sandbox === "strict" && !sandboxAvailable()) {
+  // An explicit sandbox request demands a real wrapper: refuse to start a
+  // normal session on a host that would otherwise fail every shell call (or
+  // silently run unsandboxed). The eval family has the same preflight in
+  // resolveEvalBackend so it fails before spending model tokens.
+  if (backendKind === "sandbox" && !sandboxAvailable()) {
     process.stderr.write(`[sandbox] ${sandboxUnavailableError() ?? "workspace sandbox is unavailable"}\n`);
     process.exitCode = 2;
     return;
