@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRetryableError, runEvalSet, type EvalRun, type RunCase } from "../src/eval/runner.js";
+import { isInfrastructureError, isRetryableError, runEvalSet, type EvalRun, type RunCase } from "../src/eval/runner.js";
 import type { EvalCase } from "../src/eval/eval-set.js";
 import type { Termination } from "../src/types.js";
 
@@ -39,6 +39,26 @@ describe("isRetryableError", () => {
     expect(isRetryableError({ reason: "error", turns: 3, lastOutput: "tool not allowed: foo" })).toBe(false);
     expect(isRetryableError({ reason: "max_turns", turns: 50, lastOutput: "fetch failed" })).toBe(false);
     expect(isRetryableError(completed)).toBe(false);
+  });
+});
+
+describe("isInfrastructureError", () => {
+  it("separates model/transport/runner failures from task outcomes", () => {
+    expect(isInfrastructureError({ reason: "error", turns: 3, lastOutput: "model request failed: 500 upstream" })).toBe(true);
+    expect(
+      isInfrastructureError({
+        reason: "error",
+        turns: 3,
+        lastOutput: "model request failed: 429 今日文本额度已用完，当前处于限速模式：每 5 分钟可请求 1 次",
+      }),
+    ).toBe(true);
+    expect(isInfrastructureError({ reason: "error", turns: 1, lastOutput: "ModelTimeoutError: model first response timed out after 600000ms" })).toBe(true);
+    expect(isInfrastructureError({ reason: "error", turns: 0, lastOutput: "no termination event in abc.jsonl (exit 137)" })).toBe(true);
+    expect(isInfrastructureError({ reason: "error", turns: 0, lastOutput: "log unreadable (exit 1): boom" })).toBe(true);
+    expect(isInfrastructureError({ reason: "error", turns: 1, lastOutput: "tool not allowed: foo" })).toBe(false);
+    expect(isInfrastructureError({ reason: "error", turns: 0, lastOutput: "prompt blocked by UserPromptSubmit hook" })).toBe(false);
+    expect(isInfrastructureError({ reason: "max_turns", turns: 50, lastOutput: "model request failed: 500" })).toBe(false);
+    expect(isInfrastructureError(completed)).toBe(false);
   });
 });
 
@@ -219,6 +239,59 @@ describe("runEvalSet cost and control", () => {
 
     const summary = await runEvalSet(two, run, { makeWorkspace: ws.make, cleanupWorkspace: ws.cleanup });
     expect(summary.totalUsage).toEqual({ promptTokens: 15, completionTokens: 3, totalTokens: 18 });
+  });
+
+  it("records a passing check separately from an infrastructure error and counts it", async () => {
+    const ws = workspaceDirs();
+    const alwaysPass: EvalCase[] = [{ name: "passed-despite-error", goal: "go", check: () => true }];
+    const errored: RunCase = async () => ({
+      term: { reason: "error", turns: 14, lastOutput: "model request failed: 500 upstream" },
+      events: [],
+      elapsedMs: 100,
+    });
+    const summary = await runEvalSet(alwaysPass, errored, { makeWorkspace: ws.make, cleanupWorkspace: ws.cleanup });
+    expect(summary.results[0]).toMatchObject({
+      passed: true,
+      reason: "error",
+      terminationReason: "error",
+      infraError: true,
+      attempts: 1,
+    });
+    expect(summary.infraErrors).toBe(1);
+  });
+
+  it("keeps task failures without an infrastructure flag", async () => {
+    const ws = workspaceDirs();
+    const denied: RunCase = async () => ({
+      term: { reason: "error", turns: 1, lastOutput: "tool not allowed: foo" },
+      events: [],
+      elapsedMs: 1,
+    });
+    const summary = await runEvalSet(cases, denied, { makeWorkspace: ws.make, cleanupWorkspace: ws.cleanup });
+    expect(summary.results[0]).toMatchObject({ passed: false, terminationReason: "error", reason: "error" });
+    expect(summary.results[0]).not.toHaveProperty("infraError");
+    expect(summary).not.toHaveProperty("infraErrors");
+  });
+
+  it("marks a sampled result when any sample hit an infrastructure error", async () => {
+    const ws = workspaceDirs();
+    let calls = 0;
+    const run: RunCase = async () => {
+      calls += 1;
+      if (calls === 2) {
+        return { term: { reason: "error", turns: 1, lastOutput: "model request failed: 500 upstream" }, events: [], elapsedMs: 1 };
+      }
+      return { term: completed, events: [], elapsedMs: 1 };
+    };
+    const alwaysPass: EvalCase[] = [{ name: "a", goal: "go", check: () => true }];
+    const summary = await runEvalSet(alwaysPass, run, {
+      makeWorkspace: ws.make,
+      cleanupWorkspace: ws.cleanup,
+      runs: 3,
+    });
+    expect(summary.results[0]).toMatchObject({ passed: true, passRate: 1, infraError: true, terminationReason: "error" });
+    expect(summary.infraErrors).toBe(1);
+    expect(summary.results[0]?.samples?.filter((s) => s.infraError)).toHaveLength(1);
   });
 
   it("leaves totalUsage absent when nothing reported usage", async () => {

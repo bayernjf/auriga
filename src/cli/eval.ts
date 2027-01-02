@@ -17,7 +17,7 @@ import {
 import { addUsage } from "../model/usage.js";
 import { formatJudgement, judgeEvalDiff, type CostPolicy, type EvalJudgement } from "../eval/verdict.js";
 import type { LogEvent } from "../log/events.js";
-import type { Termination, TokenUsage } from "../types.js";
+import type { Termination, TerminationReason, TokenUsage } from "../types.js";
 import { BoundedTextBuffer, terminateProcessTree } from "../tools/process.js";
 import type { ModelResolution } from "../model/config.js";
 import { resolveBackendKind } from "../execution/index.js";
@@ -369,6 +369,8 @@ export interface CaseSide {
   passRate?: number;
   /** Samples behind these numbers. */
   runs: number;
+  /** True when any sample on this side ended on an infrastructure error. */
+  infraError?: boolean;
 }
 
 /** One case on both sides of a comparison. */
@@ -404,6 +406,8 @@ function sampleFields(s: EvalSample): Record<string, unknown> {
     elapsedMs: s.elapsedMs,
     attempts: s.attempts,
     timedOut: s.timedOut,
+    ...(s.terminationReason !== undefined ? { terminationReason: s.terminationReason } : {}),
+    ...(s.infraError ? { infraError: true } : {}),
     ...(s.maxTurns !== undefined ? { maxTurns: s.maxTurns } : {}),
     ...(s.usage !== undefined ? { usage: s.usage } : {}),
     ...(s.detail !== undefined ? { detail: s.detail } : {}),
@@ -439,6 +443,7 @@ export function formatEvalReport(
       totalTurns: summary.totalTurns,
       totalElapsedMs: summary.totalElapsedMs,
       ...(summary.totalUsage !== undefined ? { totalUsage: summary.totalUsage } : {}),
+      ...(summary.infraErrors !== undefined && summary.infraErrors > 0 ? { infraErrors: summary.infraErrors } : {}),
       results: summary.results.map(resultFields),
       ...(spread !== undefined ? { spread } : {}),
       ...(extra.settings !== undefined ? { settings: extra.settings } : {}),
@@ -473,6 +478,12 @@ export function evalRunSettings(
   };
 }
 
+const TERMINATION_REASONS: readonly TerminationReason[] = ["completed", "max_turns", "loop_detected", "error", "aborted"];
+
+function isTerminationReason(x: unknown): x is TerminationReason {
+  return typeof x === "string" && (TERMINATION_REASONS as readonly string[]).includes(x);
+}
+
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
@@ -504,6 +515,12 @@ function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
     throw new Error(`${at}.maxTurns: expected a positive integer`);
   }
   const usage = readUsage(r.usage, `${at}.usage`);
+  if (r.terminationReason !== undefined && !isTerminationReason(r.terminationReason)) {
+    throw new Error(`${at}.terminationReason: expected a termination reason`);
+  }
+  if (r.infraError !== undefined && typeof r.infraError !== "boolean") {
+    throw new Error(`${at}.infraError: expected a boolean`);
+  }
   return {
     passed: r.passed,
     turns: nonNegativeNumber(r.turns, `${at}.turns`),
@@ -511,6 +528,8 @@ function parseSampleFields(r: Record<string, unknown>, at: string): EvalSample {
     // Absent in a hand-written baseline: a case that was never retried.
     attempts: typeof r.attempts === "number" && r.attempts >= 1 ? Math.floor(r.attempts) : 1,
     timedOut: r.timedOut === true,
+    ...(typeof r.terminationReason === "string" ? { terminationReason: r.terminationReason } : {}),
+    ...(r.infraError === true ? { infraError: true } : {}),
     ...(typeof r.maxTurns === "number" ? { maxTurns: r.maxTurns } : {}),
     ...(typeof r.reason === "string" ? { reason: r.reason } : {}),
     ...(typeof r.detail === "string" ? { detail: r.detail } : {}),
@@ -568,6 +587,12 @@ function parseReportDocument(text: string, where: string): { set: string; summar
   };
   const totalUsage = readUsage(data.totalUsage, `${where}.totalUsage`);
   if (totalUsage !== undefined) summary.totalUsage = totalUsage;
+  if (data.infraErrors !== undefined && data.infraErrors !== null) {
+    if (typeof data.infraErrors !== "number" || !Number.isInteger(data.infraErrors) || data.infraErrors < 0) {
+      throw new Error(`${where}.infraErrors: expected a non-negative integer`);
+    }
+    if (data.infraErrors > 0) summary.infraErrors = data.infraErrors;
+  }
   return { set: typeof data.set === "string" ? data.set : "(unknown)", summary };
 }
 
@@ -598,6 +623,7 @@ function sideOf(r: EvalResult): CaseSide {
     elapsedMs: r.elapsedMs,
     ...(r.usage !== undefined ? { usage: r.usage } : {}),
     ...(r.passRate !== undefined ? { passRate: r.passRate } : {}),
+    ...(r.infraError ? { infraError: true } : {}),
     runs: r.samples?.length ?? 1,
   };
 }
@@ -647,8 +673,8 @@ function delta(n: number, unit = ""): string {
 
 /** PASS/FAIL for a single sample; "4/5 pass" when the case was sampled. */
 function status(side: CaseSide): string {
-  if (side.passRate === undefined) return side.passed ? "PASS" : "FAIL";
-  return `${Math.round(side.passRate * side.runs)}/${side.runs} pass`;
+  const base = side.passRate === undefined ? (side.passed ? "PASS" : "FAIL") : `${Math.round(side.passRate * side.runs)}/${side.runs} pass`;
+  return side.infraError ? `${base} [infra error]` : base;
 }
 
 function caseLine(c: CaseComparison): string {
@@ -744,13 +770,13 @@ export async function runEvalSuite(options: EvalCommandOptions): Promise<EvalSum
           onResult: (r) =>
             options.onProgress?.(
               `[eval] ${r.passed ? "PASS" : "FAIL"} ${r.caseName} reason=${r.reason ?? "?"} turns=${r.turns} elapsed=${r.elapsedMs}ms attempts=${r.attempts}` +
-                `${r.timedOut ? " (timed out)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}` +
+                `${r.timedOut ? " (timed out)" : ""}${r.infraError ? " (infra error)" : ""}${r.usage ? ` tokens=${r.usage.totalTokens}` : ""}` +
                 `${r.passRate !== undefined ? ` passRate=${r.passRate}` : ""}`,
             ),
           onSample: (x) =>
             options.onProgress?.(
               `[eval]   ${x.caseName} sample ${x.run}/${x.runs} ${x.passed ? "PASS" : "FAIL"} turns=${x.turns} elapsed=${x.elapsedMs}ms attempts=${x.attempts}` +
-                `${x.timedOut ? " (timed out)" : ""}${x.usage ? ` tokens=${x.usage.totalTokens}` : ""}`,
+                `${x.timedOut ? " (timed out)" : ""}${x.infraError ? " (infra error)" : ""}${x.usage ? ` tokens=${x.usage.totalTokens}` : ""}`,
             ),
         }
       : {}),

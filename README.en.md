@@ -74,10 +74,15 @@ long-term goal of an auditable self-improvement loop.
   `bwrap` is unavailable, `--backend sandbox`, `--sandbox workspace` and
   `--sandbox strict` exit 2 before a session starts or an eval spends its
   first model call, while the default eval fallback to local is unchanged.
-  See `docs/iteration/2027-01-01-au151-ab-real-result.md`,
+  AU-162 separates infrastructure errors from task outcomes in eval reports:
+  `terminationReason`, `infraError` and `infraErrors` distinguish HTTP/model,
+  timeout, stream and runner failures from check verdicts, while keeping
+  `passed`/`passRate` semantics unchanged. See
+  `docs/iteration/2027-01-01-au151-ab-real-result.md`,
   `docs/iteration/2027-01-02-au151-candidate-only.md`,
-  `docs/iteration/2027-01-02-au-160-daily-quota-fast-fail.md` and
-  `docs/iteration/2027-01-02-au-161-sandbox-preflight.md`.
+  `docs/iteration/2027-01-02-au-160-daily-quota-fast-fail.md`,
+  `docs/iteration/2027-01-02-au-161-sandbox-preflight.md` and
+  `docs/iteration/2027-01-02-au-162-eval-infra-errors.md`.
 - Release record (0.9.0): the GitHub Release assets
   (`bayjf-auriga-0.9.0.tgz` and its `.sha256`, 501 files) passed download
   verification and isolated-install smoke checks; npm `@bayjf/auriga@0.9.0` is
