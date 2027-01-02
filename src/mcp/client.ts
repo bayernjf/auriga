@@ -19,12 +19,14 @@ import type {
   McpResourceContent,
   McpResourceTemplate,
   McpRoot,
+  McpSamplingHandler,
   McpServerCapabilities,
   McpTool,
   JsonRpcId,
 } from "./types.js";
 import type { McpStreamHandle, McpTransport } from "./stdio.js";
 import type { McpSubscriptionStore } from "./subscription-store.js";
+import { parseSamplingRequest, validateSamplingResult } from "./sampling.js";
 import {
   MCP_ERROR_UNSUPPORTED_VERSION,
   MCP_MRTR_METHODS,
@@ -98,6 +100,13 @@ export interface McpClientOptions {
   subscriptionStore?: McpSubscriptionStore;
   /** Server key inside `subscriptionStore` (used when subscriptionStore is provided). */
   subscriptionServerKey?: string;
+  /**
+   * Opt-in handler for `sampling/createMessage` (legacy server requests and
+   * 2026-07-28 MRTR inputRequests). Advertising the `sampling` capability is
+   * tied to providing this callback, so a server cannot spend model calls on a
+   * session that did not ask for it.
+   */
+  sampling?: McpSamplingHandler;
 }
 
 /** initialize or discover returned a protocol version this client cannot speak. */
@@ -154,6 +163,7 @@ export class McpClient {
   private readonly listenAckWaiters = new Map<string, ListenAckWaiter>();
   private readonly earlyListenAcks = new Map<string, McpListenFilter>();
   private readonly roots: McpRoot[] | undefined;
+  private readonly sampling: McpSamplingHandler | undefined;
   private readonly notificationHandlers = new Set<McpNotificationHandler>();
   private serverRequestHandler?: McpServerRequestHandler;
 
@@ -177,7 +187,11 @@ export class McpClient {
     this.subscriptionStore = options.subscriptionStore;
     this.subscriptionServerKey = options.subscriptionServerKey;
     this.roots = options.roots?.map((root) => ({ ...root }));
-    this.clientCapabilities = this.roots !== undefined ? { roots: {} } : {};
+    this.sampling = options.sampling;
+    this.clientCapabilities = {
+      ...(this.roots !== undefined ? { roots: {} } : {}),
+      ...(this.sampling !== undefined ? { sampling: {} } : {}),
+    };
     this.transport.setNotificationHandler?.((notification) => {
       this.trackListenNotification(notification);
       for (const handler of [...this.notificationHandlers]) {
@@ -213,6 +227,18 @@ export class McpClient {
     if (this.era !== "modern" && request.method === "ping") return { result: {} };
     if (request.method === "roots/list" && this.roots !== undefined) {
       return { result: { roots: this.roots.map((root) => ({ ...root })) } };
+    }
+    if (request.method === "sampling/createMessage" && this.sampling !== undefined) {
+      try {
+        const params = parseSamplingRequest(request.params);
+        return { result: validateSamplingResult(await this.sampling(params, context)) };
+      } catch (error) {
+        const detailed = error as { code?: unknown };
+        const code = typeof detailed?.code === "number" ? detailed.code : -32603;
+        return {
+          error: { code, message: error instanceof Error ? error.message : String(error) },
+        };
+      }
     }
     if (!this.serverRequestHandler) {
       return {

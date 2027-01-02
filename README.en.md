@@ -309,6 +309,22 @@ to opt out; direct `loadMcpServer` calls remain opt-in. Store keys hash only
 non-secret connection fields (`env`/`headers` credentials never enter keys), and
 writes are serialized per file with fresh disk-merge and atomic temp+rename.
 
+MCP sampling (opt-in): pass `--mcp-sampling` to the CLI or `auriga acp` (or
+`AcpOptions.mcpSampling`) to advertise the `sampling` capability and answer
+`sampling/createMessage` with the session model. Without it the capability is
+not advertised and requests fall back to `setRequestHandler()` or `-32601`.
+The built-in handler covers legacy server requests and 2026-07-28 MRTR
+`inputRequests`, accepts only text content from `user`/`assistant` messages,
+rejects non-empty `tools` and `toolChoice`, requires a positive integer
+`maxTokens`, and caps each handler at 16 requests per session. Sampling runs
+with an empty tool list, maps `finishReason: "length"` to `stopReason:
+"maxTokens"`, passes through `AbortSignal`, temporarily sets
+`model.feature = "mcp-sampling"`, and appends sampling `usage` and fallback
+`model_switch` audit events to the session log (not counted in the main
+loop's `Termination.usage`). `maxTokens`/`temperature`/`stopSequences` are
+validated but not enforced by current adapters; `elicitation/create` is not
+built in.
+
 Output-truncation guard (AU-157): when a model reply is cut off by the output token limit (`finishReason: "length"`) with zero tool calls, the loop does not treat it as clean completion — it steers the model via a user message to stop long design prose and act with tools/edits (at most 3 consecutive nudges, bounded by `maxTurns` and abort); normal `stop` and tool-call turns are unchanged.
 
 Sandbox and isolation modes: `local` is **not** an OS filesystem sandbox — only in-process file tools check workspace/credential paths (and shell `cwd` stays inside the workspace), while spawned shell processes run with host user permissions and unrestricted network. With `--sandbox strict`, Auriga demands an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux) plus read isolation and exits 2 before running any model turn if no wrapper is installed (never falls back). Explicit `--backend sandbox` / `--sandbox workspace` also never silently falls back to `local` (`SandboxBackend` fails closed per shell command when the wrapper is missing). Only the default eval-family backend choice (no `--backend`/`--sandbox` flags) falls back to `local` when no wrapper exists; it prints an explicit stderr warning and records `settings.backend: "local"` plus `settings.sandboxFallback: true` in JSON reports (distinguishing implicit fallback from an explicit `--backend local` opt-out). Use `--sandbox strict` and `auriga doctor` for untrusted code or CI gates.

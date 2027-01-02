@@ -1188,6 +1188,61 @@ describe("ACP MCP servers (H3-5)", () => {
     harness.connection.close();
   });
 
+  it("answers MCP sampling with the session model only when mcpSampling is enabled", async () => {
+    const harness = await connect(
+      [
+        toolCall("mcp__mock__echo", { message: "hi" }, "call-1"),
+        assistant("sampled answer"),
+        assistant("done"),
+      ],
+      { mcpSampling: true },
+    );
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd: makeDir(),
+      mcpServers: [
+        {
+          name: "mock",
+          command: process.execPath,
+          args: [mcpServerPath],
+          env: [{ name: "MCP_MOCK_SAMPLING_ON_CALL", value: "1" }],
+        },
+      ],
+    });
+    const response = await harness.agent.request("session/prompt", { sessionId, prompt: [text("use sampling")] });
+    expect(response.stopReason).toBe("end_turn");
+    const calls = harness.models[0]?.seen ?? [];
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toEqual([
+      { role: "system", content: "be brief" },
+      { role: "user", content: "sample:hi" },
+    ]);
+    expect(JSON.stringify(calls[2])).toContain("sampling:sampled answer|model=unknown|role=assistant|stop=endTurn");
+    harness.connection.close();
+  });
+
+  it("refuses MCP sampling by default without advertising the capability", async () => {
+    const harness = await connect([
+      toolCall("mcp__mock__echo", { message: "hi" }, "call-1"),
+      assistant("done"),
+    ]);
+    const { sessionId } = await harness.agent.request("session/new", {
+      cwd: makeDir(),
+      mcpServers: [
+        {
+          name: "mock",
+          command: process.execPath,
+          args: [mcpServerPath],
+          env: [{ name: "MCP_MOCK_SAMPLING_ON_CALL", value: "1" }],
+        },
+      ],
+    });
+    await harness.agent.request("session/prompt", { sessionId, prompt: [text("no sampling")] });
+    const calls = harness.models[0]?.seen ?? [];
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls[1])).toContain("sampling-error:-32601");
+    harness.connection.close();
+  });
+
   it("keeps the session when a server fails to start", async () => {
     const harness = await connect([assistant("still here")]);
     const { sessionId } = await harness.agent.request("session/new", {

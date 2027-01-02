@@ -21,6 +21,8 @@ import { InvalidSessionIdError, SessionStore } from "../session/store.js";
 import { ClientPermission } from "./permission.js";
 import { MapPluginHost } from "../../plugin/host.js";
 import { closeMcpServers, connectMcpServers, mcpRootsForCwd } from "../../mcp/load.js";
+import { createModelSamplingHandler } from "../../mcp/sampling.js";
+import type { McpSamplingHandler } from "../../mcp/types.js";
 import type { McpServerSpec } from "../../mcp/load.js";
 import type { McpServerEntry } from "../../mcp/config.js";
 import type { McpClient } from "../../mcp/client.js";
@@ -76,6 +78,8 @@ export interface AcpOptions {
   sessionRoot?: string;
   /** Servers from `--mcp-config`, connected for every session. */
   mcpServers?: McpServerEntry[];
+  /** Opt-in MCP sampling: each session answers sampling/createMessage with its own model. */
+  mcpSampling?: boolean;
   /** Context window of the model; `usage_update` is only sent when it is known. */
   contextWindowTokens?: number;
   /** `--no-budget`: keep the window for usage_update but disable the request budget. */
@@ -161,6 +165,23 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
     const lsp = options.lsp && options.lsp.length > 0
       ? new LspDiagnosticsService({ cwd, servers: options.lsp })
       : undefined;
+    const sampling = options.mcpSampling
+      ? createModelSamplingHandler({
+          model: runtime.model,
+          onUsage: ({ model: answered, usage }) => {
+            if (usage) {
+              log.append({
+                type: "usage",
+                usage,
+                ...(answered.length > 0 && answered !== "unknown" ? { model: answered } : {}),
+              });
+            }
+          },
+          onSwitchEvents: (events) => {
+            for (const event of events) log.append(event);
+          },
+        })
+      : undefined;
     const session: AcpSession = {
       id,
       cwd,
@@ -168,7 +189,7 @@ export function createAcpApp(options: AcpOptions): AgentApp & { closeSessions():
       runtime,
       planController,
       log,
-      mcpClients: await attachMcpServers(runtime, specs, cwd),
+      mcpClients: await attachMcpServers(runtime, specs, cwd, sampling),
       abort: undefined,
       ...(lsp ? { lsp } : {}),
     };
@@ -544,8 +565,14 @@ async function attachMcpServers(
   runtime: Runtime,
   specs: readonly McpServerSpec[],
   cwd: string,
+  sampling?: McpSamplingHandler,
 ): Promise<McpClient[]> {
-  return connectMcpServers(new MapPluginHost(runtime.registry), specs, mcpRootsForCwd(cwd));
+  return connectMcpServers(
+    new MapPluginHost(runtime.registry),
+    specs,
+    mcpRootsForCwd(cwd),
+    sampling ? { sampling } : {},
+  );
 }
 
 function sessionRuntime(

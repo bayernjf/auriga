@@ -21,8 +21,10 @@ import type { ModelCatalog, ModelOption } from "./model/catalog.js";
 import { loadMcpConfig } from "./mcp/config.js";
 import type { McpServerEntry } from "./mcp/config.js";
 import { closeMcpServers, connectMcpServers, mcpRootsForCwd } from "./mcp/load.js";
+import { createModelSamplingHandler } from "./mcp/sampling.js";
 import { MapPluginHost } from "./plugin/host.js";
 import { FileEventLog } from "./log/file-event-log.js";
+import type { EventLog } from "./log/event-log.js";
 import type { ModelAdapter } from "./model/adapter.js";
 import type { Message, Termination } from "./types.js";
 import type { EvalSummary, RunCase } from "./eval/runner.js";
@@ -177,6 +179,9 @@ Context and improvement:
   --sandbox-network        Allow network inside the sandbox (default: denied)
   --sandbox-loopback       With network denied, allow localhost bind/inbound/outbound
   --sandbox-read-isolation Deny host reads except workspace/runtime/system allowlist
+  --mcp-config <files>     Comma-separated MCP server config JSON files
+  --mcp-sampling           Allow MCP servers to call the session model via sampling/createMessage
+                           (opt-in; default off; at most 16 sampling calls per session)
   --log-file <path>        Event log JSONL (default: ~/.auriga/sessions/<cwdKey>/<sessionId>.jsonl)
   --improve                Run the self-improvement loop (needs --log-file)
                            A/B cases run as child processes: --eval-repo,
@@ -1804,6 +1809,7 @@ async function runAcpCommand(args: CliArgs): Promise<void> {
       ...(skills.length > 0 ? { skills } : {}),
       ...(memory ? { memory } : {}),
       ...(mcpEntries.length > 0 ? { mcpServers: mcpEntries } : {}),
+      ...(args.mcpSampling ? { mcpSampling: true } : {}),
       ...(hookSettings ? { hookSettings } : {}),
       // Only a configured context window lets the host report usage_update.
       ...(contextWindow !== undefined ? { contextWindowTokens: contextWindow } : {}),
@@ -2171,11 +2177,31 @@ async function main(): Promise<void> {
   runtime.assembler = new PlanModeAssembler(runtime.assembler, planController);
   const { config } = runtime;
   // MCP tools join the session's own registry, so a tool call reaches them the
-  // same way it reaches a built-in.
+  // same way it reaches a built-in. Sampling is opt-in: without --mcp-sampling
+  // the client does not advertise the capability and refuses the request.
+  let samplingLog: EventLog | undefined;
+  const sampling = args.mcpSampling
+    ? createModelSamplingHandler({
+        model,
+        onUsage: ({ model: answered, usage }) => {
+          if (usage) {
+            samplingLog?.append({
+              type: "usage",
+              usage,
+              ...(answered.length > 0 && answered !== "unknown" ? { model: answered } : {}),
+            });
+          }
+        },
+        onSwitchEvents: (events) => {
+          for (const event of events) samplingLog?.append(event);
+        },
+      })
+    : undefined;
   const mcpClients = await connectMcpServers(
     new MapPluginHost(runtime.registry),
     mcpEntries,
     mcpRootsForCwd(workspaceCwd),
+    sampling ? { sampling } : {},
   );
   try {
     const deps: LoopDeps = {
@@ -2247,6 +2273,7 @@ async function main(): Promise<void> {
       deps.planSessionId = sessionId;
     }
     if (transcriptPath) deps.transcriptPath = transcriptPath;
+    samplingLog = deps.log;
     if (hostHooks) {
       hostHooks.setSession({
         ...(sessionId ? { sessionId } : {}),
@@ -2275,6 +2302,7 @@ async function main(): Promise<void> {
       });
       deps.log = tapped.log;
       deps.onDelta = tapped.onDelta;
+      samplingLog = deps.log;
     }
 
     const progress = (args.progress || args.verbose) && !args.quiet;
@@ -2376,6 +2404,7 @@ async function main(): Promise<void> {
         const store = new SessionStore({ cwd: config.cwd });
         const created = store.create();
         deps.log = created.log;
+        samplingLog = created.log;
         sessionId = created.id;
         deps.sessionId = created.id;
         deps.planSessionId = created.id;

@@ -134,6 +134,8 @@ export interface CliArgs {
   fallbackModels?: string[];
   /** `--mcp-config`: comma-separated stdio MCP config files, later files winning. */
   mcpConfig?: string[];
+  /** `--mcp-sampling`: allow MCP servers to call the session model via sampling/createMessage. */
+  mcpSampling?: boolean;
   /** `doctor --acp`: also spawn `auriga acp` and complete a handshake. */
   acpCheck?: boolean;
   mock?: boolean;
@@ -332,6 +334,7 @@ export function parseArgs(argv: string[]): CliArgs {
   let fallbackModels: string[] | undefined;
   let model: string | undefined;
   let mcpConfig: string[] | undefined;
+  let mcpSampling = false;
   let acpCheck = false;
   let mock = false;
   let verify: string | undefined;
@@ -544,6 +547,7 @@ export function parseArgs(argv: string[]): CliArgs {
       if (value === undefined) usageError ??= "--mcp-config requires a value: a comma-separated list of files";
       else mcpConfig = value.split(",").map((s) => s.trim()).filter(Boolean);
     }
+    else if (a === "--mcp-sampling") mcpSampling = true;
     else if (a === "--acp") acpCheck = true;
     else if (a === "--mock") mock = true;
     else if (a === "--verify") verify = optionArgv[++i];
@@ -637,6 +641,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (model !== undefined) args.model = model;
   if (fallbackModels !== undefined) args.fallbackModels = fallbackModels;
   if (mcpConfig !== undefined) args.mcpConfig = mcpConfig;
+  if (mcpSampling) args.mcpSampling = true;
   if (acpCheck) args.acpCheck = true;
   if (mock) args.mock = true;
   if (verify !== undefined) args.verify = verify;

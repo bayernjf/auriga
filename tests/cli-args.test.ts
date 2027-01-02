@@ -326,3 +326,11 @@ describe("--tool-timeout", () => {
     expect(parseArgs(["--tool-timeout", "abc", "goal"]).usageError).toContain("non-negative integer");
   });
 });
+
+describe("--mcp-sampling", () => {
+  it("is opt-in and parses as a boolean flag", () => {
+    expect(parseArgs(["goal"]).mcpSampling).toBeUndefined();
+    expect(parseArgs(["--mcp-sampling", "goal"]).mcpSampling).toBe(true);
+    expect(parseArgs(["-p", "--mcp-sampling", "goal"])).toMatchObject({ nonInteractive: true, mcpSampling: true, goal: "goal" });
+  });
+});

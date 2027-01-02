@@ -145,6 +145,7 @@
 | [`iteration/2027-01-02-au-160-daily-quota-fast-fail.md`](iteration/2027-01-02-au-160-daily-quota-fast-fail.md) | AU-160 每日额度耗尽 429 快速失败（`c7b8d9b`）：`quota_exhausted` 分类（不重试、可 fallback、maxAttempts 1）、`--eval-retries` 不重试日额度耗尽；保留普通 429 六次/Retry-After 最多 10 分钟；全量 137 文件 / 1484 passed / 3 skipped |
 | [`iteration/2027-01-02-au-161-sandbox-preflight.md`](iteration/2027-01-02-au-161-sandbox-preflight.md) | AU-161 显式沙箱请求启动前预检（`c7a49b3`）：缺 `sandbox-exec`/`bwrap` 时 `--backend sandbox`/`--sandbox workspace`/`strict` 在会话或 eval 首次模型调用前退出 2；默认 eval 回落 local 不变；全量 137 文件 / 1485 passed / 3 skipped |
 | [`iteration/2027-01-02-au-162-eval-infra-errors.md`](iteration/2027-01-02-au-162-eval-infra-errors.md) | AU-162 eval 基础设施错误独立标记（`ad2f895`）：`terminationReason`/`infraError`/`summary.infraErrors` 区分检查通过与模型/传输/runner 错误，报告与比较输出可读可校验；全量 137 文件 / 1492 passed / 3 skipped（1495 项） |
+| [`iteration/2027-01-02-au-163-mcp-sampling.md`](iteration/2027-01-02-au-163-mcp-sampling.md) | AU-163 MCP sampling 内建支持（`e0fd2b3`，opt-in）：`--mcp-sampling` / `AcpOptions.mcpSampling` 开启后声明 `sampling` capability，覆盖 legacy 服务端请求与 2026-07-28 MRTR `inputRequests`；文本-only 校验、拒绝 tools、默认每会话 16 次上限、usage/fallback 审计入日志；全量 138 文件 / 1504 passed / 3 skipped（1507 项） |
 
 ## 子目录
 
@@ -152,7 +153,7 @@
 |---|---|
 | [`decisions/`](decisions/) | 子目录；共 11 个 Markdown 文件 |
 | [`design/`](design/) | 子目录；共 18 个 Markdown 文件 |
-| [`iteration/`](iteration/) | 子目录；共 120 个 Markdown 文件 |
+| [`iteration/`](iteration/) | 子目录；共 121 个 Markdown 文件 |
 | [`prd/`](prd/) | 子目录；共 1 个 Markdown 文件 |
 | [`references/`](references/) | 子目录；共 1 个 Markdown 文件 |
 

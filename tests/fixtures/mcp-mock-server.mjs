@@ -12,6 +12,7 @@ function send(obj) {
 const SERVER_PING_ID = 777;
 const SERVER_ROOTS_ID = 888;
 const SERVER_CANCEL_ID = 999;
+const SERVER_SAMPLING_ID = 1234;
 
 let tools = [
   {
@@ -63,6 +64,7 @@ const prompts = [
 
 let pendingPingToolCall = null;
 let pendingRootsToolCall = null;
+let pendingSamplingToolCall = null;
 let serverRequestResponses = 0;
 const cancelledRequests = [];
 
@@ -379,6 +381,15 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (msg.method === undefined && msg.id === SERVER_SAMPLING_ID && pendingSamplingToolCall !== null) {
+    const text = msg.error
+      ? `sampling-error:${msg.error.code}:${msg.error.message}`
+      : `sampling:${msg.result?.content?.text}|model=${msg.result?.model}|role=${msg.result?.role}|stop=${msg.result?.stopReason}`;
+    send({ jsonrpc: "2.0", id: pendingSamplingToolCall, result: { content: [{ type: "text", text }] } });
+    pendingSamplingToolCall = null;
+    return;
+  }
+
   if (msg.method === undefined && msg.id === SERVER_ROOTS_ID && pendingRootsToolCall !== null) {
     const text = msg.error
       ? `roots-error:${msg.error.code}`
@@ -511,6 +522,22 @@ rl.on("line", (line) => {
           const b = Number(params.arguments?.b ?? 0);
           send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: String(a * b) }] } });
         } else if (params.name === "echo") {
+          if (process.env.MCP_MOCK_SAMPLING_ON_CALL === "1") {
+            pendingSamplingToolCall = msg.id;
+            send({
+              jsonrpc: "2.0",
+              id: SERVER_SAMPLING_ID,
+              method: "sampling/createMessage",
+              params: {
+                messages: [
+                  { role: "user", content: { type: "text", text: `sample:${String(params.arguments?.message ?? "")}` } },
+                ],
+                systemPrompt: "be brief",
+                maxTokens: 32,
+              },
+            });
+            return;
+          }
           if (process.env.MCP_MOCK_CANCEL_SERVER_REQUEST_ON_CALL === "1") {
             send({ jsonrpc: "2.0", id: SERVER_CANCEL_ID, method: "sampling/createMessage", params: {} });
             setTimeout(() => {
