@@ -254,6 +254,67 @@ describe("McpClient modern logic over in-memory transport", () => {
     await client.close();
   });
 
+  it("answers MRTR sampling inputRequests and advertises sampling in modern client capabilities", async () => {
+    let round = 0;
+    const seen: Array<{ method: string; params: unknown }> = [];
+    const fx = fakeModernTransport({
+      onRequest: async (method, params) => {
+        if (method === "server/discover") {
+          return { resultType: "complete", supportedVersions: [MODERN_PROTOCOL_VERSION], capabilities: {} };
+        }
+        if (method === "tools/call") seen.push({ method, params });
+        round += 1;
+        if (round === 1) {
+          return {
+            resultType: "input_required",
+            inputRequests: {
+              s1: {
+                method: "sampling/createMessage",
+                params: {
+                  messages: [{ role: "user", content: { type: "text", text: "summarize this" } }],
+                  systemPrompt: "be brief",
+                  maxTokens: 12,
+                },
+              },
+            },
+            requestState: "state-1",
+          };
+        }
+        return { resultType: "complete", responses: (params as Record<string, unknown>).inputResponses };
+      },
+    });
+    const calls: string[] = [];
+    const client = new McpClient(fx.transport, {
+      preferredProtocolVersion: MODERN_PROTOCOL_VERSION,
+      sampling: async (request) => {
+        calls.push(`${request.systemPrompt}|${request.maxTokens}`);
+        return {
+          role: "assistant",
+          content: { type: "text", text: "short summary" },
+          model: "mock-model",
+          stopReason: "endTurn",
+        };
+      },
+    });
+    await client.connect();
+    const result = await client.callTool("echo", { message: "hi" });
+    expect(calls).toEqual(["be brief|12"]);
+    expect(result).toMatchObject({
+      resultType: "complete",
+      responses: {
+        s1: {
+          role: "assistant",
+          content: { type: "text", text: "short summary" },
+          model: "mock-model",
+          stopReason: "endTurn",
+        },
+      },
+    });
+    const meta = (seen[0]?.params as { _meta?: Record<string, unknown> })._meta ?? {};
+    expect(meta["io.modelcontextprotocol/clientCapabilities"]).toEqual({ sampling: {} });
+    await client.close();
+  });
+
   it("rejects input_required on non-MRTR methods and unsupported MRTR input requests", async () => {
     const fx = fakeModernTransport({
       onRequest: async (method) => {

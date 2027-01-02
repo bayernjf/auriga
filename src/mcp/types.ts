@@ -58,6 +58,44 @@ export type McpServerRequestHandler = (
   context: McpServerRequestContext,
 ) => McpServerResponse | Promise<McpServerResponse>;
 
+/** One text content block in an MCP sampling message (2025-06-18 typings). */
+export interface McpSamplingTextBlock {
+  type: "text";
+  text: string;
+}
+
+/** One message a server asks the client's model to continue in `sampling/createMessage`. */
+export interface McpSamplingMessage {
+  role: "user" | "assistant";
+  content: McpSamplingTextBlock | McpSamplingTextBlock[];
+}
+
+/** Validated `sampling/createMessage` parameters passed to a host handler. */
+export interface McpSamplingRequest {
+  messages: McpSamplingMessage[];
+  maxTokens: number;
+  systemPrompt?: string;
+  modelPreferences?: unknown;
+  includeContext?: string;
+  temperature?: number;
+  stopSequences?: string[];
+  metadata?: unknown;
+}
+
+/** Result a host returns for `sampling/createMessage`. */
+export interface McpSamplingResult {
+  role: "assistant";
+  content: McpSamplingTextBlock;
+  model: string;
+  stopReason?: string;
+}
+
+/** Host callback for server-initiated/MRTR sampling requests (opt-in). */
+export type McpSamplingHandler = (
+  request: McpSamplingRequest,
+  context: McpServerRequestContext,
+) => McpSamplingResult | Promise<McpSamplingResult>;
+
 /** Inbound messages from the server: a response or a notification. */
 export type McpIncoming = McpResponse | McpNotification;
 

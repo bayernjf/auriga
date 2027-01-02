@@ -19,7 +19,7 @@ import {
   defaultMcpSubscriptionFile,
   mcpSubscriptionServerKey,
 } from "./subscription-store.js";
-import type { McpRoot, McpServerInfo } from "./types.js";
+import type { McpRoot, McpSamplingHandler, McpServerInfo } from "./types.js";
 
 /** One stdio MCP server: the command is an executable, never a shell line. */
 export interface McpStdioSpec {
@@ -104,7 +104,11 @@ function makeTransport(spec: McpServerSpec): McpTransport {
  * and plugins. Tools land as `mcp__<server>__<tool>` so two servers cannot
  * collide, and an already-registered name is never shadowed (design §9.3).
  */
-export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Promise<LoadedMcpServer> {
+export async function loadMcpServer(
+  host: PluginHost,
+  spec: McpServerSpec,
+  options: { sampling?: McpSamplingHandler } = {},
+): Promise<LoadedMcpServer> {
   assertMcpServerName(spec.name);
   const secrets = specSecrets(spec);
   const wantStore =
@@ -117,6 +121,7 @@ export async function loadMcpServer(host: PluginHost, spec: McpServerSpec): Prom
   const client = new McpClient(makeTransport(spec), {
     ...(spec.roots !== undefined ? { roots: spec.roots } : {}),
     ...(spec.protocolVersion !== undefined ? { preferredProtocolVersion: spec.protocolVersion } : {}),
+    ...(options.sampling !== undefined ? { sampling: options.sampling } : {}),
     ...(subscriptionStore !== undefined && subscriptionServerKey !== undefined
       ? { subscriptionStore, subscriptionServerKey }
       : {}),
@@ -191,6 +196,7 @@ export async function connectMcpServers(
   host: PluginHost,
   specs: readonly McpServerSpec[],
   defaultRoots?: readonly McpRoot[],
+  options: { sampling?: McpSamplingHandler } = {},
 ): Promise<McpClient[]> {
   const clients: McpClient[] = [];
   for (const spec of specs) {
@@ -200,7 +206,7 @@ export async function connectMcpServers(
         persistSubscriptions: spec.persistSubscriptions ?? true,
         ...(spec.roots === undefined && defaultRoots !== undefined ? { roots: [...defaultRoots] } : {}),
       };
-      clients.push((await loadMcpServer(host, effectiveSpec)).client);
+      clients.push((await loadMcpServer(host, effectiveSpec, options)).client);
     } catch (err) {
       process.stderr.write(`[mcp] ${spec.name} failed to start: ${err instanceof Error ? err.message : String(err)}\n`);
     }
