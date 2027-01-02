@@ -755,6 +755,83 @@ describe("sampled reports", () => {
   });
 });
 
+describe("AU-162 eval infrastructure error reporting", () => {
+  const infra: EvalSummary = {
+    passRate: 1,
+    totalTurns: 14,
+    totalElapsedMs: 100,
+    infraErrors: 1,
+    results: [
+      {
+        caseName: "c0",
+        passed: true,
+        turns: 14,
+        elapsedMs: 100,
+        attempts: 1,
+        timedOut: false,
+        reason: "error",
+        terminationReason: "error",
+        infraError: true,
+      },
+    ],
+  };
+
+  it("writes terminationReason, infraError and infraErrors, and round-trips them", () => {
+    const text = formatEvalReport("s.json", infra);
+    const raw = JSON.parse(text) as { infraErrors: number; results: Record<string, unknown>[] };
+    expect(raw.infraErrors).toBe(1);
+    expect(raw.results[0]).toMatchObject({ passed: true, reason: "error", terminationReason: "error", infraError: true });
+    expect(parseEvalReport(text)).toEqual(infra);
+  });
+
+  it("rejects malformed infrastructure fields with their location", () => {
+    const badTerm = JSON.stringify({
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 1,
+      results: [{ caseName: "c", passed: true, turns: 1, elapsedMs: 1, terminationReason: "weird" }],
+    });
+    expect(() => parseEvalReport(badTerm)).toThrow(/terminationReason: expected a termination reason/);
+    const badFlag = JSON.stringify({
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 1,
+      results: [{ caseName: "c", passed: true, turns: 1, elapsedMs: 1, infraError: "yes" }],
+    });
+    expect(() => parseEvalReport(badFlag)).toThrow(/infraError: expected a boolean/);
+    const badCount = JSON.stringify({
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 1,
+      infraErrors: 1.5,
+      results: [{ caseName: "c", passed: true, turns: 1, elapsedMs: 1 }],
+    });
+    expect(() => parseEvalReport(badCount)).toThrow(/infraErrors: expected a non-negative integer/);
+  });
+
+  it("marks infrastructure errors in comparison status", () => {
+    const base: EvalSummary = {
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 10,
+      results: [{ caseName: "c0", passed: true, turns: 1, elapsedMs: 10, attempts: 1, timedOut: false }],
+    };
+    const cand: EvalSummary = {
+      passRate: 1,
+      totalTurns: 1,
+      totalElapsedMs: 10,
+      infraErrors: 1,
+      results: [
+        { caseName: "c0", passed: true, turns: 1, elapsedMs: 10, attempts: 1, timedOut: false, terminationReason: "error", infraError: true },
+      ],
+    };
+    const comparison = compareEvalRuns("s.json", base, cand);
+    expect(comparison.cases[0]?.candidate?.infraError).toBe(true);
+    const lines = formatEvalComparison(comparison).split("\n");
+    expect(lines.at(-1)).toContain("PASS→PASS [infra error]");
+  });
+});
+
 describe("AU-154 eval isolation fallback visibility", () => {
   it("warns that implicit local fallback is not a filesystem sandbox and points to --sandbox strict", () => {
     const reason = "workspace sandbox is unavailable: bubblewrap (bwrap) was not found";

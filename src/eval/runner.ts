@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LogEvent } from "../log/events.js";
-import type { Termination, TokenUsage } from "../types.js";
+import type { Termination, TerminationReason, TokenUsage } from "../types.js";
 import { addUsage } from "../model/usage.js";
 import { isDailyQuotaExhaustedMessage } from "../model/resilience.js";
 import { BudgetTracker, type ImprovementBudget } from "../improvement/budget.js";
@@ -53,8 +53,12 @@ export interface EvalResult {
   timedOut: boolean;
   /** Mean token usage, when every sample reported it; one silent sample makes the mean unknown. */
   usage?: TokenUsage;
-  /** Termination reason of the recorded attempt, when there was one. */
+  /** Failure classification when the check failed, else the run's termination reason. */
   reason?: string;
+  /** How the recorded run ended; separate from a check's own failure reason. */
+  terminationReason?: TerminationReason;
+  /** True when the run ended on a model/transport/runner error rather than a task outcome. */
+  infraError?: boolean;
   /** Diagnostic details from a failed check (e.g. hidden-test stderr/stdout tail). */
   detail?: string;
   /** Tail of the run's final output; the first thing worth reading on a FAIL. */
@@ -73,6 +77,8 @@ export interface EvalSummary {
   totalElapsedMs: number;
   /** Mean tokens per run across the cases that reported usage; absent when none did. */
   totalUsage?: TokenUsage;
+  /** Number of samples that ended on an infrastructure error; absent when none did. */
+  infraErrors?: number;
   results: EvalResult[];
 }
 
@@ -198,6 +204,21 @@ export function isRetryableError(term: Termination): boolean {
   return RETRYABLE_ERROR.test(term.lastOutput);
 }
 
+const INFRA_ERROR_TEXT =
+  /model request failed: \d{3}\b|model (?:first response|stream idle|request) timed out|model stream interrupted|all models failed|ModelTimeoutError|ModelFallbackError|StreamInterruptedError|^no termination event in |^log unreadable \(/i;
+
+/**
+ * True when an eval run ended on a model/transport/runner failure rather than
+ * a task outcome: HTTP errors, timeouts, interrupted streams, exhausted quota,
+ * or a child that died without a readable termination event. A model calling
+ * an unknown tool or a hook blocking a prompt stays a task failure.
+ */
+export function isInfrastructureError(term: Termination): boolean {
+  if (term.reason !== "error") return false;
+  if (isRetryableError(term) || isDailyQuotaExhaustedMessage(term.lastOutput)) return true;
+  return INFRA_ERROR_TEXT.test(term.lastOutput);
+}
+
 /** Race one run against the case timeout; `timedOut` means no run result. */
 async function runWithTimeout(
   goal: string,
@@ -291,6 +312,8 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
       );
       // A case that names its own failure classifies better than the run's
       // termination reason, which is "completed" whenever the agent just stopped.
+      // An infrastructure error is recorded separately so `passed: true` with a
+      // model 500 during wrap-up cannot look like a clean run.
       const sample: EvalSample = {
         passed: verdict.passed,
         turns: run.term.turns,
@@ -298,6 +321,8 @@ async function sampleCase(c: EvalCase, r: CaseRunner): Promise<EvalSample> {
         attempts,
         timedOut: false,
         reason: !verdict.passed && verdict.reason !== undefined ? verdict.reason : run.term.reason,
+        terminationReason: run.term.reason,
+        ...(isInfrastructureError(run.term) ? { infraError: true } : {}),
         ...(c.maxTurns !== undefined ? { maxTurns: c.maxTurns } : {}),
         ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}),
         lastOutput: run.term.lastOutput.slice(-500),
@@ -347,7 +372,8 @@ function meanUsage(samples: readonly EvalSample[]): TokenUsage | undefined {
  */
 export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalResult {
   const failed = samples.find((s) => !s.passed);
-  const explain = failed ?? samples[samples.length - 1];
+  const infra = samples.find((s) => s.infraError);
+  const explain = failed ?? infra ?? samples[samples.length - 1];
   const usage = meanUsage(samples);
   return {
     caseName,
@@ -359,6 +385,8 @@ export function aggregateSamples(caseName: string, samples: EvalSample[]): EvalR
     timedOut: samples.some((s) => s.timedOut),
     ...(usage !== undefined ? { usage } : {}),
     ...(explain?.reason !== undefined ? { reason: explain.reason } : {}),
+    ...(explain?.terminationReason !== undefined ? { terminationReason: explain.terminationReason } : {}),
+    ...(samples.some((s) => s.infraError) ? { infraError: true } : {}),
     ...(explain?.maxTurns !== undefined ? { maxTurns: explain.maxTurns } : {}),
     ...(explain?.detail !== undefined ? { detail: explain.detail } : {}),
     ...(explain?.lastOutput !== undefined ? { lastOutput: explain.lastOutput } : {}),
@@ -577,11 +605,16 @@ export async function runEvalSet(
     cases.length === 0 ? 0 : results.reduce((a, r) => a + (r.passRate ?? (r.passed ? 1 : 0)), 0) / cases.length;
   const withUsage = results.flatMap((r) => (r.usage ? [r.usage] : []));
   const totalUsage = withUsage.length > 0 ? withUsage.reduce(addUsage) : undefined;
+  const infraErrors = results.reduce(
+    (count, r) => count + (r.samples ? r.samples.filter((s) => s.infraError).length : r.infraError ? 1 : 0),
+    0,
+  );
   return {
     passRate,
     totalTurns: round1(results.reduce((a, r) => a + r.turns, 0)),
     totalElapsedMs: Math.round(results.reduce((a, r) => a + r.elapsedMs, 0)),
     ...(totalUsage !== undefined ? { totalUsage } : {}),
+    ...(infraErrors > 0 ? { infraErrors } : {}),
     results,
   };
 }
